@@ -1,9 +1,11 @@
 id = "effortless"
 kind = "native-mod"
 name = "Effortless Building"
-summary = "A Horizon port of Effortless Building: build modes, radial menu, mirror and array modifiers, undo."
+summary = "A client-only Horizon port of Effortless Building: build modes, radial menu, mirror and array modifiers, undo."
 description = """
 An unofficial port of [Effortless Building](https://github.com/Requios/effortless-building) (LGPL, by Requios) to Horizon, from its `1.21` branch. All credit for the design, behaviour and textures goes to Requios.
+
+**Client-only:** install it in your game and use it on any server; the server needs nothing. Where you may run `/setblock` (an op, or single player with cheats) it sets blocks with commands: any reach, exact states and undo. Elsewhere it sends vanilla clicks, so the server's rules apply: only blocks within normal reach, your held item, and breaking in creative.
 
 **Ported**
 
@@ -31,9 +33,9 @@ categories = ["utility"]
 tags = ["port", "building", "horizon"]
 
 [[versions]]
-version = "0.1.0"
+version = "0.2.0"
 published = "2026-11-21"
 game = "26.3"
 file = "effortless.hmod"
-sha256 = "48cef23700e072bcb97c519ac0da73f4753f0438b068346192b95939cfec959d"
-changelog = "First release"
+sha256 = "b81e808c571979771148cbf2db879fb8e4f657aff1ffb736e424f70fec9ebccb"
+changelog = "First release, client-only"

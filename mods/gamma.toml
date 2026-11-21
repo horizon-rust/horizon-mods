@@ -1,0 +1,34 @@
+id = "gamma"
+kind = "native-mod"
+name = "Gamma"
+summary = "Ultra-lightweight Gamma toggle between 100% and 1500%."
+description = """
+Ultra-lightweight native Gamma mod for Horizon that toggles brightness between 100% and 1500%.
+
+- Press **G** (rebindable in **Options > Controls**) to toggle between 100% and 1500% gamma with a brief status message.
+- Can also be toggled in **Options > Mods > Gamma**.
+- Performs zero allocations on idle frames and updates settings and renderer state only when the gamma state changes.
+- Pinned to Horizon Nightly `2026-11-20` (`0a875da91dbb0fdcb7ba8c42c11341aa229af51a`) and `horizon-mixins` `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`.
+"""
+authors = ["qwinterx"]
+owners = ["qwinterxxx"]
+owner_ids = [250209679]
+license = "MIT"
+source = "https://github.com/qwinterxxx/horizon-gamma"
+icon = "icons/gamma.png"
+categories = ["utility"]
+tags = ["gamma", "brightness", "fullbright", "utility"]
+key = "RWQjqg8rypRO1FcAIBc+P7vxdFaU1fjCss8evaMaYSBDL21Fy12PGnH8"
+
+[[versions]]
+version = "1.0.0"
+published = "2026-11-21"
+game = "26.3"
+file = "gamma-1.0.0.hmod"
+sha256 = "4f94fad6a96cb1042e90abe590a10e63193eb17e3d257416b3212435abb940cd"
+signature = """
+untrusted comment: signature from minisign secret key
+RUQjqg8rypRO1PG35elrYiaL4pIqUUaXAdziC2GTfXQ9NacoFXXQnNAeuSL64gUsm0w+BAyH7zAGpB4hprT4wU0fxov/16uWJQA=
+trusted comment: timestamp:1795279600	file:gamma-1.0.0.hmod	hashed
+NfZESK7m/NKlN3C0ptAxhrSrA2fHJE9lf0g0tMp7AQ4V6rUc9Joj75iUpQLPAmtDQcLyaLhyFqQofCs3IlvWDA=="""
+changelog = "Initial release for Horizon Nightly 2026-11-20 (0a875da)."

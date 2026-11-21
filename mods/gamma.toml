@@ -7,6 +7,7 @@ Ultra-lightweight native Gamma mod for Horizon that toggles brightness between 1
 
 - Press **G** (rebindable in **Options > Controls**) to toggle between 100% and 1500% gamma with a brief status message.
 - Can also be toggled in **Options > Mods > Gamma**.
+- Respects Horizon's external-server fullbright restriction (`fullbright_held`): leaves normal vanilla brightness intact on external servers and LAN guest sessions while staying active in singleplayer, hosted LAN worlds, and Replay Studio.
 - Performs zero allocations on idle frames and updates settings and renderer state only when the gamma state changes.
 - Pinned to Horizon Nightly `2026-11-20` (`0a875da91dbb0fdcb7ba8c42c11341aa229af51a`) and `horizon-mixins` `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`.
 """
@@ -21,14 +22,14 @@ tags = ["gamma", "brightness", "fullbright", "utility"]
 key = "RWQjqg8rypRO1FcAIBc+P7vxdFaU1fjCss8evaMaYSBDL21Fy12PGnH8"
 
 [[versions]]
-version = "1.0.0"
+version = "1.0.1"
 published = "2026-11-21"
 game = "26.3"
-file = "gamma-1.0.0.hmod"
-sha256 = "4f94fad6a96cb1042e90abe590a10e63193eb17e3d257416b3212435abb940cd"
+file = "gamma-1.0.1.hmod"
+sha256 = "8da6ef6cb089ec2f3733251fed081fe54b5052014590398fd525cd076bae9c5e"
 signature = """
 untrusted comment: signature from minisign secret key
-RUQjqg8rypRO1PG35elrYiaL4pIqUUaXAdziC2GTfXQ9NacoFXXQnNAeuSL64gUsm0w+BAyH7zAGpB4hprT4wU0fxov/16uWJQA=
-trusted comment: timestamp:1795279600	file:gamma-1.0.0.hmod	hashed
-NfZESK7m/NKlN3C0ptAxhrSrA2fHJE9lf0g0tMp7AQ4V6rUc9Joj75iUpQLPAmtDQcLyaLhyFqQofCs3IlvWDA=="""
-changelog = "Initial release for Horizon Nightly 2026-11-20 (0a875da)."
+RUQjqg8rypRO1NH+iDamwCH1YLtyakZ0M3jIbyZcPSupTZWGsmKjXdPliqrTE5rAg5ZhyXT5Hn4aDDBZnnsn8mv/bfpRHhJf8QQ=
+trusted comment: timestamp:1795291259	file:gamma-1.0.1.hmod	hashed
+3FZRaCAHbPBAhcq3F1S1+BOi26oet+7U8eN1Yo4JApnhXThl3VBR7ImUsR4NmOwcd7lnHdZQSs0CIh0pLexPDg=="""
+changelog = "Respect Horizon's external-server fullbright restriction (`fullbright_held`), pack LICENSE into the .hmod archive, and update version metadata to 1.0.1."

@@ -1,0 +1,39 @@
+id = "effortless"
+kind = "native-mod"
+name = "Effortless Building"
+summary = "A Horizon port of Effortless Building: build modes, radial menu, mirror and array modifiers, undo."
+description = """
+An unofficial port of [Effortless Building](https://github.com/Requios/effortless-building) (LGPL, by Requios) to Horizon, from its `1.21` branch. All credit for the design, behaviour and textures goes to Requios.
+
+**Ported**
+
+- Build modes from the original's radial menu (hold **Left Alt**): Disable, Single, Line, Wall, Floor, Cube, Diagonal Line, Diagonal Wall, Slope Floor, Circle, Cylinder, Sphere, with their options (build speed, filled/hollow, cube skeleton, raised edge, circle start).
+- Second and third points follow the view along lines and planes through the first block, as in the original.
+- Quick replace modes and tile-entity protection (creative).
+- Mirror, Array and Radial Mirror modifiers with the original's settings screen (**keypad +**).
+- Undo/redo (**Ctrl+Z / Ctrl+Y**, 50 steps), placement preview with appear animation, block counts in the action bar.
+
+**Not yet ported**
+
+- Preview blocks are drawn in their map colour, not with block textures.
+- Placement states are set from facing/axis/half/type properties rather than each block's own placement logic.
+- Survival power levels, reach upgrades and randomizer bags; saving modifier settings between sessions.
+
+LGPL-2.1-only; the original's licence and the textures' licence note travel inside the archive (`LICENSE`, `NOTICE.md`, `assets/effortless/textures/gui/license.txt`).
+"""
+authors = ["Requios", "gbmungunshagai-png"]
+owners = ["gbmungunshagai-png"]
+owner_ids = [280639442]
+license = "LGPL-2.1-only"
+source = "https://github.com/gbmungunshagai-png/horizon-effortless-building"
+icon = "icons/effortless.png"
+categories = ["utility"]
+tags = ["port", "building", "horizon"]
+
+[[versions]]
+version = "0.1.0"
+published = "2026-11-21"
+game = "26.3"
+file = "effortless.hmod"
+sha256 = "48cef23700e072bcb97c519ac0da73f4753f0438b068346192b95939cfec959d"
+changelog = "First release"

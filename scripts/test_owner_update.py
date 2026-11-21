@@ -282,7 +282,8 @@ class Workflow(unittest.TestCase):
 
     def test_report_runs_one_at_a_time_a_pull_request(self):
         report = self.jobs()["report"]
-        self.assertIn("    concurrency:\n      group: owner-update-report-${{ needs.decide.outputs.pr }}\n", report)
+        self.assertIn("    concurrency:\n      group: owner-update-report-${{ needs.decide.outputs.pr }}\n"
+                      "      queue: max\n", report)
         self.assertIn("run: python3 -I scripts/owner_update.py report", report)
 
     def test_every_checkout_is_main(self):
@@ -573,8 +574,13 @@ class Replay(unittest.TestCase):
         self.assertEqual(ou.replayable({**LIVE, "state": "closed"}), "not open, or a draft")
         self.assertEqual(ou.replayable({**LIVE, "draft": True}), "not open, or a draft")
         self.assertEqual(ou.replayable({**LIVE, "base": {"ref": "dev"}}), "not into main")
-        self.assertTrue(ou.on_main("ahead") and ou.on_main("identical"))
-        self.assertFalse(ou.on_main("behind") or ou.on_main("diverged") or ou.on_main(""))
+
+    def test_commits_on_mains_first_parent_line_only(self):
+        # m3 merged a side branch s0 - s1 with a merge commit: s1 is its second parent.
+        parents = {"m3": "m2", "m2": "m1", "s1": "s0", "s0": "m1", "m1": ""}
+        self.assertEqual(ou.first_parents(parents, "m3"), ["m3", "m2", "m1"])
+        self.assertEqual(ou.first_parents({"a": "b", "b": "a"}, "a"), ["a", "b"])
+        self.assertEqual(ou.first_parents({}, "m3"), [])
 
     def test_named_ones_that_are_not_are_refused_before_anything_is_fetched(self):
         fetched = []
@@ -584,8 +590,9 @@ class Replay(unittest.TestCase):
                 return json.dumps({**LIVE, "draft": True})
             if args[1] == "repos/o/r/pulls/6":
                 return json.dumps({**LIVE, "base": {"ref": "dev", "repo": {"full_name": "o/r"}}})
-            if args[1] == f"repos/o/r/compare/{'c' * 40}...{'8' * 40}":
-                return "diverged\n"
+            if args[2] == f"repos/o/r/commits?sha={'8' * 40}&per_page=100":
+                # c is main's second-parent side: 8's first parent is 9, a merge of 0 and c.
+                return f"{'8' * 40} {'9' * 40}\n{'9' * 40} {'0' * 40}\n{'c' * 40} {'0' * 40}\n{'0' * 40} \n"
             raise AssertionError(args)
 
         env = {"GH_REPO": "o/r", "REPLAY_PRS": "5 6", "REPLAY_COMMITS": "c" * 40}
@@ -594,7 +601,7 @@ class Replay(unittest.TestCase):
                 mock.patch.object(ou, "git", lambda *a: fetched.append(a) or b""):
             rows, pairs = ou.replay(env)
         self.assertEqual(rows, [("#5", "refused: not open, or a draft"), ("#6", "refused: not into main"),
-                                ("c" * 12, "refused: not a commit on main")])
+                                ("c" * 12, "refused: not a commit on main's first-parent history")])
         self.assertEqual((pairs, fetched), ([], []))
 
 

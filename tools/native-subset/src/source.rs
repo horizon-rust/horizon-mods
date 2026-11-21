@@ -467,6 +467,12 @@ impl Checker<'_> {
                         }
                     }
                 }
+                "repr" => {
+                    match list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) {
+                        Ok(items) => items.iter().for_each(|m| self.repr(m)),
+                        Err(_) => self.add(Rule::Attribute, list.span(), "#[repr] doesn't parse"),
+                    }
+                }
                 "derive" => {
                     let parser = syn::punctuated::Punctuated::<Path, Token![,]>::parse_terminated;
                     match list.parse_args_with(parser) {
@@ -479,8 +485,47 @@ impl Checker<'_> {
         }
     }
 
+    /// One item of `#[repr(..)]`: a representation, or `align(N)` / `packed(N)` with an integer.
+    fn repr(&mut self, meta: &Meta) {
+        const REPRS: &[&str] = &[
+            "C",
+            "Rust",
+            "transparent",
+            "packed",
+            "u8",
+            "u16",
+            "u32",
+            "u64",
+            "u128",
+            "usize",
+            "i8",
+            "i16",
+            "i32",
+            "i64",
+            "i128",
+            "isize",
+        ];
+        let ok = match meta {
+            Meta::Path(p) => p
+                .get_ident()
+                .is_some_and(|i| REPRS.contains(&i.to_string().as_str())),
+            Meta::List(list) => {
+                (list.path.is_ident("align") || list.path.is_ident("packed"))
+                    && syn::parse2::<syn::LitInt>(list.tokens.clone()).is_ok()
+            }
+            Meta::NameValue(_) => false,
+        };
+        if !ok {
+            self.add(
+                Rule::Attribute,
+                meta.span(),
+                "#[repr] takes a representation, align(N) or packed(N)",
+            );
+        }
+    }
+
     /// Arguments that hold no code: paths, literals, and lists of those (lints, `cfg` predicates,
-    /// `repr`, `deprecated(note = ..)`).
+    /// `deprecated(note = ..)`).
     fn plain_meta(&mut self, meta: &Meta, span: Span, rule: Rule) {
         match meta {
             Meta::Path(_) => {}
@@ -1105,6 +1150,30 @@ mod tests {
             }
         "#;
         assert!(rules(src).is_empty(), "{:?}", rules(src));
+    }
+
+    #[test]
+    fn repr_takes_representations_and_integer_alignments() {
+        for attr in [
+            "#[repr(C, align(8))]",
+            "#[repr(C, packed(2))]",
+            "#[repr(C, packed)]",
+            "#[repr(transparent)]",
+            "#[cfg_attr(unix, repr(C, align(16)))]",
+        ] {
+            assert!(rules(&format!("{attr} struct S(u8);")).is_empty(), "{attr}");
+        }
+        for attr in [
+            "#[repr(align(N))]",
+            "#[repr(align(8, 9))]",
+            "#[repr(align = 8)]",
+            "#[repr(packed(\"2\"))]",
+            "#[repr(C, linkage(8))]",
+            "#[repr(std::C)]",
+            "#[repr(C, align(include_str!(\"x\")))]",
+        ] {
+            refused(&format!("{attr} struct S(u8);"), &["R18"]);
+        }
     }
 
     #[test]

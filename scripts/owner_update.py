@@ -36,8 +36,8 @@ the runner reads no workflow command from it.
 `owner_update.py report` (the `report` job) comments on a native update that was not merged, unless its head moved on.
 
 `owner_update.py replay` (workflow_dispatch) reads pull requests (REPLAY_PRS, else every open one; each open into main
-and not a draft) and merge commits on main (REPLAY_COMMITS) the same way, merges nothing, and writes the native pairs
-it finds as `pairs` (JSON) and `pins` for the replay's package check.
+and not a draft) and merge commits on main's first-parent line (REPLAY_COMMITS) the same way, merges nothing, and
+writes the native pairs it finds as `pairs` (JSON) and `pins` for the replay's package check.
 
 Environment: GH_TOKEN (read), GH_REPO, NATIVE_AUTO_MERGE, and the check's workflow run: HEAD_SHA, HEAD_REPO,
 HEAD_BRANCH, RUN_EVENT, RUN_PATH. Needs git and python3 3.11+.
@@ -572,9 +572,15 @@ def replayable(pr):
     return None
 
 
-def on_main(status):
-    """Whether a commit is on main, by GitHub's comparison of it with main (`compare/<commit>...<main>`)."""
-    return status in ("ahead", "identical")
+def first_parents(parents, head):
+    """`head` and its first parents, newest first: main's own history, without the commits a merge brought in.
+    `parents`: each commit's first parent ("" for a root), as far as it was read."""
+    line, seen = [], set()
+    while head and head in parents and head not in seen:
+        seen.add(head)
+        line.append(head)
+        head = parents[head]
+    return line
 
 
 def replay(env):
@@ -594,6 +600,14 @@ def replay(env):
     lists = [listed(main, OWNERS), listed(main, TRANSFERS)]
     revoked = blob(main, "revoked.toml")
     rows, pairs = [], []
+    on_main = set()
+    if commits:
+        # A replayed commit is read against its first parent as main then: it must be on main's first-parent line,
+        # not a commit that a merge's second parent brought in.
+        listing = gh("api", "--paginate", f"repos/{repo}/commits?sha={main}&per_page=100", "--jq",
+                     '.[] | .sha + " " + (.parents[0].sha // "")')
+        parents = dict((line.split(" ") + [""])[:2] for line in listing.splitlines() if line)
+        on_main = set(first_parents(parents, main))
 
     def one(label, base, head, main_commit, author, staged):
         changes, path, texts = entry_texts(base, head, main_commit)
@@ -626,8 +640,8 @@ def replay(env):
             rows.append((f"#{n}", f"refused: {e}"))
     for c in commits:
         try:
-            if not on_main(gh("api", f"repos/{repo}/compare/{c}...{main}", "--jq", ".status").strip()):
-                raise Refused("not a commit on main")
+            if c not in on_main:
+                raise Refused("not a commit on main's first-parent history")
             git("fetch", "-q", "--no-tags", "--depth=2", "origin", c)
             parent = git("rev-parse", f"{c}^1").decode().strip()
             pulls = json.loads(gh("api", f"repos/{repo}/commits/{c}/pulls"))

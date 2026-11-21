@@ -221,12 +221,12 @@ jobs:
 
   report:
     needs: [decide, inspect, merge]
-    # always(): a merge that was cancelled still gets its comment. A newer report waiting for the pull request
-    # replaces an older one, whose head is stale.
+    # always(): a merge that was cancelled still gets its comment. queue: max keeps every waiting report: a slower
+    # run for an older head must not displace the current head's, and it writes nothing once it sees the new head.
     if: ${{ always() && github.event_name == 'workflow_run' && needs.decide.outputs.native == 'true' }}
     concurrency:
       group: owner-update-report-${{ needs.decide.outputs.pr }}
-      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

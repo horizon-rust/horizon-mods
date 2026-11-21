@@ -1,14 +1,17 @@
 //! Every `.rs` file of the new package, reachable or not, parsed with `syn`. Two passes:
 //!
-//! - the syntax tree: attributes, paths, `use` trees and macro paths, outside items under exactly
-//!   `#[cfg(test)]`;
-//! - the tokens of the whole file, the same ones `syn` parsed, outside those items: the `unsafe`
-//!   and `extern` keywords and every macro name anywhere, macro arguments included, which the tree
-//!   leaves unparsed; and inside macro arguments, the `std` paths the tree can't see.
+//! - the syntax tree: attributes, paths, `use` trees and macros, outside items under exactly
+//!   `#[cfg(test)]`. Each allowed macro's arguments are parsed by that macro's own grammar
+//!   (expressions, a pattern, `static` items, a literal, a `cfg` predicate) and checked as part of
+//!   the tree; arguments that don't parse that way are refused, never scanned as tokens instead;
+//! - as a backstop, the tokens of the whole file, the same ones `syn` parsed, outside those items:
+//!   the `unsafe` and `extern` keywords and every macro name anywhere.
 //!
 //! Syntactic only: what a method call on a value the SDK returns does is not seen.
 
-use proc_macro2::{Delimiter, Group, LineColumn, Spacing, Span, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, LineColumn, Spacing, Span, TokenStream, TokenTree};
+use syn::parse::{ParseStream, Parser};
+use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
@@ -192,6 +195,136 @@ fn item_attrs(item: &Item) -> &[Attribute] {
     }
 }
 
+/// `forbid(unsafe_code)`, or a `cfg_attr` carrying one under any predicate, as the launcher reads it.
+fn forbids_unsafe(meta: &Meta) -> bool {
+    let Meta::List(list) = meta else {
+        return false;
+    };
+    let Ok(items) = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) else {
+        return false;
+    };
+    if list.path.is_ident("forbid") {
+        items.iter().any(|m| m.path().is_ident("unsafe_code"))
+    } else if list.path.is_ident("cfg_attr") {
+        items.iter().skip(1).any(forbids_unsafe)
+    } else {
+        false
+    }
+}
+
+/// An allowed macro's arguments, parsed by its grammar.
+enum Args {
+    Exprs(Vec<Expr>),
+    Matches(Box<(Expr, Pat, Option<Expr>)>),
+    Predicate(Box<Meta>),
+    Statics(Vec<(Vec<Attribute>, Type, Expr)>),
+    Include(syn::LitStr),
+    Nothing,
+}
+
+/// `format!`, `assert_eq!`, `write!`, `panic!` and the like: expressions, comma-separated (a named
+/// format argument `x = y` is an assignment expression).
+fn exprs(input: ParseStream) -> syn::Result<Vec<Expr>> {
+    Ok(Punctuated::<Expr, Token![,]>::parse_terminated(input)?
+        .into_iter()
+        .collect())
+}
+
+/// `vec![a, b]` or `vec![value; count]`.
+fn vec_args(input: ParseStream) -> syn::Result<Vec<Expr>> {
+    if input.is_empty() {
+        return Ok(Vec::new());
+    }
+    let first: Expr = input.parse()?;
+    if input.peek(Token![;]) {
+        input.parse::<Token![;]>()?;
+        return Ok(vec![first, input.parse()?]);
+    }
+    let mut out = vec![first];
+    while !input.is_empty() {
+        input.parse::<Token![,]>()?;
+        if input.is_empty() {
+            break;
+        }
+        out.push(input.parse()?);
+    }
+    Ok(out)
+}
+
+/// `matches!(expression, pattern if guard,)`.
+fn matches_args(input: ParseStream) -> syn::Result<(Expr, Pat, Option<Expr>)> {
+    let expr = input.parse()?;
+    input.parse::<Token![,]>()?;
+    let pat = Pat::parse_multi_with_leading_vert(input)?;
+    let guard = if input.peek(Token![if]) {
+        input.parse::<Token![if]>()?;
+        Some(input.parse()?)
+    } else {
+        None
+    };
+    if input.peek(Token![,]) {
+        input.parse::<Token![,]>()?;
+    }
+    Ok((expr, pat, guard))
+}
+
+/// `thread_local!`: `#[attr] pub static NAME: Type = init;`, any number.
+fn statics(input: ParseStream) -> syn::Result<Vec<(Vec<Attribute>, Type, Expr)>> {
+    let mut out = Vec::new();
+    while !input.is_empty() {
+        let attrs = input.call(Attribute::parse_outer)?;
+        input.parse::<syn::Visibility>()?;
+        input.parse::<Token![static]>()?;
+        input.parse::<syn::Ident>()?;
+        input.parse::<Token![:]>()?;
+        let ty = input.parse()?;
+        input.parse::<Token![=]>()?;
+        out.push((attrs, ty, input.parse()?));
+        if input.is_empty() {
+            break;
+        }
+        input.parse::<Token![;]>()?;
+    }
+    Ok(out)
+}
+
+/// `json!`: an object `{ key: value, ... }`, an array `[value, ...]`, or an expression; keys and
+/// expressions are collected for the tree pass.
+fn json_value(input: ParseStream, out: &mut Vec<Expr>) -> syn::Result<()> {
+    let list = |content: ParseStream, out: &mut Vec<Expr>, object: bool| -> syn::Result<()> {
+        while !content.is_empty() {
+            if object {
+                out.push(content.parse()?);
+                content.parse::<Token![:]>()?;
+            }
+            json_value(content, out)?;
+            if content.is_empty() {
+                break;
+            }
+            content.parse::<Token![,]>()?;
+        }
+        Ok(())
+    };
+    if input.peek(syn::token::Brace) {
+        let content;
+        syn::braced!(content in input);
+        list(&content, out, true)
+    } else if input.peek(syn::token::Bracket) {
+        let content;
+        syn::bracketed!(content in input);
+        list(&content, out, false)
+    } else {
+        out.push(input.parse()?);
+        Ok(())
+    }
+}
+
+fn json_args(input: ParseStream) -> syn::Result<Vec<Expr>> {
+    let mut out = Vec::new();
+    json_value(input, &mut out)?;
+    Ok(out)
+}
+
 pub fn check(report: &mut Report, package: &Package) {
     for (path, bytes) in package.texts.iter().filter(|(p, _)| p.ends_with(".rs")) {
         check_file(report, package, path, bytes);
@@ -237,6 +370,17 @@ pub fn check_file(report: &mut Report, package: &Package, path: &str, bytes: &[u
         path,
         exempt: Vec::new(),
     };
+    // The launcher appends `#[unsafe(no_mangle)]` exports to the crate root and refuses a root that
+    // forbids unsafe code (`prebuilt.rs`'s `check_entry_root`).
+    if path == "src/lib.rs" {
+        for attr in file.attrs.iter().filter(|a| forbids_unsafe(&a.meta)) {
+            checker.add(
+                Rule::Attribute,
+                attr.span(),
+                "the crate root forbids unsafe code, which the launcher refuses: deny it instead",
+            );
+        }
+    }
     checker.visit_file(&file);
     checker.tokens(tokens);
 }
@@ -292,13 +436,32 @@ impl Checker<'_> {
         }
         match meta {
             Meta::Path(_) => {}
-            Meta::NameValue(nv) => self.visit_expr(&nv.value),
+            // `#[doc = include_str!(..)]`: the macro is checked like any other.
+            Meta::NameValue(nv)
+                if name == "doc" && matches!(nv.value, Expr::Lit(_) | Expr::Macro(_)) =>
+            {
+                self.visit_expr(&nv.value)
+            }
+            Meta::NameValue(nv) => self.plain_meta(meta, nv.span(), Rule::Attribute),
+            Meta::List(list) if name.starts_with("horizon_") || name.starts_with("mod_api::") => {
+                self.add(
+                    Rule::Attribute,
+                    list.span(),
+                    format!("#[{name}] takes no arguments"),
+                )
+            }
             Meta::List(list) => match name.as_str() {
                 "cfg_attr" => {
                     let parser = syn::punctuated::Punctuated::<Meta, Token![,]>::parse_terminated;
                     match list.parse_args_with(parser) {
                         // The first is the predicate; the rest are attributes like any other.
-                        Ok(metas) => metas.iter().skip(1).for_each(|m| self.meta(m)),
+                        Ok(metas) => metas.iter().enumerate().for_each(|(i, m)| {
+                            if i == 0 {
+                                self.plain_meta(m, m.span(), Rule::Attribute)
+                            } else {
+                                self.meta(m)
+                            }
+                        }),
                         Err(_) => {
                             self.add(Rule::Attribute, list.span(), "#[cfg_attr] doesn't parse")
                         }
@@ -311,8 +474,24 @@ impl Checker<'_> {
                         Err(_) => self.add(Rule::Attribute, list.span(), "#[derive] doesn't parse"),
                     }
                 }
-                _ => self.std_tokens(list.tokens.clone()),
+                _ => self.plain_meta(meta, list.span(), Rule::Attribute),
             },
+        }
+    }
+
+    /// Arguments that hold no code: paths, literals, and lists of those (lints, `cfg` predicates,
+    /// `repr`, `deprecated(note = ..)`).
+    fn plain_meta(&mut self, meta: &Meta, span: Span, rule: Rule) {
+        match meta {
+            Meta::Path(_) => {}
+            Meta::NameValue(nv) if matches!(nv.value, Expr::Lit(_)) => {}
+            Meta::NameValue(_) => self.add(rule, span, "an argument value other than a literal"),
+            Meta::List(list) => {
+                match list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) {
+                    Ok(items) => items.iter().for_each(|m| self.plain_meta(m, span, rule)),
+                    Err(_) => self.add(rule, span, "arguments that aren't paths or literals"),
+                }
+            }
         }
     }
 
@@ -381,13 +560,65 @@ impl Checker<'_> {
         }
     }
 
-    /// `include_str!`/`include_bytes!`: one string literal, a relative path from this file's
-    /// directory without `..`, naming a non-Rust file of the package.
-    fn include(&mut self, group: &Group) {
-        let span = group.span();
-        let Ok(lit) = syn::parse2::<syn::LitStr>(group.stream()) else {
-            return self.add(Rule::Include, span, "argument is not one string literal");
+    /// An allowed macro's arguments, by its grammar, through the tree pass.
+    fn macro_args(&mut self, mac: &syn::Macro) {
+        let names = path_names(&mac.path);
+        let Some(name) = names.last().filter(|n| MACROS.contains(&n.as_str())) else {
+            return;
         };
+        let tokens = mac.tokens.clone();
+        let parsed = match name.as_str() {
+            "vec" => vec_args.parse2(tokens).map(Args::Exprs),
+            "matches" => matches_args
+                .parse2(tokens)
+                .map(|m| Args::Matches(Box::new(m))),
+            "cfg" => syn::parse2::<Meta>(tokens).map(|m| Args::Predicate(Box::new(m))),
+            "json" => json_args.parse2(tokens).map(Args::Exprs),
+            "thread_local" => statics.parse2(tokens).map(Args::Statics),
+            "line" | "column" if tokens.is_empty() => Ok(Args::Nothing),
+            "line" | "column" => Err(syn::Error::new(mac.span(), "takes no arguments")),
+            "include_str" | "include_bytes" => match syn::parse2::<syn::LitStr>(tokens) {
+                Ok(lit) => Ok(Args::Include(lit)),
+                Err(_) => {
+                    return self.add(
+                        Rule::Include,
+                        mac.span(),
+                        "argument is not one string literal",
+                    );
+                }
+            },
+            _ => exprs.parse2(tokens).map(Args::Exprs),
+        };
+        match parsed {
+            Err(e) => self.add(
+                Rule::Macro,
+                mac.span(),
+                format!("{name}!'s arguments don't parse as its grammar: {e}"),
+            ),
+            Ok(Args::Exprs(exprs)) => exprs.iter().for_each(|e| self.visit_expr(e)),
+            Ok(Args::Matches(m)) => {
+                let (expr, pat, guard) = *m;
+                self.visit_expr(&expr);
+                self.visit_pat(&pat);
+                guard.iter().for_each(|g| self.visit_expr(g));
+            }
+            Ok(Args::Predicate(meta)) => self.plain_meta(&meta, mac.span(), Rule::Macro),
+            Ok(Args::Statics(statics)) => {
+                for (attrs, ty, init) in &statics {
+                    attrs.iter().for_each(|a| self.attribute(a));
+                    self.visit_type(ty);
+                    self.visit_expr(init);
+                }
+            }
+            Ok(Args::Include(lit)) => self.include(&lit),
+            Ok(Args::Nothing) => {}
+        }
+    }
+
+    /// `include_str!`/`include_bytes!`: a relative path from this file's directory that stays in
+    /// the package once `.` and `..` are resolved, naming a non-Rust file under `assets/` or
+    /// `data/` (regular files only: the package has no links).
+    fn include(&mut self, lit: &syn::LitStr) {
         let value = lit.value();
         let mut target: Vec<&str> = self.path.split('/').collect();
         target.pop();
@@ -396,19 +627,22 @@ impl Checker<'_> {
         for part in value.split('/') {
             match part {
                 "." => {}
-                "" | ".." => bad = true,
+                ".." => bad |= target.pop().is_none(),
+                "" => bad = true,
                 _ => target.push(part),
             }
         }
         let target = target.join("/");
+        let data = target.starts_with("assets/") || target.starts_with("data/");
         if bad
+            || !data
             || target.to_ascii_lowercase().ends_with(".rs")
             || !self.package.files.contains(&target)
         {
             self.add(
                 Rule::Include,
-                span,
-                format!("{value:?} is not a non-Rust file of the package below this one"),
+                lit.span(),
+                format!("{value:?} is not a non-Rust file of the package's assets/ or data/"),
             );
         }
     }
@@ -421,15 +655,7 @@ impl Checker<'_> {
                 continue;
             }
             match token {
-                TokenTree::Group(g) => {
-                    let after_bang = i >= 2
-                        && matches!(&tokens[i - 1], TokenTree::Punct(p) if p.as_char() == '!')
-                        && matches!(&tokens[i - 2], TokenTree::Ident(id) if !KEYWORDS.contains(&unraw(id).as_str()));
-                    if after_bang {
-                        self.std_tokens(g.stream());
-                    }
-                    self.tokens(g.stream());
-                }
+                TokenTree::Group(g) => self.tokens(g.stream()),
                 TokenTree::Ident(id) => {
                     let name = unraw(id);
                     match id.to_string().as_str() {
@@ -445,41 +671,13 @@ impl Checker<'_> {
                         _ if name == "macro_rules" => {
                             self.add(Rule::MacroRules, id.span(), "macro_rules!")
                         }
-                        Some(TokenTree::Group(g)) if g.delimiter() != Delimiter::None => {
-                            if !MACROS.contains(&name.as_str()) {
-                                self.add(Rule::Macro, id.span(), format!("{name}! is not allowed"));
-                            } else if name == "include_str" || name == "include_bytes" {
-                                self.include(g);
-                            }
+                        Some(TokenTree::Group(g))
+                            if g.delimiter() != Delimiter::None
+                                && !MACROS.contains(&name.as_str()) =>
+                        {
+                            self.add(Rule::Macro, id.span(), format!("{name}! is not allowed"));
                         }
                         _ => {}
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// Inside tokens the tree doesn't parse (macro and attribute arguments): `std`, `core` or
-    /// `alloc` only as `<root>::<allowed module>`, or as a plain name (`self.core`).
-    fn std_tokens(&mut self, stream: TokenStream) {
-        let tokens: Vec<TokenTree> = stream.into_iter().collect();
-        for (i, token) in tokens.iter().enumerate() {
-            match token {
-                TokenTree::Group(g) => self.std_tokens(g.stream()),
-                TokenTree::Ident(id) if ROOTS.contains(&unraw(id).as_str()) => {
-                    let punct = |j: usize, c: char| matches!(tokens.get(j), Some(TokenTree::Punct(p)) if p.as_char() == c);
-                    if punct(i + 1, ':') && punct(i + 2, ':') {
-                        match tokens.get(i + 3) {
-                            Some(TokenTree::Ident(m)) if allowed_module(&unraw(m)) => {}
-                            _ => self.add(
-                                Rule::StdModule,
-                                id.span(),
-                                format!("{}:: in macro arguments", unraw(id)),
-                            ),
-                        }
-                    } else if matches!(tokens.get(i + 1), Some(TokenTree::Ident(a)) if a == "as") {
-                        self.add(Rule::StdRoot, id.span(), format!("{} renamed", unraw(id)));
                     }
                 }
                 _ => {}
@@ -513,8 +711,8 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        // Its arguments are the token pass's.
         self.macro_path(&mac.path);
+        self.macro_args(mac);
     }
 
     fn visit_path(&mut self, path: &'ast Path) {
@@ -592,8 +790,14 @@ mod tests {
                 .texts
                 .insert((*path).to_owned(), text.as_bytes().to_vec());
         }
-        package.files.insert("src/res/a.json".into());
-        package.files.insert("src/notes.txt".into());
+        for file in [
+            "assets/x/a.json",
+            "data/x/d.json",
+            "assets/x/y.rs",
+            "README.md",
+        ] {
+            package.files.insert(file.into());
+        }
         let mut report = Report::default();
         check(&mut report, &package);
         report.rules().iter().map(|r| r.id()).collect()
@@ -650,8 +854,8 @@ mod tests {
                     let n = !v.is_empty();
                     let d = std::time::Duration::from_secs(1) + Duration::ZERO;
                     let x = std::u32::MAX.min(core::f32::consts::PI as u32);
-                    let a = include_str!("res/a.json");
-                    let b = include_bytes!("./notes.txt");
+                    let a = include_str!("../assets/x/a.json");
+                    let b = include_bytes!("./../data/x/d.json");
                     println!("{s}{j}{j2}{n}{d:?}{x}{a}{}", b.len());
                     let _: HashMap<u8, u8> = HashMap::new();
                     let _ = core::mem::size_of::<u8>() + core::mem::take(&mut 1usize);
@@ -733,7 +937,16 @@ mod tests {
         refused("#![no_implicit_prelude]", &["R18"]);
         refused("#[unsafe(no_mangle)] pub fn f() {}", &["R15", "R18"]);
         // In macro or SDK attribute arguments, std paths too.
-        refused("#[mod_api::horizon_mod(std::fs::read)] struct S;", &["R21"]);
+        refused("#[mod_api::horizon_mod(std::fs::read)] struct S;", &["R18"]);
+        refused("#[allow(x = { std::fs::read(\"x\") })] fn f() {}", &["R18"]);
+        refused("#[cfg(any(unix, a = b))] fn f() {}", &["R18"]);
+        refused(
+            "#[deprecated(note = concat!(\"a\"))] fn f() {}",
+            &["R18", "R19"],
+        );
+        refused("#[must_use = env!(\"HOME\")] fn f() {}", &["R18", "R19"]);
+        refused("#[doc = env!(\"HOME\")] fn f() {}", &["R19"]);
+        assert!(rules("#[allow(dead_code, clippy::x, reason = \"y\")] #[cfg(all(unix, not(test), feature = \"f\"))] #[deprecated(note = \"n\")] #[repr(u8)] enum E { A }").is_empty());
         refused("#[derive(std::io::Read)] struct S;", &["R21"]);
     }
 
@@ -771,25 +984,32 @@ mod tests {
     }
 
     #[test]
-    fn include_reads_only_non_rust_files_of_the_package_below() {
-        refused(
-            "const A: &str = include_str!(\"../assets/x.json\");",
-            &["R20"],
-        );
-        refused(
-            "const A: &str = include_str!(\"res/../res/a.json\");",
-            &["R20"],
-        );
-        refused("const A: &str = include_str!(\"/etc/passwd\");", &["R20"]);
-        refused("const A: &str = include_str!(\"C:\\\\x\");", &["R20"]);
-        refused("const A: &str = include_str!(\"lib.rs\");", &["R20"]);
-        refused(
-            "const A: &[u8] = include_bytes!(\"missing.json\");",
-            &["R20"],
-        );
-        refused("const A: &str = include_str!(\"res//a.json\");", &["R20"]);
-        refused("const A: &str = include_str!(\"\");", &["R20"]);
-        refused("const A: &str = include_str!(\"res/a.json\", );", &["R20"]);
+    fn include_reads_only_assets_and_data_of_the_package() {
+        assert!(rules("const A: &str = include_str!(\"../assets/x/a.json\");").is_empty());
+        assert!(rules("const A: &[u8] = include_bytes!(r\"../data/x/d.json\");").is_empty());
+        assert!(rules("const A: &str = include_str!(\"../assets/../data/x/d.json\");").is_empty());
+        // Relative to the file that includes it.
+        let nested = [(
+            "src/a/b.rs",
+            "const A: &str = include_str!(\"../../assets/x/a.json\");",
+        )];
+        assert!(rules_of(&nested).is_empty());
+        for arg in [
+            "\"../../assets/x/a.json\"",
+            "\"../../../etc/passwd\"",
+            "\"/etc/passwd\"",
+            "\"C:\\\\x\"",
+            "\"lib.rs\"",
+            "\"../assets/x/y.rs\"",
+            "\"../README.md\"",
+            "\"../assets/x/missing.json\"",
+            "\"..//assets/x/a.json\"",
+            "\"\"",
+            "\"../assets/x/a.json\", ",
+            "b\"../assets/x/a.json\"",
+        ] {
+            refused(&format!("const A: &str = include_str!({arg});"), &["R20"]);
+        }
         refused(
             "const A: &str = include_str!(concat!(\"/etc/\", \"passwd\"));",
             &["R19", "R20"],
@@ -806,14 +1026,96 @@ mod tests {
             "#[doc = include_str!(\"../README.md\")] fn f() {}",
             &["R20"],
         );
-        assert!(rules("const A: &str = include_str!(r\"res/a.json\");").is_empty());
-        // Relative to the file that includes it.
-        assert!(
-            rules_of(&[("src/res/m.rs", "const A: &str = include_str!(\"a.json\");")]).is_empty()
+    }
+
+    #[test]
+    fn code_hidden_in_allowed_macro_arguments_is_checked_as_code() {
+        refused(
+            "fn f() { format!(\"{}\", { #[no_mangle] fn g() {} 0 }); }",
+            &["R18"],
         );
-        assert_eq!(
-            rules_of(&[("src/m.rs", "const A: &str = include_str!(\"a.json\");")]),
-            ["R20"]
+        refused(
+            "fn f() { format!(\"{}\", { #[path = \"x\"] mod m; 0 }); }",
+            &["R18"],
+        );
+        refused("fn f() { format!(\"{}\", { use std::fs; 0 }); }", &["R21"]);
+        refused("fn f() { assert!({ use std as s; true }); }", &["R22"]);
+        refused("fn f() { println!(\"{}\", { unsafe { 1 } }); }", &["R15"]);
+        refused("fn f() { vec![{ extern \"C\" fn g() {} 1 }]; }", &["R16"]);
+        refused(
+            "fn f() { assert_eq!(1, { mod m { include!(\"x.rs\"); } 1 }); }",
+            &["R19"],
+        );
+        refused(
+            "fn f() { let _ = matches!(1, x if { std::process::exit(0); x > 0 }); }",
+            &["R21"],
+        );
+        refused(
+            "fn f() { let _ = mod_api::serde_json::json!({ \"a\": [std::env::var(\"X\")] }); }",
+            &["R21"],
+        );
+        refused("thread_local! { #[no_mangle] static A: u8 = 0; }", &["R18"]);
+        refused(
+            "thread_local! { static A: std::fs::File = todo!(); }",
+            &["R21"],
+        );
+        refused(
+            "fn f() { vec![std::net::TcpStream::connect(\"x\")]; }",
+            &["R21"],
+        );
+    }
+
+    #[test]
+    fn macro_arguments_must_parse_by_the_macros_grammar() {
+        for m in [
+            "vec![1; 2; 3]",
+            "vec![struct S;]",
+            "assert_eq!(a b)",
+            "format!(\"{}\", fn g() {})",
+            "matches!(x)",
+            "matches!(x, Some(_) if)",
+            "line!(x)",
+            "cfg!(a = { 1 })",
+            "json!({ \"a\" 1 })",
+            "json!({ \"a\": })",
+            "json!([1 2])",
+        ] {
+            refused(&format!("fn f() {{ let _ = {m}; }}"), &["R19"]);
+        }
+        refused("thread_local! { fn f() {} }", &["R19"]);
+        refused("thread_local! { static A: u8; }", &["R19"]);
+    }
+
+    #[test]
+    fn allowed_macros_nest_and_qualify() {
+        let src = r#"
+            fn f(x: Option<u8>, v: Vec<u8>) {
+                assert_eq!(std::format!("x"), "x");
+                assert!(core::matches!(x, Some(1) | None if v.is_empty()), "{}", std::format!("{:?}", v));
+                let _ = vec![0u8; 4];
+                let _ = vec![vec![1], std::vec![2,]];
+                let _ = mod_api::serde_json::json!({ "a": [1, v.len(), null], "b": { "c": true }, "d": x.map(|y| y + 1) });
+                let _ = cfg!(any(unix, target_os = "windows"));
+                debug_assert_ne!(line!(), column!());
+                panic!("{n}", n = std::string::String::new());
+            }
+            thread_local! {
+                pub static A: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+                static B: u8 = 1
+            }
+        "#;
+        assert!(rules(src).is_empty(), "{:?}", rules(src));
+    }
+
+    #[test]
+    fn a_crate_root_that_forbids_unsafe_code_is_refused_as_the_launcher_does() {
+        refused("#![forbid(unsafe_code)]", &["R18"]);
+        refused("#![forbid(missing_docs, unsafe_code)]", &["R18"]);
+        refused("#![cfg_attr(not(test), forbid(unsafe_code))]", &["R18"]);
+        assert!(rules("#![deny(unsafe_code)] #![forbid(missing_docs)]").is_empty());
+        // Only the crate root.
+        assert!(
+            rules_of(&[("src/lib.rs", ""), ("src/m.rs", "#![forbid(unsafe_code)]")]).is_empty()
         );
     }
 

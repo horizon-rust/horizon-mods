@@ -119,14 +119,19 @@ impl Report {
         line: usize,
         detail: impl Into<String>,
     ) {
+        let finding = Finding {
+            rule,
+            side,
+            path: path.to_owned(),
+            line,
+            detail: detail.into(),
+        };
+        // The tree and the token pass can both see one macro.
+        if self.findings.contains(&finding) {
+            return;
+        }
         if self.findings.len() < MAX_FINDINGS {
-            self.findings.push(Finding {
-                rule,
-                side,
-                path: path.to_owned(),
-                line,
-                detail: detail.into(),
-            });
+            self.findings.push(finding);
         } else {
             self.dropped += 1;
         }
@@ -233,8 +238,11 @@ mod tests {
     #[test]
     fn findings_are_capped() {
         let mut r = Report::default();
-        for _ in 0..MAX_FINDINGS + 5 {
-            r.add(Rule::Unsafe, Side::New, "src/lib.rs", 1, "unsafe");
+        r.add(Rule::Unsafe, Side::New, "src/lib.rs", 0, "unsafe");
+        r.add(Rule::Unsafe, Side::New, "src/lib.rs", 0, "unsafe");
+        assert_eq!(r.findings.len(), 1, "the same finding twice is one");
+        for i in 1..MAX_FINDINGS + 5 {
+            r.add(Rule::Unsafe, Side::New, "src/lib.rs", i, "unsafe");
         }
         assert_eq!(r.findings.len(), MAX_FINDINGS);
         assert!(r.to_json().ends_with("\"dropped\":5}"));

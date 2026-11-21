@@ -11,7 +11,8 @@ use crate::report::{Report, Rule, Side};
 pub const SDK_DEPENDENCY: &str = "horizon-mod-api";
 pub const SDK_PATH: &str = ".horizon/sdk/api/crates/horizon-mod-api";
 
-const CARGO_TABLES: [&str; 5] = ["package", "dependencies", "lib", "lints", "workspace"];
+/// Not `[workspace]`, `[patch]` or `[replace]`, which the launcher refuses (`crates.rs`'s `wanted`).
+const CARGO_TABLES: [&str; 4] = ["package", "dependencies", "lib", "lints"];
 /// Descriptive `[package]` keys, and `build` only as `false`.
 const PACKAGE_KEYS: [&str; 15] = [
     "name",
@@ -226,12 +227,6 @@ pub fn cargo_rules(report: &mut Report, cargo: &Table) {
                 _ => refuse(format!("lib.{key} is not allowed")),
             }
         }
-    }
-    if cargo
-        .get("workspace")
-        .is_some_and(|w| w.as_table().is_none_or(|t| !t.is_empty()))
-    {
-        refuse("[workspace] other than empty".into());
     }
     let sdk_only = cargo
         .get("dependencies")
@@ -484,8 +479,8 @@ mod tests {
         );
         assert!(p.rules().is_empty());
         let p = Pair::new()
-            .set(false, "Cargo.toml", &cargo("0.1.0", "build = false\n[lib]\npath = \"src/lib.rs\"\n[workspace]\n[lints.rust]\nunsafe_code = \"forbid\""))
-            .set(true, "Cargo.toml", &cargo("0.2.0", "build = false\n[lib]\npath = \"src/lib.rs\"\n[workspace]\n[lints.rust]\nunsafe_code = \"forbid\""));
+            .set(false, "Cargo.toml", &cargo("0.1.0", "build = false\n[lib]\npath = \"src/lib.rs\"\n[lints.rust]\nunsafe_code = \"forbid\""))
+            .set(true, "Cargo.toml", &cargo("0.2.0", "build = false\n[lib]\npath = \"src/lib.rs\"\n[lints.rust]\nunsafe_code = \"forbid\""));
         assert!(p.rules().is_empty(), "{:?}", p.rules());
     }
 
@@ -543,6 +538,7 @@ mod tests {
             "[features]\ndefault = []",
             "[profile.release]\nlto = true",
             "[workspace]\nmembers = [\"assets/x\"]",
+            "[workspace]",
             "[[bin]]\nname = \"x\"\npath = \"src/x.rs\"",
         ] {
             let p = Pair::new()

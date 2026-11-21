@@ -73,6 +73,12 @@ pub(crate) mod testutil {
         crc: Option<u32>,
         uncompressed: u64,
         real_crc: u32,
+        flags: u16,
+        extra: Vec<u8>,
+        local_extra: Vec<u8>,
+        local_name: Option<Vec<u8>>,
+        local_crc: Option<u32>,
+        local_method: Option<u16>,
     }
 
     impl Entry {
@@ -86,6 +92,12 @@ pub(crate) mod testutil {
                 crc: None,
                 uncompressed: data.len() as u64,
                 real_crc: crc32(data),
+                flags: 0x0800,
+                extra: Vec::new(),
+                local_extra: Vec::new(),
+                local_name: None,
+                local_crc: None,
+                local_method: None,
             }
         }
         pub fn file(name: &str, data: &[u8]) -> Entry {
@@ -120,15 +132,48 @@ pub(crate) mod testutil {
             let start = f.data_start().unwrap() as usize;
             let compressed = bytes[start..start + f.compressed_size() as usize].to_vec();
             Entry {
-                name: name.as_bytes().to_vec(),
                 data: compressed,
-                mode: 0o100644,
                 method: 8,
-                size: None,
-                crc: None,
                 uncompressed: data.len() as u64,
                 real_crc: crc32(data),
+                ..Entry::file(name, b"")
             }
+        }
+        /// Fields that make the local header or the extra fields say something else.
+        pub fn with(self, f: impl FnOnce(&mut Entry)) -> Entry {
+            let mut e = self;
+            f(&mut e);
+            e
+        }
+        pub fn set_flags(&mut self, flags: u16) {
+            self.flags = flags;
+        }
+        pub fn set_local_name(&mut self, name: &str) {
+            self.local_name = Some(name.as_bytes().to_vec());
+        }
+        pub fn set_local_crc(&mut self, crc: u32) {
+            self.local_crc = Some(crc);
+        }
+        pub fn set_local_method(&mut self, method: u16) {
+            self.local_method = Some(method);
+        }
+        /// A 0x7075 Unicode path field naming `path`, in the central record, the local one or both.
+        pub fn unicode_path(&mut self, path: &str, central: bool, local: bool) {
+            let mut field = 0x7075u16.to_le_bytes().to_vec();
+            field.extend(((5 + path.len()) as u16).to_le_bytes());
+            field.push(1);
+            field.extend(crc32(&self.name).to_le_bytes());
+            field.extend(path.as_bytes());
+            if central {
+                self.extra.extend(&field);
+            }
+            if local {
+                self.local_extra.extend(&field);
+            }
+        }
+        pub fn raw_extra(&mut self, field: &[u8]) {
+            self.extra.extend(field);
+            self.local_extra.extend(field);
         }
         pub fn claiming(self, size: u64) -> Entry {
             Entry {
@@ -161,32 +206,42 @@ pub(crate) mod testutil {
             let offset = out.len() as u32;
             let size = e.size.unwrap_or(e.uncompressed).min(u64::from(u32::MAX)) as u32;
             let crc = e.crc.unwrap_or(e.real_crc);
-            let common = |v: &mut Vec<u8>| {
-                v.extend(0x0800u16.to_le_bytes()); // UTF-8 names
-                v.extend(e.method.to_le_bytes());
+            let common = |v: &mut Vec<u8>, method: u16, crc: u32, name: &[u8], extra: &[u8]| {
+                v.extend(e.flags.to_le_bytes());
+                v.extend(method.to_le_bytes());
                 v.extend(0u16.to_le_bytes());
                 v.extend(0x21u16.to_le_bytes());
                 v.extend(crc.to_le_bytes());
                 v.extend((e.data.len() as u32).to_le_bytes());
                 v.extend(size.to_le_bytes());
-                v.extend((e.name.len() as u16).to_le_bytes());
-                v.extend(0u16.to_le_bytes());
+                v.extend((name.len() as u16).to_le_bytes());
+                v.extend((extra.len() as u16).to_le_bytes());
             };
+            let local_name = e.local_name.as_deref().unwrap_or(&e.name);
             out.extend(0x0403_4b50u32.to_le_bytes());
             out.extend(20u16.to_le_bytes());
-            common(&mut out);
-            out.extend(&e.name);
+            let local_method = e.local_method.unwrap_or(e.method);
+            common(
+                &mut out,
+                local_method,
+                e.local_crc.unwrap_or(crc),
+                local_name,
+                &e.local_extra,
+            );
+            out.extend(local_name);
+            out.extend(&e.local_extra);
             out.extend(&e.data);
             central.extend(0x0201_4b50u32.to_le_bytes());
             central.extend((3u16 << 8 | 20).to_le_bytes());
             central.extend(20u16.to_le_bytes());
-            common(&mut central);
+            common(&mut central, e.method, crc, &e.name, &e.extra);
             central.extend(0u16.to_le_bytes());
             central.extend(0u16.to_le_bytes());
             central.extend(0u16.to_le_bytes());
             central.extend((e.mode << 16).to_le_bytes());
             central.extend(offset.to_le_bytes());
             central.extend(&e.name);
+            central.extend(&e.extra);
         }
         let start = out.len() as u32;
         out.extend(&central);

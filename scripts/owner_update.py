@@ -25,15 +25,19 @@ anything else is `off`, and every native update waits for a reviewer):
 The workflow's `inspect` job then checks the whole new package against the previous release with tools/native-subset;
 `merge` merges only when that passes and NATIVE_AUTO_MERGE is `on`.
 
-Then it writes `pr`, `sha`, `kind`, `id` and the blobs it read on main (`entry`: mods/<id>.toml, `revoked`:
-revoked.toml) to $GITHUB_OUTPUT, so the merge can make sure main still has them; for a native mod also `native`,
-`version`, both packages' URLs and SHA-256s, `pins` (each SDK release's commit and its horizon-mixins revision) and
-the blobs of the two lists (`owners`, `transfers`). Anything else: the reason, and the pull request waits for a
-reviewer as before. Its output holds the pull request's text, so the runner reads no workflow command from it.
+Every read of main is at one commit, fetched once: `base`. Then it writes `pr`, `sha`, `kind`, `id`, `base` and the
+blobs it read there (`entry`: mods/<id>.toml, `revoked`: revoked.toml) to $GITHUB_OUTPUT, so the merge can make sure
+main still has them; for a native mod also `native`, `version`, both packages' URLs and SHA-256s, `pins` (each SDK
+release's commit and its horizon-mixins revision) and the blobs of the two lists (`owners`, `transfers`). Anything
+else: the reason, and the pull request waits for a reviewer as before. Its output holds the pull request's text, so
+the runner reads no workflow command from it.
 
-`owner_update.py replay` (workflow_dispatch) reads pull requests (REPLAY_PRS, else every open one) and merge commits
-on main (REPLAY_COMMITS) the same way, merges nothing, and writes the native pairs it finds as `pairs` (JSON) and
-`pins` for the replay's package check.
+`owner_update.py merge` (the `merge` job) authorizes again at the main of that moment and merges; see `merge`.
+`owner_update.py report` (the `report` job) comments on a native update that was not merged, unless its head moved on.
+
+`owner_update.py replay` (workflow_dispatch) reads pull requests (REPLAY_PRS, else every open one; each open into main
+and not a draft) and merge commits on main (REPLAY_COMMITS) the same way, merges nothing, and writes the native pairs
+it finds as `pairs` (JSON) and `pins` for the replay's package check.
 
 Environment: GH_TOKEN (read), GH_REPO, NATIVE_AUTO_MERGE, and the check's workflow run: HEAD_SHA, HEAD_REPO,
 HEAD_BRANCH, RUN_EVENT, RUN_PATH. Needs git and python3 3.11+.
@@ -245,8 +249,10 @@ def check_passed(runs):
     return newest_run.get("status") == "completed" and newest_run.get("conclusion") == "success"
 
 
-def gh(*args):
-    out = subprocess.run(["gh", *args], capture_output=True, text=True)
+def gh(*args, token=None):
+    """`token`: another GH_TOKEN for this call only."""
+    env = {**os.environ, "GH_TOKEN": token} if token else None
+    out = subprocess.run(["gh", *args], capture_output=True, text=True, env=env)
     if out.returncode:
         raise Refused(f"gh {' '.join(args[:2])}: {out.stderr.strip()}")
     return out.stdout
@@ -265,6 +271,26 @@ def blob(commit, path):
     if kind != b"blob" or mode_ not in (b"100644", b"100755"):
         raise Refused(f"{path} at {commit[:12]} is not a regular file")
     return git("show", f"{commit}:{path}")
+
+
+def blob_id(commit, path):
+    """The id of `path`'s blob at `commit`; "" when it isn't there, "-" when it is not a regular file."""
+    tree = git("ls-tree", "-z", commit, "--", path)
+    if not tree:
+        return ""
+    mode_, kind, rest = tree.split(b" ", 2)
+    if kind != b"blob" or mode_ not in (b"100644", b"100755"):
+        return "-"
+    return rest.split(b"\t", 1)[0].decode()
+
+
+def fetch_main():
+    """main's head, fetched once as refs/owner/main: every read of main that follows is at this commit."""
+    git("fetch", "-q", "--no-tags", "--depth=1", "origin", "+refs/heads/main:refs/owner/main")
+    main = git("rev-parse", "refs/owner/main").decode().strip()
+    if not SHA.fullmatch(main):
+        raise Refused("no main")
+    return main
 
 
 def listed(commit, path):
@@ -344,33 +370,211 @@ def decide(env):
     runs = json.loads(gh("api", f"repos/{repo}/commits/{sha}/check-runs?check_name=check&per_page=100"))
     if not check_passed(runs["check_runs"]):
         raise Refused(f"the required check `check` is not a success on {sha}")
-    base = gh("api", f"repos/{repo}/compare/main...{sha}", "--jq", ".merge_base_commit.sha").strip()
+    main = fetch_main()
+    base = gh("api", f"repos/{repo}/compare/{main}...{sha}", "--jq", ".merge_base_commit.sha").strip()
     if not SHA.fullmatch(base):
         raise Refused("no merge base")
-    git("fetch", "-q", "--no-tags", "--depth=1", "origin", base, f"+refs/pull/{n}/head:refs/owner/pr",
-        "+refs/heads/main:refs/owner/main")
+    git("fetch", "-q", "--no-tags", "--depth=1", "origin", base, f"+refs/pull/{n}/head:refs/owner/pr")
     if git("rev-parse", "refs/owner/pr").decode().strip() != sha:
         raise Refused(f"#{n}'s head moved on from {sha}")
-    main = git("rev-parse", "refs/owner/main").decode().strip()
     changes, path, texts = entry_texts(base, sha, main)
     lists = [listed(main, OWNERS), listed(main, TRANSFERS)]
     native = mode(env.get("NATIVE_AUTO_MERGE", ""))
     id_, kind, versions = eligible(changes, *texts, blob(main, "revoked.toml"), pr["user"]["id"], *lists, native)
-    out = {"pr": n, "kind": KINDS[kind], "id": id_}
-    out["entry"], out["revoked"] = (git("rev-parse", f"{main}:{p}").decode().strip() for p in (path, "revoked.toml"))
+    out = {"pr": n, "kind": KINDS[kind], "id": id_, "base": main}
+    out.update({k: blob_id(main, p) for k, p in authorizing(id_, kind == NATIVE).items()})
     if kind == NATIVE:
         pins = released_pins()
         if not pins:
             raise Refused(f"no SDK release of {ENGINE} to check the package's pin against")
         out.update(native_pair(repo, id_, texts[0], texts[1]), native="true", pins=pins_line(pins))
-        out["owners"], out["transfers"] = (git("rev-parse", f"{main}:{p}").decode().strip()
-                                           for p in (OWNERS, TRANSFERS))
         print(f"#{n}: {id_} {', '.join(versions)}, an owner's update of a native mod (opened by id "
               f"{pr['user']['id']}): the entry's rules hold; the package check decides ({native})")
     else:
         print(f"#{n}: {id_} {', '.join(versions)}, an owner's update of {KINDS[kind]} (opened by id "
               f"{pr['user']['id']})")
     return out
+
+
+def authorizing(id_, native):
+    """The files on main a decision rests on, by the output that holds each one's blob."""
+    paths = {"entry": f"mods/{id_}.toml", "revoked": "revoked.toml"}
+    if native:
+        paths.update(owners=OWNERS, transfers=TRANSFERS)
+    return paths
+
+
+def decided(env):
+    """What `decide` wrote, from the merge job's environment, each value checked for its shape."""
+    d = {k: env.get(k.upper(), "") for k in ("pr", "sha", "base", "id", "native", "entry", "revoked", "owners",
+                                             "transfers")}
+    blob_ = re.compile(r"[0-9a-f]{40}|")
+    if not (re.fullmatch(r"[1-9][0-9]{0,9}", d["pr"]) and SHA.fullmatch(d["sha"]) and SHA.fullmatch(d["base"])
+            and re.fullmatch(r"[a-z0-9_]{1,64}", d["id"]) and d["native"] in ("true", "")
+            and all(blob_.fullmatch(d[k]) for k in ("entry", "revoked", "owners", "transfers"))
+            and SHA.fullmatch(d["entry"]) and SHA.fullmatch(d["revoked"])):
+        raise Refused("the decision's outputs are malformed")
+    return d
+
+
+def authorize(d, main, blobs, pr, repo):
+    """Whether the decision `d` still holds at `main`, one commit: `blobs` are the authorizing files' blob ids there
+    (`authorizing`) and must be the ones the decision read; `pr` is the live pull request, which must still be open
+    into `repo`'s main, not a draft, at the head that was checked."""
+    for key, path in authorizing(d["id"], d["native"] == "true").items():
+        if blobs.get(key) != d[key]:
+            raise Refused(f"{path} on main ({main[:12]}) is not what the decision read at {d['base'][:12]}")
+    if pr.get("state") != "open" or pr.get("merged") or pr.get("draft"):
+        raise Refused(f"#{d['pr']} is no longer open, or is a draft")
+    if (pr["base"]["ref"], pr["base"]["repo"]["full_name"]) != ("main", repo):
+        raise Refused(f"#{d['pr']} no longer goes into main")
+    if pr["head"]["sha"] != d["sha"]:
+        raise Refused(f"#{d['pr']}'s head moved on from {d['sha']}")
+
+
+def landed(d, main, parents, blobs, changes, pr):
+    """What is wrong with a merge that happened: the squashed commit's `parents`, the authorizing `blobs` at its
+    parent, the `changes` it makes to that parent and the pull request `pr` afterwards. Empty when it is the merge
+    that was authorized."""
+    problems = []
+    if len(parents) != 1:
+        problems.append(f"the merge commit has {len(parents)} parents")
+    elif parents[0] != main:
+        # main moved between the authorization and the merge: the decision must hold at the commit it merged onto.
+        for key, path in authorizing(d["id"], d["native"] == "true").items():
+            if blobs.get(key) != d[key]:
+                problems.append(f"{path} changed on main between the authorization and the merge")
+    if changes != [("M", f"mods/{d['id']}.toml")]:
+        problems.append("the merge changes more than mods/" + d["id"] + ".toml")
+    if pr.get("base", {}).get("ref") != "main" or not pr.get("merged"):
+        problems.append(f"#{d['pr']} did not merge into main")
+    return problems
+
+
+def merge(env):
+    """Merges the pull request `decide` found eligible, as the App, if its decision still holds; the merge job only
+    runs this when it may (a native update: NATIVE_AUTO_MERGE `on` and its packages passed). Returns the merge
+    commit and what is wrong with it (empty when nothing is); raises Refused when it doesn't merge.
+
+    GitHub's merge API takes the head as a precondition (`sha`) but not main: it squashes onto main as it is when the
+    call arrives. Branch protection doesn't require an up-to-date branch and there is no merge queue; updating main
+    directly, which could name the parent, would not pass the required `check`. So main is fetched once, the decision
+    is authorized at that commit (its blobs of the entry, revoked.toml and the owner lists are the decided ones, and
+    the live pull request is open into main, not a draft, at the checked head), and the call follows at once. The
+    window left is that call's own latency, under a second; the workflow's `owner-update-merge` group runs one merge
+    at a time, so no other owner update lands in it. A maintainer's push in it would still be squashed under: so after
+    the merge its parent is read, and when that is not the authorized commit the decision is checked again there,
+    together with the commit's changes (only the entry) and the pull request's base. Anything wrong fails the job
+    loudly: a merge can't be taken back by the workflow, and the launcher refuses a revoked id whatever the index
+    says."""
+    d, repo = decided(env), env["GH_REPO"]
+    if d["native"] == "true" and (mode(env.get("MODE", "")) != "on" or env.get("VERDICT") != "pass"):
+        raise Refused("a native update merges only when NATIVE_AUTO_MERGE is on and its packages pass")
+    main = fetch_main()
+    paths = authorizing(d["id"], d["native"] == "true")
+    blobs = {k: blob_id(main, p) for k, p in paths.items()}
+    pr = json.loads(gh("api", f"repos/{repo}/pulls/{d['pr']}"))
+    authorize(d, main, blobs, pr, repo)
+    result = json.loads(gh("api", "-X", "PUT", f"repos/{repo}/pulls/{d['pr']}/merge", "-f", "merge_method=squash",
+                           "-f", f"sha={d['sha']}", token=env["MERGE_TOKEN"]))
+    commit = str(result.get("sha", ""))
+    if not (result.get("merged") and SHA.fullmatch(commit)):
+        raise Refused(f"#{d['pr']} did not merge")
+    try:
+        git("fetch", "-q", "--no-tags", "--depth=2", "origin", commit)
+        parents = git("rev-parse", f"{commit}^@").decode().split()
+        blobs_then = {k: blob_id(parents[0], p) for k, p in paths.items()} if parents else {}
+        diff = git("diff", "--name-status", "--no-renames", "-z", f"{commit}^1", commit).decode().split("\0")
+        changes = list(zip(diff[0::2], diff[1::2]))
+        after = json.loads(gh("api", f"repos/{repo}/pulls/{d['pr']}"))
+    except (Refused, subprocess.CalledProcessError, ValueError) as e:
+        return commit, [f"the merge couldn't be read back: {e}"]
+    return commit, landed(d, main, parents, blobs_then, changes, after)
+
+
+RULES = re.compile(r"R[0-9]{1,2}(,R[0-9]{1,2})*")
+MARKER = "<!-- native-auto-merge -->"
+
+
+def report_plan(mode_, verdict, rules, merged, sha, head, repo):
+    """The comment on a native update that did not merge by itself and whether to label it `needs-review`, or None
+    when there is nothing to say: it merged, the switch is off, or the pull request's head is no longer `sha` (the
+    run for the new head reports). Fixed text: only the mode, the verdict, rule ids and the commit."""
+    if merged == "true" or head != sha or mode_ not in ("shadow", "on"):
+        return None
+    rules = rules if RULES.fullmatch(rules) else ""
+    if verdict not in ("pass", "refused") or (verdict == "refused" and not rules):
+        verdict = "error"
+    listed_rules = (f"{rules.replace(',', ', ')} ([what they mean](https://github.com/{repo}/blob/main/tools/"
+                    "native-subset/README.md#rules))")
+    shadow = "Shadow run, nothing merges by itself yet: "
+    text = {
+        ("shadow", "pass"): f"{shadow}this native mod update passed the automatic checks at {sha} and would have"
+                            " merged once auto-merge is on. A reviewer merges it as before.",
+        ("shadow", "refused"): f"{shadow}the automatic checks at {sha} refused rules {listed_rules}. A reviewer merges"
+                               " it as before.",
+        ("shadow", "error"): f"{shadow}the packages at {sha} could not be checked automatically. A reviewer merges it"
+                             " as before.",
+        ("on", "pass"): f"This native mod update passed the automatic checks at {sha} but was not merged by itself. It"
+                        " waits for a reviewer.",
+        ("on", "refused"): f"This native mod update waits for a reviewer: the automatic checks at {sha} refused rules"
+                           f" {listed_rules}.",
+        ("on", "error"): f"This native mod update waits for a reviewer: its packages at {sha} could not be checked"
+                         " automatically.",
+    }[mode_, verdict]
+    return f"{MARKER}\n{text}", (mode_, verdict) != ("shadow", "pass")
+
+
+def report(env):
+    """Comments on a native update and labels it, as report_plan says. One comment a pull request, edited on each
+    new head. The job runs one report a pull request at a time, and the head is read again right before each write,
+    so a run for an older head never writes over the newer one's."""
+    repo, n, sha = env["GH_REPO"], env.get("PR", ""), env.get("SHA", "")
+    if not (re.fullmatch(r"[1-9][0-9]{0,9}", n) and SHA.fullmatch(sha)):
+        raise Refused("the decision's outputs are malformed")
+
+    def head():
+        """The live head, or "" once the pull request is closed or merged."""
+        return gh("api", f"repos/{repo}/pulls/{n}", "--jq",
+                  'if .state == "open" and (.merged | not) then .head.sha else "" end').strip()
+
+    plan = report_plan(mode(env.get("NATIVE_AUTO_MERGE", "")), env.get("VERDICT", ""), env.get("RULES", ""),
+                       env.get("MERGED", ""), sha, head(), repo)
+    if plan is None:
+        return "nothing to report"
+    body, label = plan
+    ids = gh("api", "--paginate", f"repos/{repo}/issues/{n}/comments", "--jq",
+             f'.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("{MARKER}"))) | .id').split()
+    if head() != sha:
+        return "the head moved on: the run for the new head reports"
+    if ids and ids[-1].isdigit():
+        gh("api", "--silent", "-X", "PATCH", f"repos/{repo}/issues/comments/{ids[-1]}", "-f", f"body={body}")
+    else:
+        gh("api", "--silent", f"repos/{repo}/issues/{n}/comments", "-f", f"body={body}")
+    if label:
+        if head() != sha:
+            return "commented; the head moved on before the label"
+        try:
+            gh("api", "--silent", f"repos/{repo}/labels/needs-review")
+        except Refused:
+            gh("api", "--silent", f"repos/{repo}/labels", "-f", "name=needs-review", "-f", "color=fbca04", "-f",
+               "description=Waits for a reviewer")
+        gh("api", "--silent", f"repos/{repo}/issues/{n}/labels", "-f", "labels[]=needs-review")
+    return "commented and labelled" if label else "commented"
+
+
+def replayable(pr):
+    """Why the replay doesn't read a pull request, or None: like `decide`, only one open into main, not a draft."""
+    if pr.get("state") != "open" or pr.get("draft"):
+        return "not open, or a draft"
+    if pr.get("base", {}).get("ref") != "main":
+        return "not into main"
+    return None
+
+
+def on_main(status):
+    """Whether a commit is on main, by GitHub's comparison of it with main (`compare/<commit>...<main>`)."""
+    return status in ("ahead", "identical")
 
 
 def replay(env):
@@ -386,8 +590,7 @@ def replay(env):
     if not numbers and not commits:
         numbers = gh("api", "--paginate", f"repos/{repo}/pulls?state=open&base=main&per_page=100", "--jq",
                      ".[].number").split()
-    git("fetch", "-q", "--no-tags", "--depth=1", "origin", "+refs/heads/main:refs/owner/main")
-    main = git("rev-parse", "refs/owner/main").decode().strip()
+    main = fetch_main()
     lists = [listed(main, OWNERS), listed(main, TRANSFERS)]
     revoked = blob(main, "revoked.toml")
     rows, pairs = [], []
@@ -410,8 +613,11 @@ def replay(env):
     for n in numbers:
         try:
             pr = json.loads(gh("api", f"repos/{repo}/pulls/{n}"))
+            why = replayable(pr)
+            if why:
+                raise Refused(why)
             head = pr["head"]["sha"]
-            base = gh("api", f"repos/{repo}/compare/main...{head}", "--jq", ".merge_base_commit.sha").strip()
+            base = gh("api", f"repos/{repo}/compare/{main}...{head}", "--jq", ".merge_base_commit.sha").strip()
             if not (SHA.fullmatch(base) and SHA.fullmatch(head)):
                 raise Refused("no merge base")
             git("fetch", "-q", "--no-tags", "--depth=1", "origin", base, f"+refs/pull/{n}/head:refs/owner/pr")
@@ -420,6 +626,8 @@ def replay(env):
             rows.append((f"#{n}", f"refused: {e}"))
     for c in commits:
         try:
+            if not on_main(gh("api", f"repos/{repo}/compare/{c}...{main}", "--jq", ".status").strip()):
+                raise Refused("not a commit on main")
             git("fetch", "-q", "--no-tags", "--depth=2", "origin", c)
             parent = git("rev-parse", f"{c}^1").decode().strip()
             pulls = json.loads(gh("api", f"repos/{repo}/commits/{c}/pulls"))
@@ -442,6 +650,29 @@ def main():
     print(f"::stop-commands::{secrets.token_hex(16)}", flush=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY", os.devnull)
     output = os.environ.get("GITHUB_OUTPUT", os.devnull)
+    if sys.argv[1:] == ["merge"]:
+        try:
+            commit, problems = merge(os.environ)
+        except (Refused, subprocess.CalledProcessError) as e:
+            message = f"#{os.environ.get('PR', '?')} waits for a reviewer: {e}"
+            print(message)
+            with open(summary, "a") as f:
+                f.write(message + "\n")
+            return 0
+        with open(output, "a") as f:
+            f.write("merged=true\n")
+        with open(summary, "a") as f:
+            f.write(f"merged #{os.environ['PR']} at {os.environ['SHA']} as {commit}\n")
+            f.writelines(f"**{p}**: a maintainer must look at {commit}\n" for p in problems)
+        print(f"merged as {commit}", *problems, sep="\n")
+        return 1 if problems else 0
+    if sys.argv[1:] == ["report"]:
+        try:
+            print(report(os.environ))
+        except Refused as e:
+            print(f"report: {e}")
+            return 1
+        return 0
     if sys.argv[1:] == ["replay"]:
         try:
             rows, pairs = replay(os.environ)

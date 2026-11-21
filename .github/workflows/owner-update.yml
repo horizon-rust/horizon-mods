@@ -11,9 +11,11 @@
 # (scripts/native-inspect.sh); it passes on only a verdict and fixed rule ids. `merge` holds the GitHub App's token,
 # which may merge past the review rule; a merge by GITHUB_TOKEN would not start publish.yml. Without the App
 # (vars.REGISTRY_APP_ID, and REGISTRY_APP_KEY in the `registry-merge` environment, which only main may use) it only
-# says the pull request was eligible. `report` comments on a native update with fixed text and labels it
-# `needs-review` when it waits for a reviewer. No script here interpolates an expression: values reach them as
-# environment variables.
+# says the pull request was eligible. It runs one at a time across the repository and authorizes the decision again
+# at the main of that moment, right before it merges (`owner_update.py merge` says how, and what is left). `report`
+# comments on a native update with fixed text and labels it `needs-review` when it waits for a reviewer, one run a
+# pull request at a time, and not when the head moved on. Every checkout is main's. No script here interpolates an
+# expression: values reach them as environment variables.
 #
 # workflow_dispatch replays the native checks over open pull requests (or the pull requests and merge commits on
 # main it names) without merging, commenting or labelling: the run's summary is the result.
@@ -52,6 +54,7 @@ jobs:
       sha: ${{ steps.decide.outputs.sha }}
       kind: ${{ steps.decide.outputs.kind }}
       id: ${{ steps.decide.outputs.id }}
+      base: ${{ steps.decide.outputs.base }}
       entry: ${{ steps.decide.outputs.entry }}
       revoked: ${{ steps.decide.outputs.revoked }}
       native: ${{ steps.decide.outputs.native }}
@@ -66,6 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: main
           persist-credentials: false
       - run: python3 -I scripts/test_owner_update.py
       - name: Is it an owner update?
@@ -94,6 +98,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: main
           persist-credentials: false
           sparse-checkout: |
             scripts
@@ -138,6 +143,12 @@ jobs:
     needs: [decide, inspect]
     # Holds the App's key: deployments limited to main, so a workflow on another branch can't make its token.
     environment: registry-merge
+    # One merge at a time across the repository, so no owner update lands between another's authorization and its
+    # merge. queue: max keeps every waiting run (by default only the newest waits and the others are cancelled), as
+    # stage.yml's staging group does; each authorizes again when its turn comes.
+    concurrency:
+      group: owner-update-merge
+      queue: max
     # A native update only when its packages passed and the switch is on; `inspect` is skipped for the others.
     if: >-
       ${{ !cancelled() && github.event_name == 'workflow_run' && needs.decide.result == 'success'
@@ -147,6 +158,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       pull-requests: write
     outputs:
       merged: ${{ steps.merge.outputs.merged }}
@@ -154,6 +166,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       PR: ${{ needs.decide.outputs.pr }}
       SHA: ${{ needs.decide.outputs.sha }}
+      BASE: ${{ needs.decide.outputs.base }}
       KIND: ${{ needs.decide.outputs.kind }}
       ID: ${{ needs.decide.outputs.id }}
       ENTRY: ${{ needs.decide.outputs.entry }}
@@ -178,6 +191,12 @@ jobs:
             echo "#$PR is eligible, no merge identity configured" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
       - if: steps.identity.outputs.ok == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: scripts
+      - if: steps.identity.outputs.ok == 'true'
         id: app
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
@@ -185,31 +204,15 @@ jobs:
           client-id: ${{ vars.REGISTRY_APP_ID }}
           private-key: ${{ secrets.REGISTRY_APP_KEY }}
           permission-contents: write
+      # Authorizes again at main as it is now (one commit for every read), merges only the checked head, and reads
+      # the merge back: a merge onto another main than the authorized one fails this job (see `merge`).
       - name: Merge
         id: merge
         if: steps.identity.outputs.ok == 'true'
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-        # The REST call, not `gh pr merge`: gh refuses a pull request whose review is still required before asking
-        # GitHub, which lets the App past that rule. `sha` merges only the head that was checked. This job may wait
-        # in the queue after `decide`: the entry, revoked.toml and, for a native mod, the two owner lists must still
-        # be what it read on main (other files may change).
-        run: |
-          set -euo pipefail
-          read_on_main=("mods/$ID.toml $ENTRY" "revoked.toml $REVOKED")
-          if [ "$NATIVE" = true ]; then
-            read_on_main+=(".github/auto-merge-owners.txt $OWNERS" ".github/owner-transfers.txt $TRANSFERS")
-          fi
-          for pair in "${read_on_main[@]}"; do
-            read -r path blob <<< "$pair"
-            if [ "$(gh api "repos/$GH_REPO/contents/$path?ref=main" --jq .sha)" != "$blob" ]; then
-              echo "main changed $path since the decision; waits for a reviewer" | tee -a "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          done
-          gh api --silent -X PUT "repos/$GH_REPO/pulls/$PR/merge" -f merge_method=squash -f sha="$SHA"
-          echo "merged=true" >> "$GITHUB_OUTPUT"
-          echo "merged #$PR at $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          GH_TOKEN: ${{ github.token }}
+          MERGE_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 -I scripts/owner_update.py merge
       - if: steps.merge.outputs.merged == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -218,64 +221,37 @@ jobs:
 
   report:
     needs: [decide, inspect, merge]
-    if: ${{ !cancelled() && github.event_name == 'workflow_run' && needs.decide.outputs.native == 'true' }}
+    # always(): a merge that was cancelled still gets its comment. A newer report waiting for the pull request
+    # replaces an older one, whose head is stale.
+    if: ${{ always() && github.event_name == 'workflow_run' && needs.decide.outputs.native == 'true' }}
+    concurrency:
+      group: owner-update-report-${{ needs.decide.outputs.pr }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       pull-requests: write
       issues: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      PR: ${{ needs.decide.outputs.pr }}
-      SHA: ${{ needs.decide.outputs.sha }}
-      MODE: ${{ vars.NATIVE_AUTO_MERGE }}
-      VERDICT: ${{ needs.inspect.outputs.verdict }}
-      RULES: ${{ needs.inspect.outputs.rules }}
-      MERGED: ${{ needs.merge.outputs.merged }}
     steps:
-      # Fixed text: only the mode, the verdict, rule ids and the head commit, each checked for its shape here. One
-      # comment a pull request, edited on each new head.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: scripts
+      # Fixed text (owner_update.py report_plan), in one comment edited on each new head; nothing when it merged or
+      # the head moved on.
       - name: Comment and label
-        run: |
-          set -euo pipefail
-          [[ "$PR" =~ ^[1-9][0-9]*$ && "$SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
-          [[ "$RULES" =~ ^R[0-9]{1,2}(,R[0-9]{1,2})*$ ]] || RULES=""
-          [ "$MERGED" != true ] || exit 0
-          case "$VERDICT" in pass) ;; refused) [ -n "$RULES" ] || VERDICT=error ;; *) VERDICT=error ;; esac
-          rules="${RULES//,/, } ([what they mean](https://github.com/$GH_REPO/blob/main/tools/native-subset/README.md#rules))"
-          label=true
-          case "$MODE/$VERDICT" in
-            shadow/pass)
-              label=false
-              text="Shadow run, nothing merges by itself yet: this native mod update passed the automatic checks at $SHA and would have merged once auto-merge is on. A reviewer merges it as before." ;;
-            shadow/refused)
-              text="Shadow run, nothing merges by itself yet: the automatic checks at $SHA refused rules $rules. A reviewer merges it as before." ;;
-            shadow/error)
-              text="Shadow run, nothing merges by itself yet: the packages at $SHA could not be checked automatically. A reviewer merges it as before." ;;
-            on/pass)
-              text="This native mod update passed the automatic checks at $SHA but was not merged by itself. It waits for a reviewer." ;;
-            on/refused)
-              text="This native mod update waits for a reviewer: the automatic checks at $SHA refused rules $rules." ;;
-            on/error)
-              text="This native mod update waits for a reviewer: its packages at $SHA could not be checked automatically." ;;
-            *) exit 0 ;;
-          esac
-          marker="<!-- native-auto-merge -->"
-          body="$marker
-          $text"
-          id="$(gh api --paginate "repos/$GH_REPO/issues/$PR/comments" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -n1)"
-          if [[ "$id" =~ ^[0-9]+$ ]]; then
-            gh api --silent -X PATCH "repos/$GH_REPO/issues/comments/$id" -f body="$body"
-          else
-            gh api --silent "repos/$GH_REPO/issues/$PR/comments" -f body="$body"
-          fi
-          if [ "$label" = true ]; then
-            gh api --silent "repos/$GH_REPO/labels/needs-review" 2>/dev/null \
-              || gh api --silent "repos/$GH_REPO/labels" -f name=needs-review -f color=fbca04 -f description="Waits for a reviewer"
-            gh api --silent "repos/$GH_REPO/issues/$PR/labels" -f "labels[]=needs-review"
-          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ needs.decide.outputs.pr }}
+          SHA: ${{ needs.decide.outputs.sha }}
+          NATIVE_AUTO_MERGE: ${{ vars.NATIVE_AUTO_MERGE }}
+          VERDICT: ${{ needs.inspect.outputs.verdict }}
+          RULES: ${{ needs.inspect.outputs.rules }}
+          MERGED: ${{ needs.merge.outputs.merged }}
+        run: python3 -I scripts/owner_update.py report
 
   replay:
     if: github.event_name == 'workflow_dispatch'
@@ -290,6 +266,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: main
           persist-credentials: false
       - run: python3 -I scripts/test_owner_update.py
       - name: Read the entries
@@ -310,6 +287,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: main
           persist-credentials: false
           sparse-checkout: |
             scripts

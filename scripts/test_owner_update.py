@@ -1,6 +1,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import pathlib
 import re
 import tempfile
@@ -251,8 +252,8 @@ class Workflow(unittest.TestCase):
 
         self.assertEqual(perms("decide"), ["checks: read", "contents: read", "pull-requests: read"])
         self.assertEqual(perms("inspect"), ["contents: read"])
-        self.assertEqual(perms("merge"), ["pull-requests: write"])
-        self.assertEqual(perms("report"), ["issues: write", "pull-requests: write"])
+        self.assertEqual(perms("merge"), ["contents: read", "pull-requests: write"])
+        self.assertEqual(perms("report"), ["contents: read", "issues: write", "pull-requests: write"])
         self.assertEqual(perms("replay"), ["contents: read", "pull-requests: read"])
         self.assertEqual(perms("replay-inspect"), ["contents: read"])
 
@@ -271,13 +272,25 @@ class Workflow(unittest.TestCase):
                      "vars.NATIVE_AUTO_MERGE == 'on'", "needs.inspect.result == 'success'",
                      "needs.inspect.outputs.verdict == 'pass'", "github.event_name == 'workflow_run'"):
             self.assertIn(part, condition)
-        # The merge step checks again, and that main still has the owner lists it read.
+        # The merge step checks again, authorizes again at one main and merges one at a time in the repository.
         self.assertIn('[ "$MODE" != on ] || [ "$VERDICT" != pass ]', merge)
-        self.assertIn(".github/auto-merge-owners.txt $OWNERS", merge)
+        self.assertIn("run: python3 -I scripts/owner_update.py merge", merge)
+        self.assertIn("    concurrency:\n      group: owner-update-merge\n      queue: max\n", merge)
+        for name in ("BASE", "ENTRY", "REVOKED", "OWNERS", "TRANSFERS"):
+            self.assertIn(f"      {name}: ${{{{ needs.decide.outputs.{name.lower()} }}}}\n", merge)
+        self.assertIn("base: ${{ steps.decide.outputs.base }}", jobs["decide"])
 
-    def test_no_job_checks_out_the_pull_request(self):
-        self.assertNotRegex(self.TEXT, r"(?m)^\s+ref:")
-        self.assertEqual(self.TEXT.count("persist-credentials: false"), self.TEXT.count("actions/checkout@"))
+    def test_report_runs_one_at_a_time_a_pull_request(self):
+        report = self.jobs()["report"]
+        self.assertIn("    concurrency:\n      group: owner-update-report-${{ needs.decide.outputs.pr }}\n", report)
+        self.assertIn("run: python3 -I scripts/owner_update.py report", report)
+
+    def test_every_checkout_is_main(self):
+        # A dispatched replay would otherwise check out the branch it was started on.
+        checkouts = self.TEXT.count("actions/checkout@")
+        self.assertEqual(len(re.findall(r"(?m)^\s+ref:", self.TEXT)), checkouts)
+        self.assertEqual(self.TEXT.count("          ref: main\n"), checkouts)
+        self.assertEqual(self.TEXT.count("persist-credentials: false"), checkouts)
 
     def test_scripts_interpolate_no_expression(self):
         scripts = [(name, s) for name, text in self.jobs().items() for s in self.runs(text)]
@@ -372,6 +385,217 @@ class MainNative(unittest.TestCase):
             self.assertIn("native=true", lines)
             self.assertIn("pins=" + "a" * 40 + "=-", lines)
             self.assertIn("the package check decides", summary.read_text())
+
+
+D = {"pr": "5", "sha": "3" * 40, "base": "4" * 40, "id": "pack", "native": "true", "entry": "1" * 40,
+     "revoked": "2" * 40, "owners": "6" * 40, "transfers": "7" * 40}
+BLOBS = {k: D[k] for k in ("entry", "revoked", "owners", "transfers")}
+LIVE = {"state": "open", "merged": False, "draft": False, "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+        "head": {"sha": "3" * 40}}
+
+
+class Merge(unittest.TestCase):
+    def test_it_merges_when_main_still_has_what_the_decision_read(self):
+        ou.authorize(D, "8" * 40, BLOBS, LIVE, "o/r")
+        # A resource pack's decision rests on the entry and revoked.toml only.
+        ou.authorize({**D, "native": "", "owners": "", "transfers": ""}, "8" * 40,
+                     {"entry": D["entry"], "revoked": D["revoked"]}, LIVE, "o/r")
+
+    def test_it_refuses_a_stale_decision(self):
+        cases = {
+            "mods/pack.toml on main": dict(blobs={**BLOBS, "entry": "9" * 40}),
+            "revoked.toml on main": dict(blobs={**BLOBS, "revoked": "9" * 40}),
+            ".github/auto-merge-owners.txt on main": dict(blobs={**BLOBS, "owners": "9" * 40}),
+            ".github/owner-transfers.txt on main": dict(blobs={**BLOBS, "transfers": ""}),
+            "no longer open": dict(pr={**LIVE, "state": "closed"}),
+            "no longer open ": dict(pr={**LIVE, "merged": True}),
+            "or is a draft": dict(pr={**LIVE, "draft": True}),
+            "no longer goes into main": dict(pr={**LIVE, "base": {"ref": "release", "repo": {"full_name": "o/r"}}}),
+            "no longer goes into main ": dict(pr={**LIVE, "base": {"ref": "main", "repo": {"full_name": "x/r"}}}),
+            "head moved on": dict(pr={**LIVE, "head": {"sha": "9" * 40}}),
+        }
+        for why, args in cases.items():
+            with self.subTest(why=why), self.assertRaisesRegex(ou.Refused, why.strip()):
+                ou.authorize(D, "8" * 40, args.get("blobs", BLOBS), args.get("pr", LIVE), "o/r")
+
+    def test_the_decision_is_read_back_by_its_shape(self):
+        self.assertEqual(ou.decided({k.upper(): v for k, v in D.items()}), D)
+        for key, bad in (("pr", "5\n"), ("sha", "3" * 39), ("base", ""), ("id", "../x"), ("native", "yes"),
+                         ("entry", ""), ("owners", "-"), ("transfers", "x" * 40)):
+            with self.subTest(key=key), self.assertRaisesRegex(ou.Refused, "malformed"):
+                ou.decided({**{k.upper(): v for k, v in D.items()}, key.upper(): bad})
+
+    def test_a_merge_onto_another_main_is_checked_there(self):
+        main, changes, after = "8" * 40, [("M", "mods/pack.toml")], {"merged": True, "base": {"ref": "main"}}
+        self.assertEqual(ou.landed(D, main, [main], {}, changes, after), [])
+        # main moved in the window: fine while the authorizing files are the same there.
+        self.assertEqual(ou.landed(D, main, ["9" * 40], BLOBS, changes, after), [])
+        problems = ou.landed(D, main, ["9" * 40], {**BLOBS, "revoked": "0" * 40}, changes, after)
+        self.assertEqual(problems, ["revoked.toml changed on main between the authorization and the merge"])
+        self.assertRegex(ou.landed(D, main, [main], {}, changes + [("M", "README.md")], after)[0], "changes more")
+        self.assertRegex(ou.landed(D, main, [main, "9" * 40], {}, changes, after)[0], "2 parents")
+        self.assertRegex(ou.landed(D, main, [main], {}, changes, {**after, "base": {"ref": "x"}})[0],
+                         "did not merge into main")
+
+    def merged(self, live=LIVE, blobs=BLOBS, after_parent="8" * 40):
+        calls = []
+
+        def gh(*args, token=None):
+            calls.append((args, token))
+            if args[:3] == ("api", "-X", "PUT"):
+                return json.dumps({"merged": True, "sha": "c" * 40})
+            if args == ("api", "repos/o/r/pulls/5"):
+                return json.dumps(live if len(calls) == 1 else {"merged": True, "base": {"ref": "main"}})
+            raise AssertionError(args)
+
+        def git(*args):
+            if args[0] == "fetch":
+                return b""
+            if args[0] == "rev-parse":
+                return after_parent.encode() + b"\n"
+            if args[0] == "diff":
+                return b"M\0mods/pack.toml\0"
+            raise AssertionError(args)
+
+        env = {"GH_REPO": "o/r", "MERGE_TOKEN": "app", "MODE": "on", "VERDICT": "pass",
+               **{k.upper(): v for k, v in D.items()}}
+        with mock.patch.object(ou, "gh", gh), mock.patch.object(ou, "git", git), \
+                mock.patch.object(ou, "fetch_main", lambda: "8" * 40), \
+                mock.patch.object(ou, "blob_id", lambda c, p: blobs[{v: k for k, v in ou.authorizing(
+                    "pack", True).items()}[p]]):
+            return ou.merge(env), calls
+
+    def test_the_merge_call_is_the_apps_names_the_head_and_follows_the_authorization(self):
+        (commit, problems), calls = self.merged()
+        self.assertEqual((commit, problems), ("c" * 40, []))
+        put = [(args, token) for args, token in calls if "PUT" in args]
+        self.assertEqual(put, [(("api", "-X", "PUT", "repos/o/r/pulls/5/merge", "-f", "merge_method=squash", "-f",
+                                 "sha=" + "3" * 40), "app")])
+        self.assertEqual([token for _, token in calls if _ is not put[0][0]], [None, None])
+
+    def test_no_merge_call_when_the_authorization_fails(self):
+        for live, blobs in (({**LIVE, "draft": True}, BLOBS), (LIVE, {**BLOBS, "owners": "9" * 40})):
+            with self.subTest(live=live, blobs=blobs):
+                calls = []
+                with mock.patch.object(ou, "gh", lambda *a, token=None: calls.append(a) or json.dumps(live)), \
+                        mock.patch.object(ou, "fetch_main", lambda: "8" * 40), \
+                        mock.patch.object(ou, "blob_id", lambda c, p: blobs[{v: k for k, v in ou.authorizing(
+                            "pack", True).items()}[p]]), self.assertRaises(ou.Refused):
+                    ou.merge({"GH_REPO": "o/r", "MERGE_TOKEN": "app", "MODE": "on", "VERDICT": "pass",
+                              **{k.upper(): v for k, v in D.items()}})
+                self.assertFalse(any("PUT" in a for a in calls))
+
+    def test_a_native_merge_needs_the_switch_on_and_a_pass_itself(self):
+        env = {"GH_REPO": "o/r", "MERGE_TOKEN": "app", **{k.upper(): v for k, v in D.items()}}
+        for mode_, verdict in (("shadow", "pass"), ("on", "refused"), ("", "pass"), ("on", "")):
+            with self.subTest(mode=mode_, verdict=verdict), mock.patch.object(ou, "gh", mock.Mock()) as gh, \
+                    mock.patch.object(ou, "fetch_main", mock.Mock()) as fetch, \
+                    self.assertRaisesRegex(ou.Refused, "only when NATIVE_AUTO_MERGE is on"):
+                ou.merge({**env, "MODE": mode_, "VERDICT": verdict})
+            self.assertFalse(gh.called or fetch.called)
+
+    def test_a_merge_with_problems_fails_the_job_but_says_it_merged(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output, summary = pathlib.Path(temp, "output"), pathlib.Path(temp, "summary")
+            env = {"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary), "PR": "5", "SHA": "3" * 40}
+            with mock.patch.dict(ou.os.environ, env), mock.patch.object(ou.sys, "argv", ["owner_update.py", "merge"]), \
+                    mock.patch.object(ou, "merge", lambda env: ("c" * 40, ["the merge changes more"])), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(ou.main(), 1)
+            self.assertEqual(output.read_text(), "merged=true\n")
+            self.assertIn("**the merge changes more**", summary.read_text())
+            output.unlink()
+            with mock.patch.dict(ou.os.environ, env), mock.patch.object(ou.sys, "argv", ["owner_update.py", "merge"]), \
+                    mock.patch.object(ou, "merge", mock.Mock(side_effect=ou.Refused("x"))), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(ou.main(), 0)
+            self.assertFalse(output.exists())
+
+
+class Report(unittest.TestCase):
+    def plan(self, mode="shadow", verdict="pass", rules="", merged="", head="3" * 40):
+        return ou.report_plan(mode, verdict, rules, merged, "3" * 40, head, "o/r")
+
+    def test_the_comment_is_fixed_text(self):
+        body, label = self.plan()
+        self.assertEqual(body.splitlines()[0], ou.MARKER)
+        self.assertIn("would have merged once auto-merge is on", body)
+        self.assertFalse(label)
+        body, label = self.plan(verdict="refused", rules="R15,R19")
+        self.assertIn("refused rules R15, R19 ([what they mean]", body)
+        self.assertTrue(label)
+        for verdict, rules in (("refused", ""), ("refused", "R1;R2"), ("", ""), ("pass\n", "")):
+            with self.subTest(verdict=verdict, rules=rules):
+                self.assertIn("could not be checked automatically", self.plan(verdict=verdict, rules=rules)[0])
+        self.assertIn("waits for a reviewer", self.plan(mode="on")[0])
+        self.assertTrue(self.plan(mode="on")[1])
+
+    def test_nothing_when_merged_off_or_the_head_moved_on(self):
+        self.assertIsNone(self.plan(merged="true"))
+        self.assertIsNone(self.plan(mode="off"))
+        self.assertIsNone(self.plan(head="9" * 40))
+        self.assertIsNone(self.plan(head=""))
+
+    def report(self, heads):
+        heads, writes = list(heads), []
+
+        def gh(*args, token=None):
+            if args[1].startswith("repos/o/r/pulls/"):
+                return heads.pop(0) + "\n"
+            if "--paginate" in args:
+                return "11\n12\n"
+            writes.append(args)
+            return ""
+
+        env = {"GH_REPO": "o/r", "PR": "5", "SHA": "3" * 40, "NATIVE_AUTO_MERGE": "on", "VERDICT": "refused",
+               "RULES": "R15", "MERGED": ""}
+        with mock.patch.object(ou, "gh", gh):
+            return ou.report(env), writes
+
+    def test_a_stale_head_writes_nothing(self):
+        said, writes = self.report(["9" * 40])
+        self.assertEqual((said, writes), ("nothing to report", []))
+        # The head moves on while the comments are read: still nothing.
+        said, writes = self.report(["3" * 40, "9" * 40])
+        self.assertEqual(writes, [])
+        self.assertIn("head moved on", said)
+        # And before the label: the comment only.
+        said, writes = self.report(["3" * 40, "3" * 40, "9" * 40])
+        self.assertEqual([w[4] for w in writes], ["repos/o/r/issues/comments/12"])
+        said, writes = self.report(["3" * 40] * 3)
+        self.assertEqual(said, "commented and labelled")
+        self.assertEqual(writes[-1], ("api", "--silent", "repos/o/r/issues/5/labels", "-f", "labels[]=needs-review"))
+
+
+class Replay(unittest.TestCase):
+    def test_only_open_pull_requests_into_main_and_commits_on_main(self):
+        self.assertIsNone(ou.replayable(LIVE))
+        self.assertEqual(ou.replayable({**LIVE, "state": "closed"}), "not open, or a draft")
+        self.assertEqual(ou.replayable({**LIVE, "draft": True}), "not open, or a draft")
+        self.assertEqual(ou.replayable({**LIVE, "base": {"ref": "dev"}}), "not into main")
+        self.assertTrue(ou.on_main("ahead") and ou.on_main("identical"))
+        self.assertFalse(ou.on_main("behind") or ou.on_main("diverged") or ou.on_main(""))
+
+    def test_named_ones_that_are_not_are_refused_before_anything_is_fetched(self):
+        fetched = []
+
+        def gh(*args, token=None):
+            if args[1] == "repos/o/r/pulls/5":
+                return json.dumps({**LIVE, "draft": True})
+            if args[1] == "repos/o/r/pulls/6":
+                return json.dumps({**LIVE, "base": {"ref": "dev", "repo": {"full_name": "o/r"}}})
+            if args[1] == f"repos/o/r/compare/{'c' * 40}...{'8' * 40}":
+                return "diverged\n"
+            raise AssertionError(args)
+
+        env = {"GH_REPO": "o/r", "REPLAY_PRS": "5 6", "REPLAY_COMMITS": "c" * 40}
+        with mock.patch.object(ou, "gh", gh), mock.patch.object(ou, "fetch_main", lambda: "8" * 40), \
+                mock.patch.object(ou, "listed", lambda c, p: b""), mock.patch.object(ou, "blob", lambda c, p: b""), \
+                mock.patch.object(ou, "git", lambda *a: fetched.append(a) or b""):
+            rows, pairs = ou.replay(env)
+        self.assertEqual(rows, [("#5", "refused: not open, or a draft"), ("#6", "refused: not into main"),
+                                ("c" * 12, "refused: not a commit on main")])
+        self.assertEqual((pairs, fetched), ([], []))
 
 
 if __name__ == "__main__":

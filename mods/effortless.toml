@@ -5,7 +5,7 @@ summary = "A client-only Horizon port of Effortless Building: build modes, radia
 description = """
 An unofficial port of [Effortless Building](https://github.com/Requios/effortless-building) (LGPL, by Requios) to Horizon, from its `1.21` branch. All credit for the design, behaviour and textures goes to Requios.
 
-**Client-only:** install it in your game and use it on any server; the server needs nothing. Where you may run `/setblock` (an op, or single player with cheats) it sets blocks with commands: any reach, exact states and undo. Elsewhere it sends vanilla clicks, so the server's rules apply: only blocks within normal reach, your held item, and breaking in creative.
+**Client-only:** install it in your game and use it on any server; the server needs nothing. Where you may run `/setblock` (an op, or single player with cheats) it sets blocks with commands: any reach, exact states and undo. Elsewhere it sends vanilla clicks, 2 blocks a tick, so the server's rules apply: only blocks within normal reach, your held item, and breaking in creative. Placing many blocks without looking at each may still be flagged by anticheat plugins on some servers.
 
 **Ported**
 
@@ -13,7 +13,7 @@ An unofficial port of [Effortless Building](https://github.com/Requios/effortles
 - Second and third points follow the view along lines and planes through the first block, as in the original.
 - Quick replace modes and tile-entity protection (creative).
 - Mirror, Array and Radial Mirror modifiers with the original's settings screen (**keypad +**).
-- Undo/redo (**Ctrl+Z / Ctrl+Y**, 50 steps), placement preview with appear animation, block counts in the action bar.
+- Undo/redo (**Ctrl+Z / Ctrl+Y**, 50 steps) of the blocks the build actually set; blocks changed since are left alone. Placement preview with appear animation, block counts in the action bar.
 
 **Not yet ported**
 
@@ -33,9 +33,9 @@ categories = ["utility"]
 tags = ["port", "building", "horizon"]
 
 [[versions]]
-version = "0.2.0"
-published = "2026-11-21"
+version = "0.2.1"
+published = "2026-11-22"
 game = "26.3"
 file = "effortless.hmod"
-sha256 = "b81e808c571979771148cbf2db879fb8e4f657aff1ffb736e424f70fec9ebccb"
+sha256 = "5bafa5c0bf74e6759b00cc4436ffbaadf7942628be95c3450677e7abc17f37e7"
 changelog = "First release, client-only"

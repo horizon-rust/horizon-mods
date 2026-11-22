@@ -31,6 +31,8 @@ icon = "icons/solis_pbr.png"
 categories = ["realistic", "pbr", "atmosphere"]
 tags = ["volumetric-clouds", "shadows", "water", "caustics", "puddles", "bloom", "agx", "eclipse", "colored-lighting", "reflections"]
 
+screenshots = ["screenshots/solis_pbr/1.jpg"]
+
 [[versions]]
 version = "1.0.0"
 published = "2026-11-22"

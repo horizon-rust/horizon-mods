@@ -59,11 +59,16 @@ jobs:
           BOT: ${{ vars.REGISTRY_BOT || 'horizon-mods-bot' }}
         run: |
           # The submission form opens pull requests as the bot and names the
-          # GitHub account that signed in to it.
+          # GitHub account that signed in to it. REGISTRY_BOT may list several
+          # logins, space-separated, while the form switches from one to another.
           author="$LOGIN"
-          if [ "$LOGIN" = "$BOT" ] || [ "$LOGIN" = "${BOT}[bot]" ]; then
-            author="$(printf '%s' "$BODY" | sed -n 's/.*<!-- submitted-by: \([A-Za-z0-9-]*\) -->.*/\1/p' | head -1)"
-          fi
+          read -ra bots <<< "$BOT"
+          for bot in "${bots[@]}"; do
+            if [ "$LOGIN" = "$bot" ] || [ "$LOGIN" = "${bot}[bot]" ]; then
+              author="$(printf '%s' "$BODY" | sed -n 's/.*<!-- submitted-by: \([A-Za-z0-9-]*\) -->.*/\1/p' | head -1)"
+              break
+            fi
+          done
           echo "login=${author:-$LOGIN}" >> "$GITHUB_OUTPUT"
       - name: What it changes
         env:

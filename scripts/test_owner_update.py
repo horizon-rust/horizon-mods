@@ -627,17 +627,22 @@ class FormsBot(unittest.TestCase):
 
     def test_one_bot_as_before(self):
         self.assertEqual(self.submitter("ludovic111", "ludovic111"), "login=alice")
-        self.assertEqual(self.submitter("horizon-mods-bot[bot]", "horizon-mods-bot"), "login=alice")
         self.assertEqual(self.submitter("mallory", "ludovic111"), "login=mallory")
         self.assertEqual(self.submitter("ludovic111", "ludovic111", body="no marker"), "login=ludovic111")
+        # Exactly the listed login: no `[bot]` added or taken away.
+        self.assertEqual(self.submitter("ludovic111[bot]", "ludovic111"), "login=ludovic111[bot]")
 
     def test_every_listed_bot_during_a_switch(self):
-        bots = "ludovic111 horizon-mods-submissions"
+        bots = "ludovic111 horizon-mods-submissions[bot]"
         self.assertEqual(self.submitter("ludovic111", bots), "login=alice")
         self.assertEqual(self.submitter("horizon-mods-submissions[bot]", bots), "login=alice")
-        for login in ("mallory", "ludovic111 horizon-mods-submissions", "horizon-mods", "[bot]"):
+        # The App's name without `[bot]` is a plain account's, and brackets are text, not a pattern.
+        for login in ("horizon-mods-submissions", "horizon-mods-submissionsb", "horizon-mods-submissions[", "mallory",
+                      "ludovic111 horizon-mods-submissions[bot]", "[bot]"):
             self.assertEqual(self.submitter(login, bots), f"login={login}")
-
+        self.assertEqual(self.submitter("horizon-mods-submissions[bot]", "horizon-mods-submissions[bot]"), "login=alice")
+        self.assertEqual(self.submitter("horizon-mods-submissionsb", "horizon-mods-submissions[bot]"),
+                         "login=horizon-mods-submissionsb")
 
 if __name__ == "__main__":
     unittest.main()

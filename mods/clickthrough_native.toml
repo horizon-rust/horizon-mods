@@ -25,13 +25,13 @@ version = "0.2.0"
 published = "2026-11-23"
 game = "26.3"
 file = "clickthrough_native-0.2.0.hmod"
-sha256 = "644cbf0a8a8c97cf0666cc2151d717ea230e756a4563961e33519dfa6eb711e7"
+sha256 = "b87a306dae994c5958b1a262a9b9aae0c2246c8cb9ec541d8882356bd815cf32"
 changelog = "Item frames join the redirect: mixin hooks retarget marker clicks into the game's own use flow (frames, signs, hanging signs, banners), so the engine's own reach, visibility, protection, border, and lid checks apply. Survival and Creative only; Sneak uses the marker. Pinned to Horizon 26.3 Nightly 2026-11-22 (f1bb66f) with Horizon Mixins e59da90; repinned per Nightly."
 signature = """
 untrusted comment: signature from rsign secret key
-RUTPcr9Gk/Ge8M5IxZhFXssqyq30LGhDfnnPvfxKe2nOcKHCwNG9mNG074/TRii1akvBN+oiN9qUbr7CqRSLdbsBVWJMHqmlyg4=
-trusted comment: timestamp:1795465720	file:clickthrough_native-0.2.0.hmod	prehashed
-JGPspMdN6aVl+k24ST7nDIKw6QmFE94cNjEhTAQ14ZEhy4/f/ex3Y9PVdkK7pxxck0X6Oja1yeZh006iN1tmBQ=="""
+RUTPcr9Gk/Ge8Ed0BikyqIZeiRU+deYhJs11XBdMfSfjs+w9O1YaSIZADXGWPNUE83wzApDFzgMwt43H0+ps7swsL8XfNz15eAQ=
+trusted comment: timestamp:1795466478	file:clickthrough_native-0.2.0.hmod	prehashed
+VmJdWp8tnlbwXD5NnoDTyuYz5B+urnm16/F0w/WYZFIAFHq2e97FBMLZBGYOPKvQUzKF9gL6I1eNz/0fLq+vDw=="""
 [[versions]]
 version = "0.1.0"
 published = "2026-11-23"

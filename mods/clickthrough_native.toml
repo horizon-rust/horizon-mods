@@ -1,0 +1,34 @@
+id = "clickthrough_native"
+kind = "native-mod"
+name = "ClickThrough Native"
+summary = "Use containers through attached wall signs and banners. Hold Sneak to use the marker itself."
+description = """
+Right-click a wall sign, wall hanging sign, or wall banner attached to a supported container to use the container directly. Hold your Sneak key while right-clicking to use the marker normally. Supported containers include chests, barrels, shulker boxes, hoppers, dispensers, droppers, furnaces, brewing stands, ender chests, and crafters.
+
+This version always targets containers. It has no settings screen. Only Survival and Creative players are redirected; spectators and adventure players keep vanilla behavior. Item frames keep vanilla behavior: the entity hook carries no player handle, so the destination ray the container requires cannot be built there.
+
+Native source mod: install it on the launcher's Mods page, press Build there, and confirm the native-code warning. The launcher compiles it against the pinned Horizon build; it uses the mod API alone with no game mixins, so it fits newer Nightlies without repinning. It runs with your account's permissions. Needs Horizon Launcher 0.2.70 or newer.
+
+A Horizon port of [ClickThrough](https://github.com/gbl/ClickThrough) by Giselbaer (Guntram Blohm), MIT licensed."""
+authors = ["RaggedyBlueBox"]
+owners = ["RaggedyBlueBox"]
+owner_ids = [341280578]
+license = "MIT"
+source = "https://github.com/RaggedyBlueBox/horizon-clickthrough"
+icon = "icons/clickthrough_native.png"
+categories = ["utility", "game-mechanics"]
+tags = ["containers", "signs", "banners", "interaction", "native"]
+key = "RWTPcr9Gk/Ge8KBabh480hEqv4au4zz/Vafo3MgFLEDicQ9F5FihIYvx"
+
+[[versions]]
+version = "0.1.0"
+published = "2026-11-23"
+game = "26.3"
+file = "clickthrough_native-0.1.0.hmod"
+sha256 = "e7584c8ad4ef367252d5623c828b0dd29b93254a499db6b1420e2ae01a41bffa"
+changelog = "Native source port of the validated WebAssembly build: the same server-side hooks (right-click redirect with destination validation), compiled by the launcher with no game mixins, so it fits newer Nightlies without repinning. Pinned to Horizon 26.3 Nightly 2026-11-22 (f1bb66f) with Horizon Mixins e59da90."
+signature = """
+untrusted comment: signature from rsign secret key
+RUTPcr9Gk/Ge8JVDIhEazyYPKwvBM0FIUvNs6IDTYaedQSfTbTUGtfF2CVtGKpcCw4zcn3pE44hKZwpIDvMfFuHm79/oOeD1uwY=
+trusted comment: timestamp:1795464646	file:clickthrough_native-0.1.0.hmod	prehashed
+pQgSvoZ0t0YVrNBdUbo4pZS7xZi4w7od3+QD4/jasWwISV03ZG07cpFq/8CjavrxOmKhm8umBuzeqtZFtHObDA=="""

@@ -40,6 +40,7 @@ owners = ["y0sif"]
 owner_ids = [61329766]
 license = "LicenseRef-All-Rights-Reserved"
 source = "https://github.com/y0sif/learn-or-die-horizon"
+icon = "icons/learnordie.png"
 categories = ["game-mechanics", "utility"]
 tags = ["german", "language-learning", "education", "quiz", "narrator", "port"]
 

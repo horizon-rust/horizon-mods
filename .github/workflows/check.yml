@@ -56,7 +56,8 @@ jobs:
         env:
           LOGIN: ${{ github.event.pull_request.user.login }}
           BODY: ${{ github.event.pull_request.body }}
-          BOT: ${{ vars.REGISTRY_BOT || 'horizon-mods-bot[bot]' }}
+          # Unset or empty: no author is the bot, and no marker is trusted.
+          BOT: ${{ vars.REGISTRY_BOT }}
         run: |
           # The submission form opens pull requests as the bot and names the
           # GitHub account that signed in to it. REGISTRY_BOT lists the bot's

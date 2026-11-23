@@ -632,6 +632,11 @@ class FormsBot(unittest.TestCase):
         # Exactly the listed login: no `[bot]` added or taken away.
         self.assertEqual(self.submitter("ludovic111[bot]", "ludovic111"), "login=ludovic111[bot]")
 
+    def test_no_bot_trusts_no_marker(self):
+        for bot in ("", " "):
+            for login in ("ludovic111", "horizon-mods-submissions[bot]", "horizon-mods-bot[bot]"):
+                self.assertEqual(self.submitter(login, bot), f"login={login}")
+
     def test_every_listed_bot_during_a_switch(self):
         bots = "ludovic111 horizon-mods-submissions[bot]"
         self.assertEqual(self.submitter("ludovic111", bots), "login=alice")

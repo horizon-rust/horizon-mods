@@ -166,7 +166,7 @@ impl Lists {
             .then_some(Reason::Word)
     }
 
-    fn censored(&self, text: &str) -> Option<String> {
+    pub(crate) fn censored(&self, text: &str) -> Option<String> {
         let mut out: Option<String> = None;
         for (_, action, filter) in &self.extra {
             if *action == Action::Censor
@@ -306,7 +306,10 @@ pub fn check(state: &mut State, player: u128, place: Place, text: &str, now: i64
             rewritten = rewritten.or(Some(Reason::Caps));
         }
     }
-    if let Some(next) = state.lists.censored(&out) {
+    // A name can't be rewritten, and a censor entry (`ass`) would refuse `Assassin`'s login.
+    if place != Place::Name
+        && let Some(next) = state.lists.censored(&out)
+    {
         // Censoring is no hit, but where the text can't be changed it can't be sent either.
         if !place.rewritable() {
             return block_unscored(Reason::Word);

@@ -4,7 +4,7 @@ enabled = true
 log = "logs/chat-guard.log" # one line per refused text, with its wording; "" keeps none
 
 [words]
-default_list = true # the built-in slur list (data/slurs.txt)
+default_list = true # the built-in slur list (src/rules/slurs.rs)
 # Your own lists, in the same format, relative to the server's folder. "block" refuses and counts as
 # a hit, "censor" sends *** instead (and refuses where the text can't be changed), "alert" sends the
 # text and tells staff.

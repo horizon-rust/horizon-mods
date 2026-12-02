@@ -224,6 +224,8 @@ fn the_servers_own_lists_block_censor_or_alert() {
             score: 0
         }
     );
+    // A name can't be rewritten, and a censor list doesn't refuse it either.
+    assert_eq!(check(&mut s, 1, Place::Name, "heck", NOW), Verdict::Pass);
     assert_eq!(
         check(&mut s, 1, Place::Chat, "who is duping", NOW),
         Verdict::Pass

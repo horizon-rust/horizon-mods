@@ -613,17 +613,28 @@ impl Hooks for ChatGuard {
         else {
             return Flow::Continue;
         };
-        // A whisper to someone who ignores the sender is theirs not to get.
-        let ignored = parsed.target.and_then(|target| {
+        // A whisper to someone who ignores the sender is theirs not to get. A target that is no
+        // account name (a selector, a UUID, a nickname) may reach anyone: while someone on
+        // ignores the sender, it is refused.
+        let ignored = parsed.target.filter(|t| *t != "@s").and_then(|target| {
             self.with(|g| {
-                g.online
+                if g.state.is_staff(event.player) {
+                    return None;
+                }
+                match g
+                    .online
                     .iter()
-                    .find(|(uuid, name)| {
-                        name.eq_ignore_ascii_case(target)
-                            && g.ignores.ignores(**uuid, event.player)
-                            && !g.state.is_staff(event.player)
-                    })
-                    .map(|(_, name)| name.clone())
+                    .find(|(_, name)| name.eq_ignore_ascii_case(target))
+                {
+                    Some((uuid, name)) => {
+                        g.ignores.ignores(*uuid, event.player).then(|| name.clone())
+                    }
+                    None => g
+                        .online
+                        .keys()
+                        .any(|uuid| g.ignores.ignores(*uuid, event.player))
+                        .then(|| target.to_owned()),
+                }
             })
             .flatten()
         });
@@ -672,6 +683,22 @@ impl Hooks for ChatGuard {
                     if let Verdict::Rewrite { text, .. } = verdict {
                         *line = text;
                     }
+                }
+                // A censored word broken over two lines is in no line alone, so no line's
+                // rewrite hides it: the sign is refused.
+                let after: Vec<&str> = event
+                    .lines
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|line| !line.trim().is_empty())
+                    .collect();
+                let after = after.join(" ");
+                if self
+                    .with(|g| g.state.lists.censored(&after).is_some())
+                    .unwrap_or(false)
+                {
+                    self.tell(host, event.player, Some(messages::why(Reason::Word)));
+                    return Flow::Cancel;
                 }
                 Flow::Continue
             }

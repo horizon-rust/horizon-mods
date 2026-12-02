@@ -77,8 +77,12 @@ Differences from the old filter: book pages are checked too, not only titles; pl
 - Dedicated servers only. LAN worlds and single player are not moderated, as before.
 - Anvil names are checked as they are typed: the server gives no result for a refused one. A vanilla client may
   still show its own predicted result in the slot; it can't be taken.
-- `/teammsg` is checked, but `/ignore` does not hide it, nor a `/msg` sent to a selector (`@a`): the server asks mods
-  about each receiver for public chat only.
+- `/teammsg` is checked, but `/ignore` does not hide it: the server asks mods about each receiver for public chat
+  only. A `/msg` to a selector, a UUID or a nickname is refused while anyone online ignores the sender, since it
+  could reach them.
+- Only the message of the commands in `commands.messages` is checked. An operator's `/execute ... run say`, and
+  `/kick` or `/ban` reasons, are not (a mute still refuses them).
+- Censor lists don't apply to player names, which can't be rewritten: use a `block` list for names.
 - A word or address split across book pages is not seen. On a sign it is, when the lines read as separate words.
 - The address check looks for the endings in `ads.tlds`; endings that are also English words are left out. It will
   sometimes read an innocent `word . net` as an address.

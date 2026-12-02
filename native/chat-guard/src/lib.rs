@@ -1,0 +1,872 @@
+//! Chat moderation for a Horizon dedicated server: slurs and other listed words, spam, advertising and
+//! broken characters in chat, message commands, signs, books, anvil names and player names, with
+//! warnings, mutes and temporary bans. It takes over from Horizon's built-in chat filter; mutes and
+//! bans are the server's own. The checks themselves are in `rules`.
+mod command;
+mod ignore;
+mod log;
+mod messages;
+mod rules;
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::{Mutex, MutexGuard},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use mod_api::{
+    AnvilUpdateEvent, ChatRecipientEvent, Command, CommandArgumentValue, CommandSource,
+    ConfigFileError, ConfigPath, ConsoleLevel, Flow, Hooks, HostSide, PlayerCommandEvent,
+    PlayerEditBookTextEvent, PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerLoginEvent,
+    RegisterCommandsEvent, RunModCommandEvent, ServerChatEvent, ServerHost, ServerStartedEvent,
+    ServerTickEvent, ServerTickPhase, SignChangedEvent, Text,
+};
+
+use mod_api::text::TextStyle;
+
+use ignore::Ignores;
+use rules::{
+    Lists, Place, Reason, State, Verdict,
+    score::{Category, Levels, Penalty},
+    settings::{Action, Settings},
+};
+
+const ID: &str = "chat_guard";
+const CONFIG: &str = "chat_guard.toml";
+const IGNORES: &str = "ignores.json";
+/// The blank lines `/clearchat` sends: the client keeps 100.
+const CLEAR_LINES: usize = 100;
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0))
+}
+
+fn coloured(text: impl Into<String>, colour: &str) -> Text {
+    let mut style = TextStyle::default();
+    style.color = Some(colour.to_owned());
+    Text::literal(text.into()).with_style(style)
+}
+
+fn red(text: impl Into<String>) -> Text {
+    coloured(text, "red")
+}
+
+fn console(host: &mut dyn ServerHost, level: ConsoleLevel, line: &str) {
+    let _ = host.messages().console_log(ID, level, line);
+}
+
+/// Tells everyone; a source that is no player gets the line as the command's answer too.
+fn announce(host: &mut dyn ServerHost, source: &CommandSource, line: &str) -> Flow {
+    let _ = host.messages().broadcast(coloured(line, "yellow"));
+    if !matches!(source, CommandSource::Player { .. }) {
+        let _ = host.commands().feedback(Text::literal(line));
+    }
+    Flow::Cancel
+}
+
+/// A refusal that is a hit.
+#[derive(Clone, Copy)]
+struct Hit {
+    category: Category,
+    penalty: Penalty,
+}
+
+/// What the mod keeps while the server runs.
+struct Guard {
+    /// `enabled` in the configuration.
+    on: bool,
+    state: State,
+    levels: Levels,
+    ignores: Ignores,
+    directory: PathBuf,
+    /// The players on, by UUID.
+    online: HashMap<u128, String>,
+    /// Staff alerts for the next tick: `player_command` can reach nobody.
+    alerts: Vec<String>,
+    /// Players whose anvil name is being refused: every key typed asks again, one line is logged.
+    anvil: HashSet<u128>,
+    ticks: u64,
+}
+
+impl Guard {
+    fn new(settings: Settings, lists: Lists, ignores: Ignores, directory: PathBuf) -> Self {
+        Self {
+            on: settings.enabled.0,
+            state: State::new(settings, lists),
+            levels: Levels::default(),
+            ignores,
+            directory,
+            online: HashMap::new(),
+            alerts: Vec::new(),
+            anvil: HashSet::new(),
+            ticks: 0,
+        }
+    }
+
+    /// Writes one refused text to the log.
+    #[allow(clippy::too_many_arguments)]
+    fn record(
+        &self,
+        player: u128,
+        name: &str,
+        place: Place,
+        reason: Reason,
+        level: u32,
+        action: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        let path = &self.state.settings.log.0;
+        if path.is_empty() {
+            return Ok(());
+        }
+        let line = log::Entry {
+            now: now(),
+            name,
+            player,
+            place: place.name(),
+            rule: reason.name(),
+            level,
+            action,
+            text,
+        }
+        .line();
+        log::append(&self.directory.join(path), &line).map_err(|error| format!("{path}: {error}"))
+    }
+
+    /// The first of `texts` that is refused, else each one's verdict, with the alert lists heard.
+    fn check(
+        &mut self,
+        player: u128,
+        name: &str,
+        place: Place,
+        texts: &[&str],
+    ) -> Result<Vec<Verdict>, (Reason, u32)> {
+        let at = now();
+        let mut verdicts = Vec::with_capacity(texts.len());
+        let mut alerted = false;
+        for text in texts {
+            if !alerted
+                && place != Place::Anvil
+                && let Some(list) = self.state.lists.alert(text).map(str::to_owned)
+            {
+                alerted = true;
+                let line = format!(
+                    "{name}'s {} matched {list}: {}",
+                    place.name(),
+                    log::one_line(text, 256)
+                );
+                // Logged too: no one may be there to read the alert.
+                if let Err(error) = self.record(player, name, place, Reason::Word, 0, "alert", text)
+                {
+                    self.alerts.push(format!("cannot log: {error}"));
+                }
+                self.alerts.push(line);
+            }
+            match rules::check(&mut self.state, player, place, text, at) {
+                Verdict::Block { reason, score } => return Err((reason, score)),
+                verdict => verdicts.push(verdict),
+            }
+        }
+        Ok(verdicts)
+    }
+
+    /// Counts a refusal, logs it and queues the staff alert. `muted` says whether the player is
+    /// muted right now: a running mute of ours that is gone was lifted by an operator, who gives
+    /// the player a clean start.
+    #[allow(clippy::too_many_arguments)]
+    fn refuse(
+        &mut self,
+        player: u128,
+        name: &str,
+        place: Place,
+        reason: Reason,
+        score: u32,
+        text: &str,
+        muted: bool,
+    ) -> (Option<Hit>, Option<String>) {
+        let at = now();
+        let hit = reason.category().filter(|_| score > 0).map(|category| {
+            if !muted && self.levels.muted(player, at) {
+                self.levels.forget(player);
+            }
+            let ladder = match category {
+                Category::Words => self.state.settings.punish.words,
+                Category::Spam => self.state.settings.punish.spam,
+                Category::Ads => self.state.settings.punish.ads,
+            };
+            Hit {
+                category,
+                penalty: self.levels.strike(player, category, &ladder, at),
+            }
+        });
+        let (level, action) = hit.map_or((0, "refused"), |hit| {
+            (hit.penalty.level, hit.penalty.name())
+        });
+        if let Some(hit) = hit
+            && hit.penalty.alert
+        {
+            self.alerts.push(format!(
+                "{name}'s {} was refused ({}, hit {level}: {action})",
+                place.name(),
+                reason.name()
+            ));
+        }
+        let failed = self
+            .record(player, name, place, reason, level, action, text)
+            .err();
+        (hit, failed)
+    }
+}
+
+#[derive(Default)]
+struct ChatGuard {
+    guard: Mutex<Option<Guard>>,
+}
+
+impl ChatGuard {
+    fn lock(&self) -> MutexGuard<'_, Option<Guard>> {
+        self.guard.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Runs `f` while the mod is on. No host call may be made inside: one may call back.
+    fn with<R>(&self, f: impl FnOnce(&mut Guard) -> R) -> Option<R> {
+        self.lock().as_mut().filter(|g| g.on).map(f)
+    }
+
+    /// Who is on is kept also while the mod is off, so that a reload finds them.
+    fn track<R>(&self, f: impl FnOnce(&mut Guard) -> R) -> Option<R> {
+        self.lock().as_mut().map(f)
+    }
+
+    /// Reads the configuration and the lists. On error the running one stays.
+    fn configure(&self, host: &mut dyn ServerHost) -> Result<String, String> {
+        let path = ConfigPath::new(CONFIG).expect("static config name");
+        let settings = match host.config_files().read(&path) {
+            Ok(bytes) => {
+                let text = String::from_utf8(bytes).map_err(|_| "not UTF-8".to_owned())?;
+                Settings::parse(&text)?
+            }
+            Err(ConfigFileError::NotFound) => Settings::default(),
+            Err(error) => return Err(error.to_string()),
+        };
+        let directory = host.instance_dir();
+        let mut default_list = settings.words.default_list;
+        let mut extra: Vec<(String, Action, String)> = Vec::new();
+        for list in &settings.words.lists {
+            match std::fs::read_to_string(directory.join(&list.file)) {
+                Ok(text) => extra.push((list.file.clone(), list.action, text)),
+                Err(error) => {
+                    // Without the list that may have replaced it, the built-in one holds.
+                    default_list = true;
+                    console(
+                        host,
+                        ConsoleLevel::Warn,
+                        &format!(
+                            "cannot read {}: {error}; using the built-in list",
+                            list.file
+                        ),
+                    );
+                }
+            }
+        }
+        let lists = Lists::new(default_list, &extra);
+        let on = settings.enabled.0;
+        let summary = if on {
+            format!("on, {} listed words", lists.words())
+        } else {
+            "off (enabled = false)".to_owned()
+        };
+        self.start(host, settings, lists, directory);
+        Ok(summary)
+    }
+
+    /// Takes a configuration: what happened so far is kept.
+    fn start(
+        &self,
+        host: &mut dyn ServerHost,
+        settings: Settings,
+        lists: Lists,
+        directory: PathBuf,
+    ) {
+        {
+            let mut slot = self.lock();
+            if let Some(guard) = slot.as_mut() {
+                guard.on = settings.enabled.0;
+                guard.state.reconfigure(settings, lists);
+                return;
+            }
+        }
+        let path = ConfigPath::new(IGNORES).expect("static data name");
+        let ignores = match host.data_files().read(&path) {
+            Ok(bytes) => Ignores::from_json(&bytes),
+            Err(ConfigFileError::NotFound) => Ok(Ignores::default()),
+            Err(error) => Err(error.to_string()),
+        }
+        .unwrap_or_else(|error| {
+            console(
+                host,
+                ConsoleLevel::Warn,
+                &format!("cannot read {IGNORES}, starting it empty: {error}"),
+            );
+            Ignores::default()
+        });
+        *self.lock() = Some(Guard::new(settings, lists, ignores, directory));
+    }
+
+    /// Notes whether the player's operator level puts them above the checks.
+    fn refresh_staff(&self, host: &mut dyn ServerHost, player: u128) {
+        let level = host.player(player).and_then(|p| p.permission_level(&*host));
+        if let Some(level) = level {
+            self.with(|g| {
+                let staff = level >= g.state.settings.staff.bypass_level;
+                g.state.set_staff(player, staff);
+            });
+        }
+    }
+
+    /// Checks a player's texts. `Ok` holds each one's verdict (none a block); `Err` is a refusal,
+    /// its punishment already carried out, with the line to give the sender. `joined` is what the
+    /// log shows.
+    #[allow(clippy::too_many_arguments)]
+    fn hear(
+        &self,
+        host: &mut dyn ServerHost,
+        player: u128,
+        name: &str,
+        place: Place,
+        texts: &[&str],
+        joined: &str,
+    ) -> Result<Vec<Verdict>, Option<String>> {
+        self.refresh_staff(host, player);
+        let muted = host.player(player).is_some_and(|p| p.muted(&*host));
+        // The server checks a mute as it reads a chat packet, and asks the mods later: lines it
+        // had already read when a mute began still get here. Drop them, without another hit.
+        if muted && matches!(place, Place::Chat | Place::Command) && self.with(|_| ()).is_some() {
+            return Err(None);
+        }
+        let Some(checked) = self.with(|g| {
+            g.check(player, name, place, texts)
+                .map_err(|(reason, score)| {
+                    let (hit, failed) = g.refuse(player, name, place, reason, score, joined, muted);
+                    (reason, hit, failed)
+                })
+        }) else {
+            return Ok(Vec::new());
+        };
+        checked.map_err(|(reason, hit, failed)| {
+            if let Some(failed) = failed {
+                console(host, ConsoleLevel::Warn, &format!("cannot log: {failed}"));
+            }
+            self.punish(host, player, name, place, reason, hit, muted)
+        })
+    }
+
+    /// Carries out what a hit leads to. Returns the line to give the sender: none when a mute or a
+    /// ban already tells them.
+    #[allow(clippy::too_many_arguments)]
+    fn punish(
+        &self,
+        host: &mut dyn ServerHost,
+        player: u128,
+        name: &str,
+        place: Place,
+        reason: Reason,
+        hit: Option<Hit>,
+        muted: bool,
+    ) -> Option<String> {
+        let Some(Hit { category, penalty }) = hit else {
+            return Some(messages::refused(place, reason, false));
+        };
+        let refused = messages::refused(place, reason, penalty.warn);
+        let Some(handle) = host.player(player) else {
+            return Some(refused);
+        };
+        let done = |host: &mut dyn ServerHost, what: &str| {
+            console(
+                host,
+                ConsoleLevel::Info,
+                &format!("{what} {name} ({}, hit {})", reason.name(), penalty.level),
+            );
+        };
+        let failed = |host: &mut dyn ServerHost, what: &str| {
+            console(
+                host,
+                ConsoleLevel::Warn,
+                &format!("could not {what} {name} ({})", reason.name()),
+            );
+        };
+        if let Some(until) = penalty.ban_until {
+            if handle.ban_until(host, until, messages::ban(category)) {
+                done(host, "banned");
+                return None;
+            }
+            failed(host, "ban");
+            let _ = handle.disconnect(host, red(refused));
+            return None;
+        }
+        let mut told = false;
+        if let Some(until) = penalty.mute_until {
+            if handle.mute_until(host, until, messages::punishment(category)) {
+                // A mute already running says nothing again.
+                told = !muted;
+                done(host, "muted");
+            } else {
+                failed(host, "mute");
+            }
+        }
+        if penalty.kick {
+            if handle
+                .disconnect(host, red(refused.clone()))
+                .unwrap_or(false)
+            {
+                done(host, "kicked");
+                return None;
+            }
+            failed(host, "kick");
+        }
+        (!told).then_some(refused)
+    }
+
+    fn send_alerts(&self, host: &mut dyn ServerHost) {
+        let Some((alerts, level)) = self.with(|g| {
+            (
+                std::mem::take(&mut g.alerts),
+                g.state.settings.staff.alert_level,
+            )
+        }) else {
+            return;
+        };
+        if alerts.is_empty() {
+            return;
+        }
+        for player in host.players().server_players() {
+            if player.permission_level(&*host).is_some_and(|l| l >= level) {
+                for alert in &alerts {
+                    let _ = player.tell(host, coloured(format!("[Chat Guard] {alert}"), "yellow"));
+                }
+            }
+        }
+    }
+
+    fn save_ignores(host: &mut dyn ServerHost, bytes: &[u8]) {
+        let path = ConfigPath::new(IGNORES).expect("static data name");
+        if let Err(error) = host.data_files().write(&path, bytes) {
+            console(
+                host,
+                ConsoleLevel::Warn,
+                &format!("cannot save {IGNORES}: {error}"),
+            );
+        }
+    }
+
+    /// `/ignore` and `/unignore` for the player who typed it; the line they read, and the list to
+    /// save when it changed.
+    fn ignore_command(
+        &self,
+        host: &mut dyn ServerHost,
+        player: u128,
+        literal: &str,
+        target: Option<&CommandArgumentValue>,
+    ) -> String {
+        let other = match target {
+            Some(CommandArgumentValue::Player(other)) => {
+                other.name(&*host).map(|name| (other.uuid(), name))
+            }
+            _ => None,
+        };
+        let Some((line, save)) = self.with(|g| {
+            if literal == "unignore" {
+                let Some(CommandArgumentValue::String(name)) = target else {
+                    return ("Usage: /unignore <player>".to_owned(), None);
+                };
+                return match g.ignores.remove(player, name) {
+                    Some(name) => (
+                        format!("You see {name}'s messages again."),
+                        Some(g.ignores.to_json()),
+                    ),
+                    None => (format!("You weren't ignoring {name}."), None),
+                };
+            }
+            let Some((uuid, name)) = &other else {
+                let names = g.ignores.names(player);
+                return if names.is_empty() {
+                    ("You aren't ignoring anyone.".to_owned(), None)
+                } else {
+                    (format!("You're ignoring: {}", names.join(", ")), None)
+                };
+            };
+            if *uuid == player {
+                ("You can't ignore yourself.".to_owned(), None)
+            } else if g.ignores.add(player, *uuid, name) {
+                (
+                    format!("You won't see {name}'s messages. /unignore {name} undoes it."),
+                    Some(g.ignores.to_json()),
+                )
+            } else {
+                ("Your ignore list is full.".to_owned(), None)
+            }
+        }) else {
+            return "Chat Guard is off.".into();
+        };
+        if let Some(bytes) = save {
+            Self::save_ignores(host, &bytes);
+        }
+        line
+    }
+}
+
+#[mod_api::horizon_mod]
+impl Hooks for ChatGuard {
+    fn server_started(&self, host: &mut dyn ServerHost, event: &mut ServerStartedEvent) {
+        if !event.dedicated {
+            return;
+        }
+        match self.configure(host) {
+            Ok(summary) => console(host, ConsoleLevel::Info, &summary),
+            Err(error) => {
+                // A mistake in the file must not leave the server unfiltered.
+                console(
+                    host,
+                    ConsoleLevel::Error,
+                    &format!("config/{CONFIG} was refused, using the defaults: {error}"),
+                );
+                let directory = host.instance_dir();
+                let lists = Lists::new(true, &[]);
+                self.start(host, Settings::default(), lists, directory);
+            }
+        }
+    }
+
+    fn player_login(&self, host: &mut dyn ServerHost, event: &mut PlayerLoginEvent<'_>) -> Flow {
+        let refused = self.with(|g| {
+            if !g.state.settings.names.check {
+                return None;
+            }
+            let (reason, _) = g
+                .check(event.player, event.name, Place::Name, &[event.name])
+                .err()?;
+            let (_, failed) = g.refuse(
+                event.player,
+                event.name,
+                Place::Name,
+                reason,
+                // A refused name is no hit: the player never got in.
+                0,
+                event.name,
+                false,
+            );
+            Some((reason, failed))
+        });
+        let Some((reason, failed)) = refused.flatten() else {
+            return Flow::Continue;
+        };
+        if let Some(failed) = failed {
+            console(host, ConsoleLevel::Warn, &format!("cannot log: {failed}"));
+        }
+        *event.reason = Some(red(messages::refused(Place::Name, reason, false)));
+        Flow::Cancel
+    }
+
+    fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
+        self.track(|g| {
+            g.online.insert(event.player, event.name.to_owned());
+            g.state.joined(event.player, now());
+        });
+        self.refresh_staff(host, event.player);
+    }
+
+    fn player_logged_out(&self, _: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
+        self.track(|g| {
+            g.online.remove(&event.player);
+            g.anvil.remove(&event.player);
+        });
+    }
+
+    fn server_chat(&self, host: &mut dyn ServerHost, event: &mut ServerChatEvent<'_>) -> Flow {
+        let raw = event.raw_text;
+        match self.hear(host, event.player, event.username, Place::Chat, &[raw], raw) {
+            Ok(verdicts) => {
+                if let Some(Verdict::Rewrite { text, .. }) = verdicts.into_iter().next() {
+                    *event.message = Text::literal(text);
+                }
+                Flow::Continue
+            }
+            Err(notice) => {
+                event.replies.extend(notice.map(red));
+                Flow::Cancel
+            }
+        }
+    }
+
+    fn player_command(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut PlayerCommandEvent<'_>,
+    ) -> Flow {
+        let command = event.command;
+        let Some(parsed) = self
+            .with(|g| command::message(command, &g.state.settings.commands.messages))
+            .flatten()
+        else {
+            return Flow::Continue;
+        };
+        // A whisper to someone who ignores the sender is theirs not to get.
+        let ignored = parsed.target.and_then(|target| {
+            self.with(|g| {
+                g.online
+                    .iter()
+                    .find(|(uuid, name)| {
+                        name.eq_ignore_ascii_case(target)
+                            && g.ignores.ignores(**uuid, event.player)
+                            && !g.state.is_staff(event.player)
+                    })
+                    .map(|(_, name)| name.clone())
+            })
+            .flatten()
+        });
+        match self.hear(
+            host,
+            event.player,
+            event.name,
+            Place::Command,
+            &[parsed.text],
+            command,
+        ) {
+            Ok(_) => match ignored {
+                Some(name) => {
+                    event
+                        .replies
+                        .push(red(format!("{name} isn't accepting your messages.")));
+                    Flow::Cancel
+                }
+                None => Flow::Continue,
+            },
+            Err(notice) => {
+                event.replies.extend(notice.map(red));
+                Flow::Cancel
+            }
+        }
+    }
+
+    fn sign_changed(&self, host: &mut dyn ServerHost, event: &mut SignChangedEvent<'_>) -> Flow {
+        let written: Vec<&str> = event
+            .lines
+            .iter()
+            .map(String::as_str)
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        if written.is_empty() {
+            return Flow::Continue;
+        }
+        // The whole sign first, for a word broken over two lines, then each line.
+        let whole = written.join(" ");
+        let shown = written.join(" | ");
+        let mut texts = vec![whole.as_str()];
+        texts.extend(event.lines.iter().map(String::as_str));
+        match self.hear(host, event.player, event.name, Place::Sign, &texts, &shown) {
+            Ok(verdicts) => {
+                for (line, verdict) in event.lines.iter_mut().zip(verdicts.into_iter().skip(1)) {
+                    if let Verdict::Rewrite { text, .. } = verdict {
+                        *line = text;
+                    }
+                }
+                Flow::Continue
+            }
+            Err(notice) => {
+                self.tell(host, event.player, notice);
+                Flow::Cancel
+            }
+        }
+    }
+
+    fn player_edit_book_text(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut PlayerEditBookTextEvent<'_>,
+    ) -> Flow {
+        let texts: Vec<&str> = event
+            .title
+            .into_iter()
+            .chain(event.page_texts.iter().map(String::as_str))
+            .collect();
+        let shown = texts.join(" | ");
+        match self.hear(host, event.player, event.name, Place::Book, &texts, &shown) {
+            Ok(_) => Flow::Continue,
+            Err(notice) => {
+                self.tell(host, event.player, notice);
+                Flow::Cancel
+            }
+        }
+    }
+
+    fn anvil_update(&self, host: HostSide<'_>, event: &mut AnvilUpdateEvent<'_>) -> Flow {
+        let HostSide::Server(host) = host else {
+            return Flow::Continue;
+        };
+        let Some(typed) = event.update.name.clone().filter(|n| !n.trim().is_empty()) else {
+            return Flow::Continue;
+        };
+        let player = event.player;
+        let refused = self.with(|g| {
+            let name = g.online.get(&player).cloned().unwrap_or_default();
+            let Err((reason, _)) = g.check(player, &name, Place::Anvil, &[&typed]) else {
+                g.anvil.remove(&player);
+                return None;
+            };
+            // The client renames at every key typed: refused, never a hit, logged once.
+            let failed = g
+                .anvil
+                .insert(player)
+                .then(|| {
+                    g.refuse(player, &name, Place::Anvil, reason, 0, &typed, false)
+                        .1
+                })
+                .flatten();
+            Some((reason, failed))
+        });
+        let Some((reason, failed)) = refused.flatten() else {
+            return Flow::Continue;
+        };
+        if let Some(failed) = failed {
+            console(host, ConsoleLevel::Warn, &format!("cannot log: {failed}"));
+        }
+        if let Some(handle) = host.player(player) {
+            let line = messages::refused(Place::Anvil, reason, false);
+            let _ = handle.action_bar(host, red(line));
+        }
+        Flow::Cancel
+    }
+
+    fn chat_recipient(&self, _: &mut dyn ServerHost, event: &mut ChatRecipientEvent<'_>) -> Flow {
+        let hidden = self.with(|g| {
+            event.sender != event.recipient
+                && !g.state.is_staff(event.sender)
+                && g.ignores.ignores(event.recipient, event.sender)
+        });
+        if hidden == Some(true) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
+        if !matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
+            return;
+        }
+        self.send_alerts(host);
+        let Some(refresh) = self.with(|g| {
+            g.ticks += 1;
+            if g.ticks.is_multiple_of(1200) {
+                let at = now();
+                let online: HashSet<u128> = g.online.keys().copied().collect();
+                g.state.prune(&online, at);
+                g.levels.prune(at);
+            }
+            // `/op` and `/deop` are picked up within five seconds.
+            if g.ticks.is_multiple_of(100) {
+                g.online.keys().copied().collect()
+            } else {
+                Vec::new()
+            }
+        }) else {
+            return;
+        };
+        for player in refresh {
+            self.refresh_staff(host, player);
+        }
+    }
+
+    fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
+        for usage in [
+            "slowmode <seconds:integer>",
+            "chatlock",
+            "clearchat",
+            "chatguard reload",
+        ] {
+            event.commands.push(Command::op(usage, 3));
+        }
+        event.commands.push(Command::new("ignore [player:player]"));
+        event.commands.push(Command::new("unignore <player:word>"));
+    }
+
+    fn run_mod_command(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut RunModCommandEvent<'_>,
+    ) -> Flow {
+        let Some(literal) = event.command.literals.first() else {
+            return Flow::Continue;
+        };
+        let reply = match literal.as_str() {
+            "chatguard" => match self.configure(host) {
+                Ok(summary) => format!("Chat Guard reloaded: {summary}"),
+                Err(error) => format!("Chat Guard kept the previous configuration: {error}"),
+            },
+            "slowmode" => {
+                let Some(CommandArgumentValue::Integer(seconds)) =
+                    event.command.argument("seconds")
+                else {
+                    return Flow::Continue;
+                };
+                let seconds = u32::try_from(*seconds).unwrap_or(0).min(3600);
+                if self.with(|g| g.state.slow_seconds = seconds).is_none() {
+                    "Chat Guard is off.".into()
+                } else if seconds == 0 {
+                    return announce(host, event.source, "Slow mode is off.");
+                } else {
+                    let line = format!("Slow mode: one message every {seconds} s.");
+                    return announce(host, event.source, &line);
+                }
+            }
+            "chatlock" => match self.with(|g| {
+                g.state.locked = !g.state.locked;
+                g.state.locked
+            }) {
+                None => "Chat Guard is off.".into(),
+                Some(true) => return announce(host, event.source, "Chat is locked."),
+                Some(false) => return announce(host, event.source, "Chat is open again."),
+            },
+            "clearchat" => {
+                if self.with(|_| ()).is_none() {
+                    "Chat Guard is off.".into()
+                } else {
+                    for player in host.players().server_players() {
+                        for _ in 0..CLEAR_LINES {
+                            let _ = player.tell(host, Text::literal(""));
+                        }
+                    }
+                    return announce(host, event.source, "Chat was cleared.");
+                }
+            }
+            "ignore" | "unignore" => {
+                let CommandSource::Player { player, .. } = event.source else {
+                    let _ = host
+                        .commands()
+                        .feedback(red("Only players ignore each other."));
+                    return Flow::Cancel;
+                };
+                self.ignore_command(
+                    host,
+                    player.uuid(),
+                    literal,
+                    event.command.argument("player"),
+                )
+            }
+            _ => return Flow::Continue,
+        };
+        let _ = host.commands().feedback(Text::literal(reply));
+        Flow::Cancel
+    }
+}
+
+impl ChatGuard {
+    fn tell(&self, host: &mut dyn ServerHost, player: u128, line: Option<String>) {
+        if let (Some(line), Some(handle)) = (line, host.player(player)) {
+            let _ = handle.tell(host, red(line));
+        }
+    }
+}

@@ -1,0 +1,247 @@
+//! The database's two threads: one writer, which takes the records the game thread queues and writes
+//! them in batches, and purges; and one reader, which runs lookups. The game thread only sends to
+//! them and, at each tick's end, collects the answers.
+
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use rusqlite::{Connection, OpenFlags};
+
+use crate::record::{Record, now};
+use crate::store::{self, Filter, Ids, LookupError, Page};
+
+/// Who asked: a player, or the server's console.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Asker {
+    Player(u128),
+    Console,
+}
+
+/// What a lookup's answer is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// `/co lookup`: lines in chat.
+    Lookup,
+    /// A click while inspecting: lines in chat, with the block's position in the header.
+    Inspect([i32; 3]),
+    /// `/co menu`: a chest menu.
+    Menu,
+}
+
+/// An answer, collected on the game thread.
+#[derive(Debug)]
+pub enum Answer {
+    Page {
+        to: Asker,
+        shown: Shown,
+        result: Result<Page, LookupError>,
+    },
+    Purged {
+        to: Asker,
+        result: Result<u64, String>,
+    },
+}
+
+enum ToWriter {
+    Record(Record),
+    Purge { to: Asker, before: i64 },
+    Stop,
+}
+
+struct Query {
+    to: Asker,
+    shown: Shown,
+    filter: Filter,
+    page: u32,
+    per_page: u32,
+}
+
+/// How the writer batches and keeps.
+#[derive(Clone, Copy, Debug)]
+pub struct Tuning {
+    pub batch_size: usize,
+    pub flush: Duration,
+    /// 0: keep forever.
+    pub retention_days: u32,
+}
+
+/// The running threads. Dropping it without `stop` leaves the threads to end when their channels
+/// close; `stop` also waits for the last batch.
+pub struct Worker {
+    writer: Sender<ToWriter>,
+    reader: Sender<Query>,
+    answers: Arc<Mutex<Vec<Answer>>>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+/// How often the writer applies the retention.
+const RETENTION_EVERY: Duration = Duration::from_secs(3600);
+
+impl Worker {
+    /// Opens (or creates) the database at `path` and starts the threads.
+    pub fn start(path: &Path, tuning: Tuning) -> Result<Self, String> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        let mut write = Connection::open(path).map_err(|e| e.to_string())?;
+        store::open(&write).map_err(|e| e.to_string())?;
+        let read = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| e.to_string())?;
+        read.busy_timeout(Duration::from_secs(5))
+            .map_err(|e| e.to_string())?;
+        let answers = Arc::new(Mutex::new(Vec::new()));
+        let (writer, writes) = mpsc::channel();
+        let (reader, reads) = mpsc::channel();
+        let mut threads = Vec::new();
+        let out = answers.clone();
+        threads.push(
+            std::thread::Builder::new()
+                .name("blocklog writer".into())
+                .spawn(move || write_loop(&mut write, &writes, &out, tuning))
+                .map_err(|e| e.to_string())?,
+        );
+        let out = answers.clone();
+        threads.push(
+            std::thread::Builder::new()
+                .name("blocklog lookups".into())
+                .spawn(move || read_loop(&read, &reads, &out))
+                .map_err(|e| e.to_string())?,
+        );
+        Ok(Self {
+            writer,
+            reader,
+            answers,
+            threads,
+        })
+    }
+
+    pub fn record(&self, record: Record) {
+        let _ = self.writer.send(ToWriter::Record(record));
+    }
+
+    pub fn purge(&self, to: Asker, before: i64) {
+        let _ = self.writer.send(ToWriter::Purge { to, before });
+    }
+
+    pub fn lookup(&self, to: Asker, shown: Shown, filter: Filter, page: u32, per_page: u32) {
+        let _ = self.reader.send(Query {
+            to,
+            shown,
+            filter,
+            page,
+            per_page,
+        });
+    }
+
+    /// The answers ready since the last call.
+    pub fn answers(&self) -> Vec<Answer> {
+        std::mem::take(&mut *self.answers.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Writes what is queued and ends the threads.
+    pub fn stop(mut self) {
+        let _ = self.writer.send(ToWriter::Stop);
+        let (reader, _) = mpsc::channel();
+        drop(std::mem::replace(&mut self.reader, reader));
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn flush(conn: &mut Connection, ids: &mut Ids, batch: &mut Vec<Record>) {
+    if batch.is_empty() {
+        return;
+    }
+    if let Err(e) = store::insert(conn, ids, batch) {
+        // The ids cached may name rows the failed transaction rolled back.
+        *ids = Ids::default();
+        eprintln!("[blocklog] could not write {} records: {e}", batch.len());
+    }
+    batch.clear();
+}
+
+fn write_loop(
+    conn: &mut Connection,
+    rx: &Receiver<ToWriter>,
+    answers: &Mutex<Vec<Answer>>,
+    tuning: Tuning,
+) {
+    let mut ids = Ids::default();
+    let mut batch = Vec::with_capacity(tuning.batch_size);
+    let mut retained = Instant::now()
+        .checked_sub(RETENTION_EVERY)
+        .unwrap_or_else(Instant::now);
+    loop {
+        // Wait for work, then gather for up to `flush` or a full batch.
+        let first = match rx.recv_timeout(RETENTION_EVERY) {
+            Ok(message) => Some(message),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        let deadline = Instant::now() + tuning.flush;
+        let mut next = first;
+        let mut stop = false;
+        while let Some(message) = next.take() {
+            match message {
+                ToWriter::Record(record) => batch.push(record),
+                ToWriter::Purge { to, before } => {
+                    flush(conn, &mut ids, &mut batch);
+                    let result = store::purge(conn, before).map_err(|e| e.to_string());
+                    answers
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(Answer::Purged { to, result });
+                }
+                ToWriter::Stop => {
+                    stop = true;
+                    break;
+                }
+            }
+            if batch.len() >= tuning.batch_size {
+                break;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            next = match rx.recv_timeout(left) {
+                Ok(message) => Some(message),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => {
+                    stop = true;
+                    None
+                }
+            };
+        }
+        flush(conn, &mut ids, &mut batch);
+        if stop {
+            break;
+        }
+        if tuning.retention_days > 0 && retained.elapsed() >= RETENTION_EVERY {
+            retained = Instant::now();
+            let before = now() - i64::from(tuning.retention_days) * 86_400;
+            if let Err(e) = store::purge(conn, before) {
+                eprintln!("[blocklog] retention purge failed: {e}");
+            }
+        }
+    }
+    flush(conn, &mut ids, &mut batch);
+}
+
+fn read_loop(conn: &Connection, rx: &Receiver<Query>, answers: &Mutex<Vec<Answer>>) {
+    while let Ok(query) = rx.recv() {
+        let result = store::lookup(conn, &query.filter, query.page, query.per_page);
+        answers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Answer::Page {
+                to: query.to,
+                shown: query.shown,
+                result,
+            });
+    }
+}

@@ -1,0 +1,14 @@
+id = "blocklog"
+name = "Block Log"
+version = "0.1.0"
+description = "Logs who placed, broke and took what on a dedicated server, and what they said, with CoreProtect-style lookups (/co)."
+authors = ["Horizon"]
+license = "MIT"
+api = "0.2"
+side = "server"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+horizon = "3d9540c8b5888f4efb14671a24c95974674e8459"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

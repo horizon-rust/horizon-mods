@@ -59,6 +59,10 @@ pub struct State {
     pending: VecDeque<Pending>,
     /// Deaths with a player's blow, until `living_death_post` says they happened.
     kills: HashMap<u32, Change>,
+    /// Where each online player was last seen: a logout is told once the player has left the
+    /// server's list, so its place comes from here.
+    places: HashMap<u128, Place>,
+    ticks: u64,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -155,6 +159,8 @@ pub fn start(host: &mut dyn ServerHost) {
             open: HashMap::new(),
             pending: VecDeque::new(),
             kills: HashMap::new(),
+            places: HashMap::new(),
+            ticks: 0,
         });
     if let Some(worker) = old.and_then(|s| s.worker) {
         worker.stop();
@@ -624,13 +630,18 @@ fn line(
     kind: TextKind,
     message: String,
 ) -> Option<Record> {
-    let place = host
-        .player(player)
-        .and_then(|p| player_place(host, p))
-        .unwrap_or(Place {
-            world: "minecraft:overworld".into(),
-            pos: [0; 3],
-        });
+    let place = match host.player(player).and_then(|p| player_place(host, p)) {
+        Some(place) => {
+            with(|s| s.places.insert(player, place.clone()));
+            place
+        }
+        None => with(|s| s.places.get(&player).cloned())
+            .flatten()
+            .unwrap_or(Place {
+                world: "minecraft:overworld".into(),
+                pos: [0; 3],
+            }),
+    };
     Some(Record::Line(Line {
         time: now(),
         actor: Actor::Player {
@@ -681,11 +692,35 @@ pub fn session(host: &dyn ServerHost, player: u128, name: &str, kind: TextKind) 
     if let Some(record) = line(host, player, name, kind, String::new()) {
         with(|s| s.log(record));
     }
+    if kind == TextKind::Logout {
+        with(|s| s.places.remove(&player));
+    }
 }
 
 // ---- the tick's end ----
 
 /// Confirms the waiting placements and buckets, within the tick's budget.
+/// Every five seconds: where the online players are, for their logouts.
+const PLACES_EVERY: u64 = 100;
+
+/// Notes where each online player is, every `PLACES_EVERY` ticks.
+pub fn track_players(host: &dyn ServerHost) {
+    let due = with(|s| {
+        s.ticks += 1;
+        s.ticks % PLACES_EVERY == 0
+    });
+    if due != Some(true) {
+        return;
+    }
+    let seen: Vec<(u128, Place)> = host
+        .players()
+        .server_players()
+        .into_iter()
+        .filter_map(|p| Some((p.uuid(), player_place(host, p)?)))
+        .collect();
+    with(|s| s.places.extend(seen));
+}
+
 pub fn confirm(host: &dyn ServerHost) {
     let Some((mut work, budget)) = with(|s| {
         (

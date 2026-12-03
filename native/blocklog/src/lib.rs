@@ -75,6 +75,7 @@ impl Hooks for Mod {
 
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut mod_api::ServerTickEvent<'_>) {
         if matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
+            glue::track_players(host);
             glue::confirm(host);
             command::deliver(host);
         }

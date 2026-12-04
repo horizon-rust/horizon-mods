@@ -24,6 +24,7 @@
 
 use super::smp_economy::{DAY_MS, Economy, MAX_AMOUNT, Out, Player, parse_amount};
 use super::smp_market::{Bag, item_name, valid_id};
+use super::smp_perm::May;
 use super::smp_shop::{Category, title};
 use super::smp_store::{parse_uuid, uuid_string};
 use serde::{Deserialize, Serialize};
@@ -914,14 +915,14 @@ impl AuctionHouse {
         out
     }
 
-    /// Takes back one's own listing (an operator of level 3: anyone's) while
+    /// Takes back one's own listing (`smp.admin.auction`: anyone's) while
     /// no bid holds it; the items go to the seller's mail.
     pub fn withdraw(&mut self, me: &Player, id: u64) -> Vec<Out> {
         let Some(i) = self.data.listings.iter().position(|l| l.id == id) else {
             return vec![Out::Error(format!("No listing #{id}."))];
         };
         let l = &self.data.listings[i];
-        if l.seller != uuid_string(me.uuid) && me.level < 3 {
+        if l.seller != uuid_string(me.uuid) && !me.may.has(May::AdminAuction) {
             return vec![Out::Error("That isn't your listing.".into())];
         }
         if l.bid.is_some() {
@@ -1309,6 +1310,7 @@ impl AuctionHouse {
 
 #[cfg(test)]
 mod tests {
+    use super::super::smp_perm::Grants;
     use super::*;
     use crate::smp_economy::Config as EcoConfig;
     use std::fs;
@@ -1511,7 +1513,7 @@ mod tests {
         Player {
             uuid,
             name: name.into(),
-            level: 0,
+            may: Grants::NONE,
         }
     }
 

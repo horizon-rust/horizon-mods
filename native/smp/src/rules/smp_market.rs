@@ -1026,6 +1026,7 @@ impl WebView {
 #[cfg(test)]
 mod tests {
     use super::super::smp_economy::Config as EconomyConfig;
+    use super::super::smp_perm::Grants;
     use super::super::smp_store::{uuid_string, write_json};
     use super::*;
     use std::fs;
@@ -1085,7 +1086,7 @@ mod tests {
         let me = Player {
             uuid: ALEX,
             name: "Alex".into(),
-            level: 0,
+            may: Grants::NONE,
         };
         (e, Market::new(config), me, dir)
     }
@@ -1134,7 +1135,7 @@ mod tests {
         let sender = Player {
             uuid: 2,
             name: "Steve".into(),
-            level: 0,
+            may: Grants::NONE,
         };
         // Repeated receipts over the former cap, on the same day as sales.
         for _ in 0..2 {

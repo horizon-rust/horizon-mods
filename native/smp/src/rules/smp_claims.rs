@@ -4,11 +4,12 @@
 // block), or hit its frames, armor stands and animals. Nothing flows, burns
 // or is pushed into it from land of someone else, and explosions spare it.
 // The chunks a player may hold grow with the time they played here.
-// Operators of level 3 pass everywhere and may `/unclaim` any chunk. Kept in
+// Holders of `smp.claims.override` pass everywhere and may `/unclaim` any chunk. Kept in
 // `claims.json`, written atomically. No game types. Added to the game as
 // `game::smp_claims`; also a module of this crate, for its tests.
 
 use super::smp_economy::{Out, Player};
+use super::smp_perm::May;
 use super::smp_places::Place;
 use super::smp_store;
 use serde::{Deserialize, Serialize};
@@ -158,8 +159,8 @@ pub struct Claims {
 /// What sent a projectile, for `Claims::impact_allowed`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Source {
-    /// A player (UUID, operator level).
-    Player(u128, u8),
+    /// A player (UUID, whether they hold `smp.claims.override`).
+    Player(u128, bool),
     /// A mob (a skeleton's arrow, a blaze's fireball).
     Mob,
     /// Nobody (a dispenser's arrow): the block it was launched from.
@@ -365,11 +366,20 @@ impl Claims {
             return true;
         }
         match source {
-            Source::Player(u, level) => level >= 3 || u == owner || self.trusts(owner, u),
+            Source::Player(u, overrides) => overrides || u == owner || self.trusts(owner, u),
             Source::Mob => entity.is_some(),
             Source::Launched(from) => self.spread_allowed(dimension, from, at),
             Source::Unknown => false,
         }
+    }
+
+    /// Whether the block at `pos` is another's land `uuid` isn't trusted
+    /// on: only then does `smp.claims.override` matter.
+    pub fn foreign(&self, uuid: u128, dimension: &str, pos: [i32; 3]) -> bool {
+        self.config.enabled
+            && self
+                .owner(dimension, pos[0], pos[2])
+                .is_some_and(|owner| owner != uuid && !self.trusts(owner, uuid))
     }
 
     /// Whether `who` may break or use the block at `pos`. When not, the line
@@ -383,7 +393,7 @@ impl Claims {
         name_of: &dyn Fn(u128) -> String,
         now: i64,
     ) -> Result<(), Option<String>> {
-        if !self.config.enabled || who.level >= 3 {
+        if !self.config.enabled || who.may.has(May::ClaimsOverride) {
             return Ok(());
         }
         let Some(owner) = self.owner(dimension, pos[0], pos[2]) else {
@@ -527,7 +537,7 @@ impl Claims {
                 None => format!("This chunk ({blocks}) is free: /claim it."),
             })],
             ("unclaim", []) => match self.chunk_owner(here, cx, cz) {
-                Some(u) if u == me.uuid || me.level >= 3 => {
+                Some(u) if u == me.uuid || me.may.has(May::ClaimsOverride) => {
                     if let Some(chunks) = self.owners.get_mut(here) {
                         chunks.remove(&(cx, cz));
                     }
@@ -636,6 +646,7 @@ pub const COMMANDS: [&str; 5] = ["claim", "unclaim", "claims", "trust", "untrust
 
 #[cfg(test)]
 mod tests {
+    use super::super::smp_perm::Grants;
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -659,7 +670,7 @@ mod tests {
         Player {
             uuid,
             name: if uuid == A { "Alex" } else { "Steve" }.into(),
-            level,
+            may: Grants::at_level(level),
         }
     }
     fn find(n: &str) -> Option<(u128, String)> {
@@ -754,14 +765,14 @@ mod tests {
         let (cow, zombie) = (Some("minecraft:cow"), Some("minecraft:zombie"));
         // Steve's arrow: not on Alex's blocks or cows, yes on a zombie there
         // and on anything outside; Alex's own and an operator's pass.
-        let steve = Source::Player(B, 0);
+        let steve = Source::Player(B, false);
         assert!(!c.impact_allowed(ow, [5, 64, 5], None, steve));
         assert!(!c.impact_allowed(ow, [5, 64, 5], cow, steve));
         assert!(!c.impact_allowed(ow, [5, 64, 5], Some(""), steve));
         assert!(c.impact_allowed(ow, [5, 64, 5], zombie, steve));
         assert!(c.impact_allowed(ow, [16, 64, 5], cow, steve));
-        assert!(c.impact_allowed(ow, [5, 64, 5], cow, Source::Player(A, 0)));
-        assert!(c.impact_allowed(ow, [5, 64, 5], None, Source::Player(B, 3)));
+        assert!(c.impact_allowed(ow, [5, 64, 5], cow, Source::Player(A, false)));
+        assert!(c.impact_allowed(ow, [5, 64, 5], None, Source::Player(B, true)));
         // A skeleton's arrow hurts the cow but sticks in no block; a
         // dispenser shoots in from its own land only.
         assert!(c.impact_allowed(ow, [5, 64, 5], cow, Source::Mob));
@@ -793,7 +804,7 @@ mod tests {
         // A snowball on a crystal in the claim sets it off for members only.
         let crystal = Some("minecraft:end_crystal");
         assert!(!c.impact_allowed(ow, [5, 64, 5], crystal, steve));
-        assert!(c.impact_allowed(ow, [5, 64, 5], crystal, Source::Player(A, 0)));
+        assert!(c.impact_allowed(ow, [5, 64, 5], crystal, Source::Player(A, false)));
         // Lava lights claimed blocks only 4 or more blocks from the border.
         assert!(!c.lava_may_ignite(ow, [13, 64, 8]));
         assert!(!c.lava_may_ignite(ow, [8, 64, 2]));

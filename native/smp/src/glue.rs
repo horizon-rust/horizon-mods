@@ -9,8 +9,9 @@
 
 use crate::{
     casino_glue as smp_casino_glue,
+    command_line::Usage,
     host::{Game, MAIN, NativeServerPlayer, native_menu_inventory_slot, plain},
-    smp_admin::{self, LastPositions},
+    perm_glue, smp_admin,
     smp_auction::{self, AuctionHouse},
     smp_board::{self, Board, Line},
     smp_casino::{self, Casino},
@@ -22,23 +23,22 @@ use crate::{
     smp_market::{self, Bag, Market},
     smp_market_chart, smp_market_menu, smp_market_prices,
     smp_nick::{self, Names as _, Nicks},
+    smp_perm::{Grants, May},
     smp_places::{self, Body, Place, Places},
     smp_presence::{self, Presence},
     smp_report::{self, Report},
-    smp_reports::{self, Reports},
     smp_shop::{self, Shop},
     smp_store,
     smp_switch::{self, Part, Switches},
     smp_trade::{self, Act, Cell, Trades},
-    smp_vanish::{self, Vanish},
     text::{self, Text, TextExt},
 };
-use mod_api::{Command, ItemStack};
-use std::{path::PathBuf, sync::Mutex};
+use mod_api::ItemStack;
+use std::{collections::HashSet, path::PathBuf, sync::Mutex};
 
 /// The mod's id, name and version.
 pub const NAME: &str = "SMP";
-pub const VERSION: &str = "0.36.1";
+pub const VERSION: &str = "0.37.0";
 
 /// `config.json` in `world/horizon-smp/`, written with its defaults the
 /// first time, and again with the keys a newer version adds (values kept).
@@ -58,8 +58,6 @@ pub struct Config {
     pub nicks: smp_nick::Config,
     pub auction: smp_auction::Config,
     pub report: smp_report::Config,
-    /// `/report`: players telling the staff about another player.
-    pub reports: smp_reports::Config,
     pub web: WebPush,
 }
 
@@ -124,22 +122,11 @@ pub struct Smp {
     /// `/claim show`: whose chunk border is drawn (level, chunk x, chunk z)
     /// until when.
     shows: std::collections::HashMap<u128, (String, i32, i32, i64)>,
-    /// `/vanish`: an error when `vanish.json` can't be read (nobody is
-    /// hidden then, and the command says so).
-    vanish: Result<Vanish, String>,
-    /// The vanished players on who were sent the subtitle: cleared and
-    /// counted for sleeping again once they show themselves or leave.
-    vanish_titled: std::collections::HashSet<u128>,
     /// The parts operators turned off (`/smp off`).
     switches: Switches,
-    /// `/report` and `/reports`.
-    reports: Reports,
-    /// Where each player last left (`/smpadmin lastpos`): an error when
-    /// `last_positions.json` can't be read (nothing is kept then).
-    last: Result<LastPositions, String>,
-    /// Where each player on stood at the last second's look: written to
-    /// `last` when they leave (they are off the player list by then).
-    standing: std::collections::HashMap<u128, Place>,
+    /// Whether the nicknames were checked against today's rules: done at
+    /// the first tick, where the permission handler can be asked.
+    nicks_checked: bool,
 }
 
 static STATE: Mutex<Option<Smp>> = Mutex::new(None);
@@ -154,10 +141,6 @@ static PENDING_SLEEP: Mutex<Vec<smp_presence::Act>> = Mutex::new(Vec::new());
 static RTP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The owner of the chunk tickets `/rtp` holds while it looks for land.
 const RTP_TICKET: &str = "smp:rtp";
-/// The players who left (`player_left`), with where they stood when the
-/// server still listed them, and when.
-type Left = (u128, String, Option<Place>, i64);
-static LEFT: Mutex<Vec<Left>> = Mutex::new(Vec::new());
 /// Spawn news for `Places`, from the hooks: a join, a respawn, or a spawn point set (the cause).
 static SPAWNS: Mutex<Vec<(u128, &'static str)>> = Mutex::new(Vec::new());
 /// What each `/rtp`'s reads cost the Overworld's tick, by player: reads,
@@ -216,7 +199,6 @@ fn open(dir: PathBuf) -> Smp {
         .as_ref()
         .ok()
         .map(|e| Report::open(e, config.report));
-    let reports = Reports::open(&dir, config.reports);
     let places = Places::open(&dir, config.places);
     if let Err(e) = &places {
         log::error!("[smp] homes and warps are off: {e}");
@@ -231,10 +213,6 @@ fn open(dir: PathBuf) -> Smp {
         Err(e) => log::error!("[smp] claims are off: {e}"),
     }
     let board = Board::open(&dir, config.board);
-    let vanish = Vanish::open(&dir);
-    if let Err(e) = &vanish {
-        log::error!("[smp] /vanish is off: {e}");
-    }
     if let Err(e) = &board {
         log::error!("[smp] the sidebar is off: {e}");
     }
@@ -244,22 +222,9 @@ fn open(dir: PathBuf) -> Smp {
         .map(|e| e.accounts().into_iter().map(|a| a.0).collect())
         .unwrap_or_else(|_| Vec::new());
     let presence = Presence::open(&dir, config.presence, known);
-    let mut nicks = Nicks::open(&dir, config.nicks);
+    let nicks = Nicks::open(&dir, config.nicks);
     if let Err(e) = &nicks {
         log::error!("[smp] nicknames are off: {e}");
-    }
-    // Nicknames an older version let through that today's rules refuse.
-    if let Ok(n) = &mut nicks {
-        let names = ServerNames::read(dir.parent().unwrap_or(&dir), economy.as_ref().ok());
-        for (uuid, nick, why) in n.purge(&names) {
-            let real = names
-                .name_of(uuid)
-                .unwrap_or_else(|| smp_store::uuid_string(uuid));
-            log::warn!("[smp] nickname {nick} of {real} taken off: {why}");
-        }
-        if let Err(e) = n.save() {
-            log::error!("[smp] {e}");
-        }
     }
     if let Err(e) = &presence {
         log::error!("[smp] welcomes, daily rewards and AFK are off: {e}");
@@ -274,10 +239,6 @@ fn open(dir: PathBuf) -> Smp {
             p.name(),
             p.name()
         );
-    }
-    let last = LastPositions::open(&dir);
-    if let Err(e) = &last {
-        log::error!("[smp] last positions are off: {e}");
     }
     let (casino, problem) = Casino::open(&dir, config.casino, config.gambling.enabled);
     if let Some(e) = problem {
@@ -307,12 +268,8 @@ fn open(dir: PathBuf) -> Smp {
         nicks,
         nicks_shown: Default::default(),
         shows: Default::default(),
-        vanish,
-        vanish_titled: Default::default(),
         switches,
-        reports,
-        last,
-        standing: Default::default(),
+        nicks_checked: false,
     }
 }
 
@@ -397,18 +354,7 @@ fn save(smp: &mut Smp) {
     if let Err(err) = smp.casino.save() {
         log::error!("[smp] {err}");
     }
-    if let Ok(v) = &mut smp.vanish
-        && let Err(err) = v.save()
-    {
-        log::error!("[smp] {err}");
-    }
     if let Err(err) = smp.switches.save() {
-        log::error!("[smp] {err}");
-    }
-    smp.reports.save();
-    if let Ok(l) = &mut smp.last
-        && let Err(err) = l.save()
-    {
         log::error!("[smp] {err}");
     }
     // The files above are written by the SMP's writer thread.
@@ -419,7 +365,6 @@ fn save(smp: &mut Smp) {
 
 /// Every file of `smp` on disk now (the world closes, another opens).
 fn save_now(smp: &mut Smp) {
-    note_leavers(smp);
     flush_book(smp);
     save(smp);
     for err in smp_store::flush() {
@@ -428,7 +373,7 @@ fn save_now(smp: &mut Smp) {
 }
 
 /// The commands, for every player's command tree.
-pub fn commands(commands: &mut Vec<Command>) {
+pub fn commands(commands: &mut Vec<Usage>) {
     for usage in [
         "balance [player:word]",
         "bal [player:word]",
@@ -502,46 +447,36 @@ pub fn commands(commands: &mut Vec<Command>) {
         "ah mail",
         "eco stats",
         "money stats",
-        "report <player:word> [reason:text]",
     ] {
-        commands.push(Command::new(usage));
+        commands.push(Usage::new(usage));
     }
-    for usage in [
-        "setspawn",
-        "setwarp <name:word>",
-        "delwarp <name:word>",
-        "nick <name:word> <nick:word>",
-        "vanish",
-        "vanish list",
-        "reports [page:integer]",
-        "ledger",
-        "ledger minted",
-        "ledger <player:word> [page:integer]",
-    ] {
-        commands.push(Command::op(usage, 3));
+    for (usage, may) in [
+        ("setspawn", May::SetSpawn),
+        ("setwarp <name:word>", May::WarpManage),
+        ("delwarp <name:word>", May::WarpManage),
+        ("nick <name:word> <nick:word>", May::NickOthers),
+        ("ledger", May::Ledger),
+        ("ledger minted", May::Ledger),
+        ("ledger <player:word> [page:integer]", May::Ledger),
+        ("smp", May::Switch),
+        ("smp status", May::Switch),
+        ("smp on [part:word]", May::Switch),
+        ("smp off [part:word] [reason:text]", May::Switch),
+    ]
+    .into_iter()
+    .chain(smp_admin::USAGES)
+    {
+        commands.push(Usage::node(usage, may));
     }
-    for usage in smp_admin::USAGES {
-        commands.push(Command::op(usage, smp_admin::LEVEL));
-    }
-    for usage in [
-        "smp",
-        "smp status",
-        "smp on [part:word]",
-        "smp off [part:word] [reason:text]",
-    ] {
-        commands.push(Command::op(usage, smp_switch::LEVEL));
-    }
-    // Operators make money (an event prize, a bug refund: with a reason
+    // Staff make money (an event prize, a bug refund: with a reason
     // everyone reads) and take a cheat's gains away.
     for name in ["eco", "money"] {
-        commands.push(Command::op(
-            &format!("{name} give <player:word> <amount:integer> <reason:text>"),
-            3,
-        ));
-        commands.push(Command::op(
-            &format!("{name} take <player:word> <amount:integer> [reason:text]"),
-            3,
-        ));
+        for usage in [
+            "give <player:word> <amount:integer> <reason:text>",
+            "take <player:word> <amount:integer> [reason:text]",
+        ] {
+            commands.push(Usage::node(&format!("{name} {usage}"), May::Eco));
+        }
     }
 }
 
@@ -868,6 +803,7 @@ fn heads() -> bool {
 pub(crate) fn perform(
     game: &mut Game<'_>,
     player: &NativeServerPlayer,
+    may: Grants,
     line: &str,
     ran: &mut bool,
 ) {
@@ -879,9 +815,7 @@ pub(crate) fn perform(
         &smp_board::COMMANDS,
         &smp_presence::COMMANDS,
         &smp_nick::COMMANDS,
-        &smp_vanish::COMMANDS,
         &smp_switch::COMMANDS,
-        &smp_reports::COMMANDS,
         &smp_ledger::COMMANDS,
         &smp_admin::COMMANDS,
     ];
@@ -895,26 +829,21 @@ pub(crate) fn perform(
     let me = Player {
         uuid: player.uuid,
         name: player.name.clone(),
-        level: player.permission,
+        may,
     };
     // Survival and adventure: a creative player could sell what they made.
     let trades = matches!(player.game_mode, 0 | 2);
     let players = game.native_server_players();
     let now = crate::now_ms();
-    let mut guard = state(dir.join(smp_store::DIR));
-    let smp = guard.as_mut().expect("opened");
     // A vanished player is out of reach (trades, teleports, bets) of those
     // who don't see them.
-    let hidden: Vec<u128> = smp.vanish.as_ref().map_or_else(
-        |_| Vec::new(),
-        |v| {
-            players
-                .iter()
-                .filter(|p| !v.sees(me.level, p.uuid))
-                .map(|p| p.uuid)
-                .collect()
-        },
-    );
+    let hidden: Vec<u128> = players
+        .iter()
+        .filter(|p| game.native_unseen(me.uuid, p.uuid))
+        .map(|p| p.uuid)
+        .collect();
+    let mut guard = state(dir.join(smp_store::DIR));
+    let smp = guard.as_mut().expect("opened");
     let online = |name: &str| {
         players
             .iter()
@@ -998,48 +927,15 @@ pub(crate) fn perform(
             on.or_else(|| names.name_of(u))
                 .unwrap_or_else(|| smp_store::uuid_string(u))
         };
-        let online = |u: u128| {
-            bodies(&players)
-                .into_iter()
-                .find(|b| b.uuid == u)
-                .map(|b| b.at)
-        };
         let off = |what: &str| format!("{what} can't be read (see the server log)");
         let look = smp_admin::Lookup {
             claims: smp.claims.as_ref().map_err(|_| off("claims.json")),
             places: smp.places.as_ref().map_err(|_| off("places.json")),
-            last: smp.last.as_ref().map_err(|_| off("last_positions.json")),
             find: &find,
             name_of: &name_of,
-            online: &online,
         };
-        admin = smp_admin::command(&me, &look, now, line).unwrap_or_default();
+        admin = smp_admin::command(&me, &look, line).unwrap_or_default();
         Vec::new()
-    } else if smp_reports::COMMANDS.contains(&word) {
-        let staff: Vec<u128> = players
-            .iter()
-            .filter(|p| p.permission >= smp_reports::LEVEL)
-            .map(|p| p.uuid)
-            .collect();
-        let economy = smp.economy.as_ref().ok();
-        let find = |n: &str| {
-            let on = players.iter().find(|p| p.name.eq_ignore_ascii_case(n));
-            on.map(|p| (p.uuid, p.name.clone()))
-                .or_else(|| ServerNames::read(&dir, economy).find(n))
-        };
-        let at = |u: u128| {
-            let p = players.iter().find(|p| p.uuid == u)?;
-            let [x, y, z] = p.position.map(|v| v.floor() as i64);
-            Some(format!("{} {x} {y} {z}", p.dimension))
-        };
-        let out = smp
-            .reports
-            .command(&me, &find, &at, &staff, now, line)
-            .unwrap_or_default();
-        for l in smp.reports.logged.drain(..) {
-            log::info!("[smp] {l}");
-        }
-        out
     } else if smp_ledger::COMMANDS.contains(&word) {
         let economy = smp.economy.as_ref().ok();
         let find = |n: &str| {
@@ -1059,29 +955,6 @@ pub(crate) fn perform(
             line,
         )
         .unwrap_or_default()
-    } else if smp_vanish::COMMANDS.contains(&word) {
-        let ops: Vec<u128> = players
-            .iter()
-            .filter(|p| p.permission >= smp_vanish::LEVEL)
-            .map(|p| p.uuid)
-            .collect();
-        match &mut smp.vanish {
-            Ok(v) => {
-                let out = v.command(&me, &ops, line).unwrap_or_default();
-                // Hidden or shown at once; the subtitle comes with the next
-                // second (commands can't run inside a player's).
-                for (uuid, hidden) in v.changes() {
-                    game.native_hide_player(uuid, hidden.then_some(smp_vanish::LEVEL));
-                }
-                if let Ok(p) = &mut smp.presence {
-                    p.quiet = v.quiet();
-                }
-                out
-            }
-            Err(_) => vec![Out::Error(
-                "/vanish is off: vanish.json can't be read (see the server log).".into(),
-            )],
-        }
     } else if smp_nick::COMMANDS.contains(&word) {
         let names = ServerNames::read(&dir, smp.economy.as_ref().ok());
         match &mut smp.nicks {
@@ -1276,24 +1149,6 @@ fn show_admin(game: &mut Game<'_>, lines: Vec<smp_admin::Line>) {
     }
 }
 
-/// A player left the game (`native_player_logged_out`): where they stood is
-/// kept for `/smpadmin lastpos`. When the server stops they are still
-/// listed, so that place is exact; otherwise it is where the last second's
-/// look saw them. Queued for the next tick (or the save as the world
-/// closes): the hook may come while the SMP's state is held.
-pub(crate) fn player_left(game: &mut Game<'_>, uuid: u128, name: &str) {
-    let listed = game
-        .native_server_players()
-        .into_iter()
-        .find(|p| p.uuid == uuid);
-    let at = listed.map(|p| bodies(&[p]).remove(0).at);
-    let now = crate::now_ms();
-    LEFT.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push((uuid, name.to_owned(), at, now));
-    BUSY.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// A joining, respawning or spawn-setting player, for `/rtp`'s random start (`Places::arrived`, `respawned`,
 /// `spawn_point`).
 pub(crate) fn spawn_news(uuid: u128, kind: &'static str) {
@@ -1318,17 +1173,6 @@ fn note_spawns(smp: &mut Smp) {
     }
 }
 
-/// The players who left since the last look, into `last_positions.json`.
-fn note_leavers(smp: &mut Smp) {
-    let left = std::mem::take(&mut *LEFT.lock().unwrap_or_else(|e| e.into_inner()));
-    for (uuid, name, at, when) in left {
-        let stood = smp.standing.remove(&uuid);
-        if let (Ok(l), Some(at)) = (&mut smp.last, at.or(stood)) {
-            l.left(uuid, &name, &at, when);
-        }
-    }
-}
-
 /// A player breaks or right clicks the block at `pos`: canceled in a chunk
 /// claimed by someone who doesn't trust them (`native_destroy_block`,
 /// `native_right_click_block`).
@@ -1347,10 +1191,18 @@ pub(crate) fn guard(game: &mut Game<'_>, pos: [i32; 3], canceled: &mut bool) {
     let Ok(claims) = &mut smp.claims else {
         return;
     };
+    // The handler is asked only where the claim would refuse: most blocks
+    // are free land or one's own.
+    let mut may = Grants::NONE;
+    if claims.foreign(who.uuid, &who.dimension, pos)
+        && perm_glue::has(game.h, who.uuid, May::ClaimsOverride)
+    {
+        may = may.with(May::ClaimsOverride);
+    }
     let me = Player {
         uuid: who.uuid,
         name: who.name.clone(),
-        level: who.permission,
+        may,
     };
     let economy = smp.economy.as_ref().ok();
     let name_of = |u: u128| {
@@ -1757,7 +1609,7 @@ fn switched(
         }
         for p in players
             .iter()
-            .filter(|p| p.permission >= smp_switch::LEVEL && p.uuid != me.uuid)
+            .filter(|p| p.uuid != me.uuid && perm_glue::has(game.h, p.uuid, May::Switch))
         {
             out.push(Out::Tell(
                 p.uuid,
@@ -1822,8 +1674,7 @@ fn switched(
                     game.native_set_nickname(uuid, None);
                 }
             }
-            // `/invsee` refuses and its open menus take no click.
-            Part::Invsee | Part::Economy | Part::Presence => {}
+            Part::Economy | Part::Presence => {}
         }
     }
     BUSY.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1839,24 +1690,6 @@ fn line_reason(switches: &Switches, changed: &smp_switch::Changed) -> String {
         .filter(|r| !r.is_empty())
         .map(|r| format!(": {r}"))
         .unwrap_or_default()
-}
-
-/// What a command of a part turned off answers.
-pub(crate) fn refusal(part: Part) -> String {
-    match smp_switch::refusal(part) {
-        Out::Error(s) | Out::Reply(s) | Out::Tell(_, s) | Out::All(s) => s,
-    }
-}
-
-/// Whether a part of the SMP is on (`/smp off` turns them off), for the
-/// SMP's other glue (`/invsee`).
-pub(crate) fn part_on(game: &Game<'_>, part: Part) -> bool {
-    let Some(dir) = game.native_world_dir() else {
-        return true;
-    };
-    state(dir.join(smp_store::DIR))
-        .as_ref()
-        .is_none_or(|s| s.switches.on(part))
 }
 
 /// A native menu closed: a trade's ends, nothing moved.
@@ -2108,7 +1941,7 @@ fn shop_clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32, shift
     let me = Player {
         uuid,
         name: p.name.clone(),
-        level: p.permission,
+        may: Grants::NONE,
     };
     // A click on a stack of the player's own sells it; one on the menu is
     // the shop's.
@@ -2417,7 +2250,7 @@ fn market_clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32) {
     let me = Player {
         uuid,
         name: p.name.clone(),
-        level: p.permission,
+        may: Grants::NONE,
     };
     let Ok(slot) = usize::try_from(slot) else {
         return;
@@ -2836,7 +2669,7 @@ fn ah_clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32) {
     let me = Player {
         uuid,
         name: p.name.clone(),
-        level: p.permission,
+        may: Grants::NONE,
     };
     let now = crate::now_ms();
     let cats = smp.shop_config.categories.clone();
@@ -2940,36 +2773,19 @@ pub(crate) fn tick(game: &mut Game<'_>) {
     };
     let now = crate::now_ms();
     let mut out = Vec::new();
-    // Where each player stands, for where they leave from (once a second).
-    if n.is_multiple_of(20) {
-        for b in bodies(&players) {
-            smp.standing.insert(b.uuid, b.at);
-        }
-    }
-    note_leavers(smp);
     note_spawns(smp);
-    // `/vanish`, once a second: the game told who is hidden (after a
-    // restart), and the subtitle sent to each vanished player on.
-    let vanished = smp.vanish.as_ref().map(|v| v.quiet()).unwrap_or_default();
-    let (mut subtitles, mut unvanished) = (Vec::new(), Vec::new());
+    check_nicknames(game, smp, &dir);
+    // Players a mod hides (a staff mod's vanish) are neither announced nor
+    // counted.
+    let vanished: HashSet<u128> = players
+        .iter()
+        .filter(|p| n.is_multiple_of(20) && game.native_hidden(p.uuid))
+        .map(|p| p.uuid)
+        .collect();
     if n.is_multiple_of(20)
-        && let Ok(v) = &mut smp.vanish
+        && let Ok(p) = &mut smp.presence
     {
-        let _span = crate::spans::guard("smp_vanish");
-        for (uuid, hidden) in v.changes() {
-            game.native_hide_player(uuid, hidden.then_some(smp_vanish::LEVEL));
-        }
-        for p in &players {
-            if vanished.contains(&p.uuid) {
-                subtitles.push((p.uuid, p.name.clone()));
-            } else if smp.vanish_titled.contains(&p.uuid) {
-                unvanished.push((p.uuid, p.name.clone()));
-            }
-        }
-        smp.vanish_titled = subtitles.iter().map(|s| s.0).collect();
-        if let Ok(p) = &mut smp.presence {
-            p.quiet = vanished.clone();
-        }
+        p.quiet = vanished.clone();
     }
     // Teleports: each tick while one warms up; requests expire once a second.
     // With places off only the playtime counts.
@@ -3196,11 +3012,6 @@ pub(crate) fn tick(game: &mut Game<'_>) {
             }
         }
     }
-    // `/report`: operators who came on hear of the last day's reports.
-    if n.is_multiple_of(20) {
-        let on: Vec<(u128, u8)> = players.iter().map(|p| (p.uuid, p.permission)).collect();
-        out.extend(smp.reports.staff_joined(&on, now));
-    }
     // `/claim show`: the border once a second, to that player only.
     let mut particles = Vec::new();
     if n.is_multiple_of(20) {
@@ -3286,12 +3097,6 @@ pub(crate) fn tick(game: &mut Game<'_>) {
         for change in pending {
             let names = names.as_ref().expect("read above");
             let real = names.name_of(change.uuid).unwrap_or_default();
-            if let Some(nick) = &change.nick
-                && game.native_text_allowed(nick) == Some(false)
-            {
-                out.push(Out::Tell(change.by, format!("{nick} isn't allowed here.")));
-                continue;
-            }
             out.extend(nicks.apply(&change, &real, now));
             let shown = change.nick.as_ref().map(|n| format!("~{n}"));
             if game.native_set_nickname(change.uuid, shown.as_deref()) {
@@ -3336,22 +3141,13 @@ pub(crate) fn tick(game: &mut Game<'_>) {
     save(smp);
     drop(guard);
     for a in sleeps {
-        if let smp_presence::Act::Sleep(uuid, ignored) = a {
+        // A vanished player back from AFK still doesn't hold the night up:
+        // the mod that hid them said so.
+        if let smp_presence::Act::Sleep(uuid, ignored) = a
+            && (ignored || !game.native_hidden(uuid))
+        {
             game.native_sleep_ignored(uuid, ignored);
         }
-    }
-    // A vanished player doesn't hold the night up. The reminder is on the
-    // action bar, above the hotbar, not in the middle of the screen: sent once
-    // a second, it stays up (an action bar line lasts about 3 s), so it never blinks.
-    for (uuid, name) in subtitles {
-        game.native_sleep_ignored(uuid, true);
-        let line = serde_json::json!({"text": smp_vanish::SUBTITLE, "color": "aqua"});
-        game.native_run_command(&format!("title {name} actionbar {line}"));
-    }
-    for (uuid, name) in unvanished {
-        game.native_sleep_ignored(uuid, false);
-        // An empty line takes the reminder down at once, and leaves any title alone.
-        game.native_run_command(&format!("title {name} actionbar \"\""));
     }
     for line in particles.into_iter().chain(casino) {
         game.native_run_command(&line);
@@ -3371,42 +3167,43 @@ pub(crate) fn tick(game: &mut Game<'_>) {
     show(game, out);
 }
 
-/// One line in the SMP's audit log (`/invsee`'s moves), outside a command:
-/// an Err when the log can't be written, or the economy is off.
-pub(crate) fn audit(dir: &std::path::Path, entry: serde_json::Value) -> Result<(), String> {
-    let mut guard = state(dir.join(smp_store::DIR));
-    let smp = guard.as_mut().expect("opened");
-    match &mut smp.economy {
-        Ok(e) => e.record(entry),
-        Err(_) => Err("the audit log is off (economy.json can't be read)".into()),
+/// Takes off the nicknames an older version let through that today's rules
+/// refuse, once a world: at the first tick, where the permission handler
+/// answers for players who are not on.
+fn check_nicknames(game: &mut Game<'_>, smp: &mut Smp, dir: &std::path::Path) {
+    if std::mem::replace(&mut smp.nicks_checked, true) {
+        return;
     }
-}
-
-/// A player who has played here, by name (any case): online first, then
-/// the economy's accounts and `usercache.json`.
-pub(crate) fn find_player(game: &Game<'_>, name: &str) -> Option<(u128, String)> {
-    if let Some(p) = game
-        .native_server_players()
+    let Ok(n) = &mut smp.nicks else {
+        return;
+    };
+    // A failed answer keeps the nickname.
+    let bypass: HashSet<u128> = n
+        .all()
         .into_iter()
-        .find(|p| p.name.eq_ignore_ascii_case(name))
-    {
-        return Some((p.uuid, p.name));
+        .map(|(uuid, _)| uuid)
+        .filter(|&uuid| perm_glue::ask(game.h, uuid, May::NickBypass) != Some(false))
+        .collect();
+    let names = ServerNames::read(dir, smp.economy.as_ref().ok());
+    for (uuid, nick, why) in n.purge(&names, &|uuid| bypass.contains(&uuid)) {
+        let real = names
+            .name_of(uuid)
+            .unwrap_or_else(|| smp_store::uuid_string(uuid));
+        log::warn!("[smp] nickname {nick} of {real} taken off: {why}");
     }
-    let dir = game.native_world_dir()?;
-    let guard = state(dir.join(smp_store::DIR));
-    let economy = guard.as_ref().and_then(|s| s.economy.as_ref().ok());
-    ServerNames::read(&dir, economy).find(name)
+    if let Err(e) = n.save() {
+        log::error!("[smp] {e}");
+    }
 }
 
 /// The names a nickname may not copy: the economy's accounts, the server's
 /// `usercache.json` (everyone who has joined) and `ops.json`, beside the
 /// world's folder. Read for each `/nick` and each second with changes.
 struct ServerNames {
-    /// (UUID, real name), and whether an operator.
+    /// (UUID, real name).
     names: Vec<(u128, String)>,
+    /// The operators' names.
     ops: Vec<String>,
-    /// Operators by UUID, with their level.
-    levels: Vec<(u128, u8)>,
 }
 
 impl ServerNames {
@@ -3430,19 +3227,11 @@ impl ServerNames {
                 names.push((uuid, name.to_owned()));
             }
         }
-        let ops_file = list("ops.json");
-        let ops = ops_file
+        let ops = list("ops.json")
             .iter()
             .filter_map(|e| e["name"].as_str().map(str::to_owned))
             .collect();
-        let levels = ops_file
-            .iter()
-            .filter_map(|e| {
-                let uuid = e["uuid"].as_str().and_then(smp_store::parse_uuid)?;
-                Some((uuid, e["level"].as_u64().unwrap_or(4).min(4) as u8))
-            })
-            .collect();
-        Self { names, ops, levels }
+        Self { names, ops }
     }
 }
 
@@ -3465,12 +3254,6 @@ impl smp_nick::Names for ServerNames {
             .iter()
             .find(|(u, _)| *u == uuid)
             .map(|(_, n)| n.clone())
-    }
-    fn level(&self, uuid: u128) -> u8 {
-        self.levels
-            .iter()
-            .find(|(u, _)| *u == uuid)
-            .map_or(0, |(_, l)| *l)
     }
 }
 

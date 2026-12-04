@@ -1,0 +1,568 @@
+//! How a player's answer is worked out from their roles and their own nodes: no host, no files,
+//! so every rule here is tested on its own.
+//!
+//! Order, as LuckPerms resolves: the most specific matching node wins (the node itself, then the
+//! longest `a.b.*`, then `*`); at the same specificity the player's own nodes beat their roles',
+//! and a higher-weight role beats a lower one (then a nearer one beats one it inherits); a
+//! negation beats a grant that ties with it. A Boolean answer is that result OR the node's
+//! operator-level default: a role never takes away what an operator level grants.
+
+use std::collections::{BTreeMap, HashSet};
+
+use mod_api::{NodeDefault, PermissionError, PermissionNode, PermissionValue, PermissionValueType};
+
+use crate::model::{DEFAULT_ROLE, Grant, MetaValue, Role, User};
+use crate::text;
+
+/// The mod's own nodes (phase 0's list).
+pub const EDIT: &str = "permissions.edit";
+pub const VIEW: &str = "permissions.view";
+pub const WEIGHT: &str = "permissions.weight";
+pub const PREFIX: &str = "permissions.prefix";
+pub const SUFFIX: &str = "permissions.suffix";
+
+/// How specific `pattern` is for `node`: None when it doesn't match, `u32::MAX` for the node
+/// itself, the number of segments before `.*` for a wildcard, 0 for `*`.
+pub fn specificity(pattern: &str, node: &str) -> Option<u32> {
+    if pattern == node {
+        return Some(u32::MAX);
+    }
+    if pattern == "*" {
+        return Some(0);
+    }
+    let prefix = pattern.strip_suffix(".*")?;
+    let rest = node.strip_prefix(prefix)?;
+    rest.starts_with('.')
+        .then(|| prefix.split('.').count() as u32)
+}
+
+/// Whether `pattern` may be stored: a node name, `*`, or a node name followed by `.*`.
+pub fn valid_pattern(pattern: &str) -> bool {
+    pattern == "*"
+        || mod_api::check_node_name(pattern.strip_suffix(".*").unwrap_or(pattern)).is_ok()
+}
+
+/// One role a player holds, directly or through inheritance.
+#[derive(Debug)]
+pub struct Held<'a> {
+    pub name: &'a str,
+    pub role: &'a Role,
+    /// 0 for a role held directly, 1 for its parents, and so on.
+    pub depth: usize,
+}
+
+/// The roles `user` holds at `now`, each once, in the order they decide in: highest weight first,
+/// then nearest, then by name. Roles that no longer exist are skipped; the `default` role, when
+/// it exists, is everyone's.
+pub fn held<'a>(roles: &'a BTreeMap<String, Role>, user: Option<&User>, now: u64) -> Vec<Held<'a>> {
+    let mut queue: Vec<(&str, usize)> = user
+        .into_iter()
+        .flat_map(|u| u.roles.iter())
+        .filter(|m| m.live(now))
+        .map(|m| (m.role.as_str(), 0))
+        .collect();
+    if roles.contains_key(DEFAULT_ROLE) {
+        queue.push((DEFAULT_ROLE, 0));
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < queue.len() {
+        let (name, depth) = queue[i];
+        i += 1;
+        let Some((name, role)) = roles.get_key_value(name) else {
+            continue;
+        };
+        if !seen.insert(name.as_str()) {
+            continue;
+        }
+        queue.extend(role.parents.iter().map(|p| (p.as_str(), depth + 1)));
+        out.push(Held {
+            name: name.as_str(),
+            role,
+            depth,
+        });
+    }
+    out.sort_by(|a, b| {
+        b.role
+            .weight
+            .cmp(&a.role.weight)
+            .then(a.depth.cmp(&b.depth))
+            .then(a.name.cmp(b.name))
+    });
+    out
+}
+
+/// What a player's own nodes and roles say of the Boolean node `node`: None when nothing matches.
+pub fn resolve_bool(
+    roles: &BTreeMap<String, Role>,
+    user: Option<&User>,
+    node: &str,
+    now: u64,
+) -> Option<bool> {
+    // (specificity, holder rank: lower decides first, value)
+    let mut best: Option<(u32, (u8, i64, usize), bool)> = None;
+    let mut consider = |grants: &[Grant], rank: (u8, i64, usize)| {
+        for grant in grants.iter().filter(|g| g.live(now)) {
+            let Some(s) = specificity(&grant.node, node) else {
+                continue;
+            };
+            let better = match best {
+                None => true,
+                Some((bs, br, bv)) => {
+                    s > bs || (s == bs && (rank < br || (rank == br && bv && !grant.value)))
+                }
+            };
+            if better {
+                best = Some((s, rank, grant.value));
+            }
+        }
+    };
+    if let Some(user) = user {
+        consider(&user.permissions, (0, 0, 0));
+    }
+    for h in held(roles, user, now) {
+        consider(&h.role.permissions, (1, -h.role.weight, h.depth));
+    }
+    best.map(|(_, _, value)| value)
+}
+
+/// The player's weight: the highest of their roles' weights, 0 with none.
+pub fn weight(roles: &BTreeMap<String, Role>, user: Option<&User>, now: u64) -> i64 {
+    held(roles, user, now).first().map_or(0, |h| h.role.weight)
+}
+
+/// The player's prefix (or suffix): their own, else the highest-weight role's that sets one.
+pub fn affix<'a>(
+    roles: &'a BTreeMap<String, Role>,
+    user: Option<&'a User>,
+    suffix: bool,
+    now: u64,
+) -> Option<&'a str> {
+    let pick = |prefix: &'a Option<String>, suffix_: &'a Option<String>| {
+        if suffix {
+            suffix_.as_deref()
+        } else {
+            prefix.as_deref()
+        }
+    };
+    if let Some(own) = user.and_then(|u| pick(&u.prefix, &u.suffix)) {
+        return Some(own);
+    }
+    held(roles, user, now)
+        .into_iter()
+        .find_map(|h| pick(&h.role.prefix, &h.role.suffix))
+}
+
+/// The value `key` has for the player: their own, else the highest-weight role's that sets it.
+pub fn meta<'a>(
+    roles: &'a BTreeMap<String, Role>,
+    user: Option<&'a User>,
+    key: &str,
+    now: u64,
+) -> Option<&'a MetaValue> {
+    if let Some(own) = user.and_then(|u| u.meta.get(key)) {
+        return Some(own);
+    }
+    held(roles, user, now)
+        .into_iter()
+        .find_map(|h| h.role.meta.get(key))
+}
+
+/// A stored value as the node's type; None when it can't be (a word for a number).
+fn typed(value: &MetaValue, ty: PermissionValueType) -> Option<PermissionValue> {
+    Some(match (ty, value) {
+        (PermissionValueType::Integer, MetaValue::Integer(v)) => PermissionValue::Integer(*v),
+        (PermissionValueType::Integer, MetaValue::Text(t)) => {
+            PermissionValue::Integer(t.trim().parse().ok()?)
+        }
+        (PermissionValueType::String, v) => PermissionValue::String(v.shown()),
+        (PermissionValueType::Text, v) => PermissionValue::Text(text::line(&v.shown())),
+        (PermissionValueType::Boolean, _) => return None,
+    })
+}
+
+/// The handler's answer for `node`: what roles and the player's own nodes say, with the node's
+/// default for the rest. `op_level` is the player's operator level, online or not.
+pub fn answer(
+    roles: &BTreeMap<String, Role>,
+    user: Option<&User>,
+    node: &PermissionNode,
+    default: &NodeDefault,
+    op_level: u8,
+    now: u64,
+) -> Result<PermissionValue, PermissionError> {
+    let fallback = || match default {
+        NodeDefault::Value(v) if v.value_type() == node.value_type => Ok(v.clone()),
+        _ => Err(PermissionError::WrongType),
+    };
+    match node.value_type {
+        PermissionValueType::Boolean => {
+            let by_level = match default {
+                NodeDefault::Level(level) => op_level >= level.level(),
+                NodeDefault::Value(PermissionValue::Boolean(v)) => *v,
+                _ => false,
+            };
+            let by_role = resolve_bool(roles, user, &node.name, now) == Some(true);
+            Ok(PermissionValue::Boolean(by_level || by_role))
+        }
+        PermissionValueType::Integer if node.name == WEIGHT => {
+            Ok(PermissionValue::Integer(weight(roles, user, now)))
+        }
+        ty if node.name == PREFIX || node.name == SUFFIX => {
+            match affix(roles, user, node.name == SUFFIX, now) {
+                Some(written) => {
+                    typed(&MetaValue::Text(written.to_owned()), ty).map_or_else(fallback, Ok)
+                }
+                None => fallback(),
+            }
+        }
+        ty => match meta(roles, user, &node.name, now).and_then(|v| typed(v, ty)) {
+            Some(value) => Ok(value),
+            None => fallback(),
+        },
+    }
+}
+
+/// Who is making a change, for rank protection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Actor {
+    /// The console, a command block, a function or a level-4 operator.
+    Bypass,
+    /// A player of this weight.
+    Weight(i64),
+}
+
+impl Actor {
+    /// Whether the actor may act on someone, or grant or edit a role, of `weight`: only below
+    /// their own.
+    pub fn outranks(self, weight: i64) -> bool {
+        match self {
+            Self::Bypass => true,
+            Self::Weight(own) => weight < own,
+        }
+    }
+}
+
+/// A duration as plugins write it, `1w2d3h4m5s` (any of them, in any order), in seconds.
+pub fn parse_duration(written: &str) -> Option<u64> {
+    let mut total: u64 = 0;
+    let mut number = String::new();
+    for c in written.trim().chars() {
+        if c.is_ascii_digit() {
+            number.push(c);
+            continue;
+        }
+        let unit = match c.to_ascii_lowercase() {
+            's' => 1,
+            'm' => 60,
+            'h' => 3600,
+            'd' => 86_400,
+            'w' => 604_800,
+            _ => return None,
+        };
+        let n: u64 = std::mem::take(&mut number).parse().ok()?;
+        total = total.checked_add(n.checked_mul(unit)?)?;
+    }
+    (number.is_empty() && total > 0).then_some(total)
+}
+
+/// Seconds as `2d 3h`, the two largest units.
+pub fn format_duration(seconds: u64) -> String {
+    let units = [("d", 86_400), ("h", 3600), ("m", 60), ("s", 1)];
+    let mut left = seconds;
+    let parts: Vec<String> = units
+        .iter()
+        .filter_map(|(name, size)| {
+            let n = left / size;
+            left %= size;
+            (n > 0).then(|| format!("{n}{name}"))
+        })
+        .take(2)
+        .collect();
+    if parts.is_empty() {
+        "0s".into()
+    } else {
+        parts.join(" ")
+    }
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Config, Membership};
+    use mod_api::PermissionLevel;
+
+    const NOW: u64 = 1_000_000;
+
+    fn user(roles: &[&str], nodes: &[&str]) -> User {
+        User {
+            roles: roles
+                .iter()
+                .map(|r| Membership {
+                    role: (*r).into(),
+                    expires: None,
+                })
+                .collect(),
+            permissions: nodes.iter().map(|n| Grant::from_written(n)).collect(),
+            ..User::default()
+        }
+    }
+
+    fn role(weight: i64, parents: &[&str], nodes: &[&str]) -> Role {
+        Role {
+            weight,
+            parents: parents.iter().map(|p| (*p).into()).collect(),
+            permissions: nodes.iter().map(|n| Grant::from_written(n)).collect(),
+            ..Role::default()
+        }
+    }
+
+    fn bool_node(name: &str) -> PermissionNode {
+        PermissionNode::new(name, PermissionValueType::Boolean)
+    }
+
+    fn level(l: i32) -> NodeDefault {
+        NodeDefault::Level(PermissionLevel::from_level(l))
+    }
+
+    fn granted(
+        roles: &BTreeMap<String, Role>,
+        user: &User,
+        node: &str,
+        op: u8,
+        default: NodeDefault,
+    ) -> bool {
+        answer(roles, Some(user), &bool_node(node), &default, op, NOW)
+            == Ok(PermissionValue::Boolean(true))
+    }
+
+    #[test]
+    fn inheritance_gives_a_role_its_parents_nodes() {
+        let roles = Config::defaults().roles;
+        let admin = user(&["admin"], &[]);
+        // admin -> mod -> helper.
+        assert_eq!(
+            resolve_bool(&roles, Some(&admin), "punishments.warn", NOW),
+            Some(true)
+        );
+        assert_eq!(
+            resolve_bool(&roles, Some(&admin), "smp.eco", NOW),
+            Some(true)
+        );
+        let helper = user(&["helper"], &[]);
+        assert_eq!(
+            resolve_bool(&roles, Some(&helper), "punishments.ban", NOW),
+            None
+        );
+        let owner = user(&["owner"], &[]);
+        assert_eq!(
+            resolve_bool(&roles, Some(&owner), "anything.at.all", NOW),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn wildcards_match_whole_segments_and_the_most_specific_node_wins() {
+        assert_eq!(specificity("smp.*", "smp.eco"), Some(1));
+        assert_eq!(specificity("smp.*", "smp.admin.claims"), Some(1));
+        assert_eq!(specificity("smp.admin.*", "smp.admin.claims"), Some(2));
+        assert_eq!(specificity("smp.*", "smpx.eco"), None);
+        assert_eq!(specificity("smp.*", "smp"), None);
+        assert_eq!(specificity("*", "smp"), Some(0));
+
+        let roles: BTreeMap<String, Role> = [
+            ("a".to_owned(), role(30, &[], &["smp.*", "-smp.admin.*"])),
+            ("b".to_owned(), role(10, &[], &["smp.admin.homes"])),
+        ]
+        .into();
+        let u = user(&["a", "b"], &[]);
+        assert_eq!(resolve_bool(&roles, Some(&u), "smp.eco", NOW), Some(true));
+        assert_eq!(
+            resolve_bool(&roles, Some(&u), "smp.admin.claims", NOW),
+            Some(false)
+        );
+        // The exact node of a lower role beats the higher role's wildcard.
+        assert_eq!(
+            resolve_bool(&roles, Some(&u), "smp.admin.homes", NOW),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn negation_wins_a_tie_and_own_nodes_beat_roles() {
+        let roles: BTreeMap<String, Role> = [
+            ("x".to_owned(), role(10, &[], &["smp.eco"])),
+            ("y".to_owned(), role(10, &[], &["-smp.eco"])),
+            ("z".to_owned(), role(20, &[], &["smp.ledger"])),
+        ]
+        .into();
+        let tie = user(&["x", "y"], &[]);
+        assert_eq!(
+            resolve_bool(&roles, Some(&tie), "smp.eco", NOW),
+            Some(false)
+        );
+        let same_holder = user(&[], &["smp.eco", "-smp.eco"]);
+        assert_eq!(
+            resolve_bool(&roles, Some(&same_holder), "smp.eco", NOW),
+            Some(false)
+        );
+        let own = user(&["z"], &["-smp.ledger"]);
+        assert_eq!(
+            resolve_bool(&roles, Some(&own), "smp.ledger", NOW),
+            Some(false)
+        );
+        let own_grant = user(&["y"], &["smp.eco"]);
+        assert_eq!(
+            resolve_bool(&roles, Some(&own_grant), "smp.eco", NOW),
+            Some(true)
+        );
+        // A higher-weight role decides over a lower one.
+        let roles: BTreeMap<String, Role> = [
+            ("low".to_owned(), role(10, &[], &["smp.eco"])),
+            ("high".to_owned(), role(20, &[], &["-smp.eco"])),
+        ]
+        .into();
+        assert_eq!(
+            resolve_bool(&roles, Some(&user(&["low", "high"], &[])), "smp.eco", NOW),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn temporary_roles_and_nodes_stop_counting_when_they_expire() {
+        let roles = Config::defaults().roles;
+        let mut u = user(&[], &[]);
+        u.roles.push(Membership {
+            role: "helper".into(),
+            expires: Some(NOW + 60),
+        });
+        u.permissions
+            .push(Grant::new("smp.eco", true, Some(NOW + 10)));
+        assert_eq!(
+            resolve_bool(&roles, Some(&u), "punishments.warn", NOW),
+            Some(true)
+        );
+        assert_eq!(resolve_bool(&roles, Some(&u), "smp.eco", NOW), Some(true));
+        assert_eq!(resolve_bool(&roles, Some(&u), "smp.eco", NOW + 10), None);
+        assert_eq!(
+            resolve_bool(&roles, Some(&u), "punishments.warn", NOW + 60),
+            None
+        );
+        assert_eq!(weight(&roles, Some(&u), NOW + 60), 0);
+        assert_eq!(u.next_expiry(), Some(NOW + 10));
+        assert!(u.prune(NOW + 10));
+        assert_eq!(u.permissions.len(), 0);
+        assert_eq!(u.roles.len(), 1);
+    }
+
+    #[test]
+    fn an_operator_level_grants_whatever_roles_say() {
+        let roles: BTreeMap<String, Role> = [(
+            "muted".to_owned(),
+            role(5, &[], &["-punishments.kick", "-staff-tools.report"]),
+        )]
+        .into();
+        let u = user(&["muted"], &[]);
+        // A level-3 operator keeps a level-3 node a role negates.
+        assert!(granted(&roles, &u, "punishments.kick", 3, level(3)));
+        assert!(!granted(&roles, &u, "punishments.kick", 2, level(3)));
+        // A level-0 node is everyone's.
+        assert!(granted(&roles, &u, "staff-tools.report", 0, level(0)));
+        // Nobody: only a role grants it.
+        let plain = user(&[], &[]);
+        assert!(!granted(
+            &roles,
+            &plain,
+            "anti-xray.bypass",
+            4,
+            NodeDefault::Nobody
+        ));
+        let defaults = Config::defaults().roles;
+        assert!(granted(
+            &defaults,
+            &user(&["admin"], &[]),
+            "anti-xray.bypass",
+            0,
+            NodeDefault::Nobody
+        ));
+    }
+
+    #[test]
+    fn values_come_from_the_highest_weight_role_that_sets_them() {
+        let roles = Config::defaults().roles;
+        let int = |name: &str| PermissionNode::new(name, PermissionValueType::Integer);
+        let unset = NodeDefault::Value(PermissionValue::Integer(-1));
+        let ask = |u: &User, name: &str| answer(&roles, Some(u), &int(name), &unset, 0, NOW);
+        let helper = user(&["helper"], &[]);
+        let moderator = user(&["mod"], &[]);
+        let admin = user(&["admin"], &[]);
+        assert_eq!(
+            ask(&helper, "punishments.max-mute"),
+            Ok(PermissionValue::Integer(3600))
+        );
+        assert_eq!(
+            ask(&moderator, "punishments.max-mute"),
+            Ok(PermissionValue::Integer(-1))
+        );
+        assert_eq!(
+            ask(&moderator, "punishments.max-ban"),
+            Ok(PermissionValue::Integer(604_800))
+        );
+        assert_eq!(
+            ask(&admin, "punishments.max-ban"),
+            Ok(PermissionValue::Integer(-1))
+        );
+        assert_eq!(
+            ask(&user(&[], &[]), "punishments.max-ban"),
+            Ok(PermissionValue::Integer(-1))
+        );
+        let mut own = user(&["helper"], &[]);
+        own.meta
+            .insert("punishments.max-mute".into(), MetaValue::Integer(60));
+        assert_eq!(
+            ask(&own, "punishments.max-mute"),
+            Ok(PermissionValue::Integer(60))
+        );
+
+        let zero = NodeDefault::Value(PermissionValue::Integer(0));
+        assert_eq!(
+            answer(
+                &roles,
+                Some(&user(&["helper", "admin"], &[])),
+                &int(WEIGHT),
+                &zero,
+                0,
+                NOW
+            ),
+            Ok(PermissionValue::Integer(30))
+        );
+        assert_eq!(
+            answer(&roles, Some(&user(&[], &[])), &int(WEIGHT), &zero, 4, NOW),
+            Ok(PermissionValue::Integer(0))
+        );
+        let prefix = PermissionNode::new(PREFIX, PermissionValueType::Text);
+        let empty = NodeDefault::Value(PermissionValue::Text(mod_api::Text::literal("")));
+        assert_eq!(
+            answer(&roles, Some(&admin), &prefix, &empty, 0, NOW),
+            Ok(PermissionValue::Text(text::line("&c[Admin] ")))
+        );
+        assert_eq!(affix(&roles, Some(&admin), true, NOW), None);
+    }
+
+    #[test]
+    fn durations_read_as_plugins_write_them() {
+        assert_eq!(parse_duration("1d12h"), Some(129_600));
+        assert_eq!(parse_duration("30m"), Some(1800));
+        assert_eq!(parse_duration("2w"), Some(1_209_600));
+        assert_eq!(parse_duration("10"), None);
+        assert_eq!(parse_duration("5x"), None);
+        assert_eq!(format_duration(129_600 + 61), "1d 12h");
+    }
+}

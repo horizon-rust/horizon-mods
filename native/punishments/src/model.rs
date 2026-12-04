@@ -309,12 +309,12 @@ pub fn check_cap(cap_seconds: i64, millis: Option<i64>) -> Result<(), CapRefusal
     }
 }
 
-/// Rank protection: whether an actor of rank `actor` may punish a target of rank `target`. A rank
-/// is `permissions.weight` when the `permissions` mod answers it, else the operator level. A
-/// target of rank 0 (no role, no operator level) is never protected; any other target only from
-/// actors ranked above them. (The console, command blocks and level-4 operators never ask.)
+/// Rank protection: whether an actor of rank `actor` may punish a target of rank `target`, which
+/// takes a rank strictly above theirs. A rank is `permissions.weight` when the `permissions` mod
+/// answers it, else the operator level. (The console, command blocks and level-4 operators never
+/// ask.)
 pub fn may_punish(actor: i64, target: i64) -> bool {
-    target <= 0 || actor > target
+    actor > target
 }
 
 /// `chat-filter-mutes.json`, as the engine's mutes wrote it before they moved here.
@@ -458,17 +458,14 @@ mod tests {
     }
 
     #[test]
-    fn rank_protection_shields_ranked_targets_from_actors_not_above_them() {
-        // Helper (10) on a player with no role: allowed; on a Mod (20) or another Helper: refused.
-        assert!(may_punish(10, 0));
-        assert!(!may_punish(10, 20));
-        assert!(!may_punish(10, 10));
-        assert!(may_punish(30, 20));
-        // Without `permissions`: operator levels. A level-3 operator on a level-3 one: refused.
-        assert!(!may_punish(3, 3));
-        assert!(may_punish(3, 2));
-        // A player with no rank at all is not protected, even from another one.
-        assert!(may_punish(0, 0));
+    fn rank_protection_needs_a_rank_strictly_above_the_targets() {
+        // Weights from `permissions`: a roleless level-3 operator (30) on a plain player (0).
+        assert!(may_punish(30, 0));
+        // A Mod (20) on a roleless level-4 operator (40).
+        assert!(!may_punish(20, 40));
+        // Equal weights, two plain players included.
+        assert!(!may_punish(20, 20));
+        assert!(!may_punish(0, 0));
     }
 
     #[test]

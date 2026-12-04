@@ -80,10 +80,10 @@ operator levels decide.
 
 ## Rank protection
 
-A player can't punish someone whose rank isn't below their own: the rank is `permissions.weight` with the
-`permissions` mod, else the operator level. A player with rank 0 (no role, not an operator) can be punished by
-anyone holding the node. The console, command blocks and level-4 operators are never limited. Nobody punishes
-themselves.
+A player can punish only someone whose rank is strictly below their own. With the `permissions` mod the rank is
+`permissions.weight`: the highest weight of the player's roles, or, with no role, their operator level x 10.
+Without it, the rank is the operator level. Equal ranks are refused, two players of rank 0 included. The console,
+command blocks and level-4 operators are never limited. Nobody punishes themselves.
 
 ## Announcements
 

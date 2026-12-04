@@ -310,7 +310,10 @@ pub fn sign(
             return;
         }
         let side = if front { "" } else { "(back) " };
-        let text: Vec<&str> = lines.iter().map(|l| l.trim()).collect();
+        let mut text: Vec<&str> = lines.iter().map(|l| l.trim()).collect();
+        while text.last() == Some(&"") {
+            text.pop();
+        }
         s.log(Record::Line(Line {
             time: now(),
             actor: Actor::Player {

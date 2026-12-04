@@ -274,7 +274,7 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
     ),
     (
         "rollback-skipped",
-        " &e{count} left out (chunks that didn't load, states or items the server doesn't know).",
+        " &e{count} left out: a container no longer there, a chunk that didn't load, or a state, item or entity the server doesn't know.",
     ),
     (
         "preview-shown",

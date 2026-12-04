@@ -29,7 +29,7 @@ Without that line the mod keeps its roles but the server's built-in handler answ
 - At the same specificity the player's own nodes beat their roles', a higher-weight role beats a lower one (at equal
   weight, a role beats the roles it inherits); a negation (`-node`) beats a grant that ties with it.
 - A value (an integer, a string or a text) is the player's own, else the one of the highest-weight role that sets
-  it, else the node's default. `permissions.weight` is the highest weight among the player's roles (0 with none);
+  it, else the node's default. `permissions.weight` is the player's weight ([Rank protection](#rank-protection));
   `permissions.prefix` and `permissions.suffix` are the prefix and suffix below.
 - A temporary role or node stops counting the second it expires, online or not; online players get their command
   tree and Tab name again at that moment.
@@ -38,10 +38,14 @@ Without that line the mod keeps its roles but the server's built-in handler answ
 
 ## Rank protection
 
-Nobody changes a player, or changes, gives or inherits a role, whose weight is at or above their own, online or
-offline; nobody sets a weight at or above their own. A player can't change their own roles either. The console,
-command blocks and level-4 operators are not limited. An operator of level 1 to 3 with no role weighs 0. Other
-mods compare `permissions.weight` the same way (they read it through the engine's permission query).
+A player given a role (a temporary one while it lasts) weighs the highest of their roles' weights. A player given
+none weighs their operator level x 10: a plain player 0, op 1 10, up to op 4 40. The `default` role, which is
+everyone's, doesn't count as a role given to them.
+
+You may change a player only when your weight is strictly above theirs, online or offline, and change, give or
+inherit a role only when its weight is strictly below yours; nobody sets a weight at or above their own. A player
+can't change their own roles either. The console, command blocks and level-4 operators are not limited. Other mods
+compare `permissions.weight` the same way (they read it through the engine's permission query).
 
 Holding `permissions.edit` lets you give any node to players below you: give it with care.
 
@@ -81,7 +85,7 @@ Players can be named while offline: the server's user cache knows everyone who h
 |---|---|---|---|
 | `permissions.edit` | Boolean | operator level 3 | Every `/perm` command that writes, and menu clicks |
 | `permissions.view` | Boolean | operator level 3 | `/perm` commands that read, the menus, the audit log |
-| `permissions.weight` | Integer | 0 | A player's weight: the highest of their roles' weights |
+| `permissions.weight` | Integer | 0 | A player's weight: the highest of their roles' weights, else operator level x 10 |
 | `permissions.prefix` | Text | empty | Chat and Tab prefix |
 | `permissions.suffix` | Text | empty | Chat and Tab suffix |
 

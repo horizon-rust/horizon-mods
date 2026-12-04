@@ -127,9 +127,18 @@ pub fn resolve_bool(
     best.map(|(_, _, value)| value)
 }
 
-/// The player's weight: the highest of their roles' weights, 0 with none.
-pub fn weight(roles: &BTreeMap<String, Role>, user: Option<&User>, now: u64) -> i64 {
-    held(roles, user, now).first().map_or(0, |h| h.role.weight)
+/// The player's weight: the highest of their roles' weights. A player given no role weighs their
+/// operator level x 10; the `default` role, which is everyone's, isn't one given to them.
+pub fn weight(roles: &BTreeMap<String, Role>, user: Option<&User>, op_level: u8, now: u64) -> i64 {
+    let given = user.is_some_and(|u| {
+        u.roles
+            .iter()
+            .any(|m| m.live(now) && roles.contains_key(&m.role))
+    });
+    match held(roles, user, now).first() {
+        Some(h) if given => h.role.weight,
+        _ => i64::from(op_level) * 10,
+    }
 }
 
 /// The player's prefix (or suffix): their own, else the highest-weight role's that sets one.
@@ -207,7 +216,8 @@ pub fn answer(
             Ok(PermissionValue::Boolean(by_level || by_role))
         }
         PermissionValueType::Integer if node.name == WEIGHT => {
-            Ok(PermissionValue::Integer(weight(roles, user, now)))
+            let weight = weight(roles, user, op_level, now);
+            Ok(PermissionValue::Integer(weight))
         }
         ty if node.name == PREFIX || node.name == SUFFIX => {
             match affix(roles, user, node.name == SUFFIX, now) {
@@ -455,7 +465,7 @@ mod tests {
             resolve_bool(&roles, Some(&u), "punishments.warn", NOW + 60),
             None
         );
-        assert_eq!(weight(&roles, Some(&u), NOW + 60), 0);
+        assert_eq!(weight(&roles, Some(&u), 0, NOW + 60), 0);
         assert_eq!(u.next_expiry(), Some(NOW + 10));
         assert!(u.prune(NOW + 10));
         assert_eq!(u.permissions.len(), 0);
@@ -543,10 +553,6 @@ mod tests {
             ),
             Ok(PermissionValue::Integer(30))
         );
-        assert_eq!(
-            answer(&roles, Some(&user(&[], &[])), &int(WEIGHT), &zero, 4, NOW),
-            Ok(PermissionValue::Integer(0))
-        );
         let prefix = PermissionNode::new(PREFIX, PermissionValueType::Text);
         let empty = NodeDefault::Value(PermissionValue::Text(mod_api::Text::literal("")));
         assert_eq!(
@@ -554,6 +560,31 @@ mod tests {
             Ok(PermissionValue::Text(text::line("&c[Admin] ")))
         );
         assert_eq!(affix(&roles, Some(&admin), true, NOW), None);
+    }
+
+    #[test]
+    fn rank_needs_a_weight_strictly_above_with_operator_levels_for_the_roleless() {
+        let roles = Config::defaults().roles;
+        let node = PermissionNode::new(WEIGHT, PermissionValueType::Integer);
+        let zero = NodeDefault::Value(PermissionValue::Integer(0));
+        let weighs = |held: &[&str], op_level: u8| {
+            let u = user(held, &[]);
+            match answer(&roles, Some(&u), &node, &zero, op_level, NOW) {
+                Ok(PermissionValue::Integer(w)) => w,
+                other => panic!("{other:?}"),
+            }
+        };
+        let (op3, plain) = (weighs(&[], 3), weighs(&[], 0));
+        assert_eq!((op3, plain, weighs(&[], 4)), (30, 0, 40));
+        assert!(Actor::Weight(op3).outranks(plain));
+        // A Mod (20) may not act on an operator of level 4 who has no role.
+        assert_eq!(weighs(&["mod"], 0), 20);
+        assert!(!Actor::Weight(weighs(&["mod"], 0)).outranks(weighs(&[], 4)));
+        // Equal weights: refused.
+        assert!(!Actor::Weight(op3).outranks(weighs(&["admin"], 0)));
+        assert!(!Actor::Weight(plain).outranks(plain));
+        // A role's weight counts, whatever the operator level.
+        assert_eq!(weighs(&["helper"], 4), 10);
     }
 
     #[test]

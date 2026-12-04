@@ -195,18 +195,19 @@ fn arg_int(inv: &CommandInvocation, name: &str) -> Option<i32> {
 }
 
 /// Who acts, for rank protection: the console, command blocks, functions and level-4 operators
-/// pass; a player weighs their roles' highest weight.
+/// pass; a player weighs as `resolve::weight` says.
 pub fn actor(host: &dyn ServerHost, source: &CommandSource) -> Actor {
     match source {
         CommandSource::Player { player, permission } => {
             let uuid = player.uuid();
-            if permission.level() >= 4 || host.operator_level(uuid).unwrap_or(0) >= 4 {
+            let level = host.operator_level(uuid).unwrap_or(0);
+            if permission.level() >= 4 || level >= 4 {
                 return Actor::Bypass;
             }
             let now = resolve::now();
             let w = store::with(|s| {
                 let (config, user) = s.view(uuid);
-                resolve::weight(&config.roles, Some(user), now)
+                resolve::weight(&config.roles, Some(user), level, now)
             });
             Actor::Weight(w.unwrap_or(0))
         }
@@ -655,13 +656,14 @@ pub fn change_user(
 ) -> bool {
     let actor = actor(host, source);
     let who = actor_name(host, source);
+    let level = host.operator_level(uuid).unwrap_or(0);
     let now = resolve::now();
     let result = store::with(|s| -> Edit {
         s.writable()
             .map_err(|e| said("broken-config", &[("error", &e)]))?;
         let mut user = s.user(uuid).clone();
         user.name = name.to_owned();
-        let weight = resolve::weight(&s.config.roles, Some(&user), now);
+        let weight = resolve::weight(&s.config.roles, Some(&user), level, now);
         edit::guard_player(actor, name, weight)?;
         let done = change(&s.config, &mut user, actor, now)?;
         *s.user(uuid) = user;
@@ -856,7 +858,7 @@ fn user_info(host: &mut dyn ServerHost, uuid: u128, name: &str) {
                 None => m.role.clone(),
             })
             .collect();
-        let weight = resolve::weight(&config.roles, Some(user), now).to_string();
+        let weight = resolve::weight(&config.roles, Some(user), level, now).to_string();
         let prefix = resolve::affix(&config.roles, Some(user), false, now)
             .unwrap_or("")
             .to_owned();

@@ -474,7 +474,7 @@ mod tests {
             "rank-player"
         );
         assert!(guard_player(moderator, "Alex", 10).is_ok());
-        // A roleless operator weighs 0: they can't touch a role.
+        // A player of weight 0 can't touch a role.
         assert_eq!(
             delete_role(&mut config, Actor::Weight(0), "helper")
                 .unwrap_err()

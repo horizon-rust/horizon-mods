@@ -1,0 +1,1049 @@
+//! The commands, shaped as LiteBans': `/ban`, `/tempban`, `/ban-ip`, `/unban` (`/pardon`),
+//! `/pardon-ip`, `/banlist`, `/mute`, `/tempmute`, `/unmute`, `/mutelist`, `/warn`, `/kick`,
+//! `/history`, `/punish` and `/punishments purge`. Vanilla's `kick`, `ban`, `ban-ip`, `pardon`,
+//! `pardon-ip` and `banlist` are taken over and keep vanilla's argument order; bans are written
+//! to vanilla's lists. `-s` anywhere in a line keeps the punishment among staff.
+
+use std::sync::Mutex;
+
+use mod_api::{
+    Command, CommandArgumentValue, CommandInvocation, CommandSource, LoginBan, NodeCommand,
+    PlayerRef, ServerHost, Text,
+};
+
+use crate::duration::{self, Duration};
+use crate::model::{self, CapRefusal, Kind, Lifted, Record, Target};
+use crate::{menu, perm, store, text};
+
+/// The vanilla roots this mod takes over on a dedicated server.
+pub const VANILLA_ROOTS: [&str; 6] = ["kick", "ban", "ban-ip", "pardon", "pardon-ip", "banlist"];
+
+const USAGES: &[(&str, &str)] = &[
+    (perm::KICK, "kick <player:word> [reason:text]"),
+    (perm::BAN, "ban <player:word> [reason:text]"),
+    (
+        perm::BAN,
+        "tempban <player:word> <duration:word> [reason:text]",
+    ),
+    (perm::BAN_IP, "ban-ip <target:word> [reason:text]"),
+    (perm::UNBAN, "pardon <player:word>"),
+    (perm::UNBAN, "unban <player:word> [reason:text]"),
+    (perm::UNBAN_IP, "pardon-ip <address:word>"),
+    (perm::BANLIST, "banlist"),
+    (perm::BANLIST, "banlist players"),
+    (perm::BANLIST, "banlist ips"),
+    (perm::WARN, "warn <player:word> [reason:text]"),
+    (perm::MUTE, "mute <player:word> [reason:text]"),
+    (
+        perm::MUTE,
+        "tempmute <player:word> <duration:word> [reason:text]",
+    ),
+    (perm::UNMUTE, "unmute <player:word> [reason:text]"),
+    (perm::MUTELIST, "mutelist"),
+    (perm::HISTORY, "history <player:word> [page:integer]"),
+    (perm::PUNISH, "punish <player:word> [template:text]"),
+    (perm::PURGE, "punishments purge <player:word>"),
+];
+
+/// Each usage behind its node and, for the built-in handler, the node's default level.
+pub fn usages(commands: &mut Vec<NodeCommand>) {
+    for (node, usage) in USAGES {
+        commands.push(Command::op(usage, perm::level(node)).with_node(&perm::node(node)));
+    }
+}
+
+/// The node a root (and its first literal) needs.
+fn node_of(literals: &[&str]) -> Option<&'static str> {
+    Some(match literals {
+        ["kick", ..] => perm::KICK,
+        ["ban" | "tempban", ..] => perm::BAN,
+        ["ban-ip", ..] => perm::BAN_IP,
+        ["pardon" | "unban", ..] => perm::UNBAN,
+        ["pardon-ip", ..] => perm::UNBAN_IP,
+        ["banlist", ..] => perm::BANLIST,
+        ["warn", ..] => perm::WARN,
+        ["mute" | "tempmute", ..] => perm::MUTE,
+        ["unmute", ..] => perm::UNMUTE,
+        ["mutelist", ..] => perm::MUTELIST,
+        ["history", ..] => perm::HISTORY,
+        ["punish", ..] => perm::PUNISH,
+        ["punishments", "purge", ..] => perm::PURGE,
+        _ => return None,
+    })
+}
+
+pub fn message(key: &str, args: &[(&str, &str)]) -> String {
+    store::with(|s| s.say(key, args)).unwrap_or_else(|| key.to_owned())
+}
+
+/// Who a reply goes to outside a command (a menu click): that player, in chat.
+static ANSWER_TO: Mutex<Option<u128>> = Mutex::new(None);
+
+/// Runs `f` with its replies told to the player `to` instead of a command's feedback.
+pub fn answer_player<R>(to: Option<u128>, f: impl FnOnce() -> R) -> R {
+    *ANSWER_TO.lock().unwrap_or_else(|e| e.into_inner()) = to;
+    let out = f();
+    *ANSWER_TO.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    out
+}
+
+pub fn reply(host: &mut dyn ServerHost, line: &str) {
+    let to = *ANSWER_TO.lock().unwrap_or_else(|e| e.into_inner());
+    for l in line.lines() {
+        match to.and_then(|uuid| host.player(uuid)) {
+            Some(player) => {
+                let _ = player.tell(host, text::line(l));
+            }
+            None => {
+                let _ = host.commands().feedback(text::line(l));
+            }
+        }
+    }
+}
+
+fn say(host: &mut dyn ServerHost, key: &str, args: &[(&str, &str)]) {
+    reply(host, &message(key, args));
+}
+
+/// The words of the arguments, in order, a greedy text split at spaces; `-s` taken out.
+fn words(inv: &CommandInvocation) -> (Vec<String>, bool) {
+    let mut out = Vec::new();
+    for arg in &inv.arguments {
+        match &arg.value {
+            CommandArgumentValue::String(s) => {
+                out.extend(s.split_whitespace().map(str::to_owned));
+            }
+            CommandArgumentValue::Integer(i) => out.push(i.to_string()),
+            _ => {}
+        }
+    }
+    let before = out.len();
+    out.retain(|w| !w.eq_ignore_ascii_case("-s"));
+    let silent = out.len() != before;
+    (out, silent)
+}
+
+/// Who punishes, as the records and vanilla's lists name them: a player's name, `Server` for the
+/// console (vanilla's name for it), `@` for a command block.
+pub fn actor_name(host: &dyn ServerHost, source: &CommandSource) -> String {
+    match source {
+        CommandSource::Player { player, .. } => player
+            .name(host)
+            .unwrap_or_else(|| model::uuid_dashed(player.uuid())),
+        CommandSource::CommandBlock { .. } | CommandSource::CommandBlockMinecart { .. } => {
+            "@".into()
+        }
+        _ => "Server".into(),
+    }
+}
+
+fn source_uuid(source: &CommandSource) -> Option<u128> {
+    match source {
+        CommandSource::Player { player, .. } => Some(player.uuid()),
+        _ => None,
+    }
+}
+
+/// A player named in a command.
+#[derive(Clone, Debug)]
+pub struct Who {
+    pub uuid: u128,
+    pub name: String,
+    pub online: Option<PlayerRef>,
+}
+
+fn online_by_name(host: &dyn ServerHost, name: &str) -> Option<(PlayerRef, String)> {
+    host.players().server_players().into_iter().find_map(|p| {
+        let shown = p.name(host)?;
+        shown.eq_ignore_ascii_case(name).then_some((p, shown))
+    })
+}
+
+/// A player by name: online, else one this mod has seen, else the server's user cache.
+pub fn find(host: &dyn ServerHost, name: &str) -> Option<Who> {
+    if let Some((player, shown)) = online_by_name(host, name) {
+        return Some(Who {
+            uuid: player.uuid(),
+            name: shown,
+            online: Some(player),
+        });
+    }
+    if let Some((uuid, shown)) = store::with(|s| s.data.find_name(name)).flatten() {
+        return Some(Who {
+            uuid,
+            name: shown,
+            online: None,
+        });
+    }
+    host.profile_by_name(name).map(|p| Who {
+        uuid: p.uuid,
+        name: p.name,
+        online: None,
+    })
+}
+
+/// `for 1d 2h` or `permanently`.
+fn time_text(millis: Option<i64>) -> String {
+    match millis {
+        Some(m) => message("for", &[("duration", &duration::format(m))]),
+        None => message("permanent", &[]),
+    }
+}
+
+fn reason_text(reason: Option<&str>) -> String {
+    reason.map_or_else(|| message("default-reason", &[]), str::to_owned)
+}
+
+/// The ban screen a refused or kicked player sees: ID, reason, time left, the appeal text.
+pub fn ban_screen(ip: bool, id: Option<u64>, reason: Option<&str>, expires: Option<i64>) -> String {
+    let now = duration::now();
+    let time = match expires {
+        Some(end) => message(
+            "screen-left",
+            &[("left", &duration::format(end.saturating_sub(now)))],
+        ),
+        None => message("screen-permanent", &[]),
+    };
+    let id = id.map_or_else(|| message("screen-no-id", &[]), |id| format!("#{id}"));
+    let appeal = store::with(|s| s.config.appeal.clone()).unwrap_or_default();
+    message(
+        if ip { "ip-ban-screen" } else { "ban-screen" },
+        &[
+            ("reason", &reason_text(reason)),
+            ("id", &id),
+            ("time", &time),
+            ("appeal", &appeal),
+        ],
+    )
+}
+
+/// The text a dedicated server's refused login shows, for `player_login_refused`.
+pub fn login_screen(ban: &LoginBan) -> Text {
+    let now = duration::now();
+    let line = match ban {
+        LoginBan::Player(entry) => {
+            let id =
+                store::with(|s| s.data.active(Kind::Ban, entry.uuid, now).map(|r| r.id)).flatten();
+            ban_screen(false, id, entry.reason.as_deref(), entry.expires)
+        }
+        LoginBan::Ip(entry) => {
+            let id = store::with(|s| s.data.active_ip(&entry.address, now).map(|r| r.id)).flatten();
+            ban_screen(true, id, entry.reason.as_deref(), entry.expires)
+        }
+        _ => ban_screen(false, None, None, None),
+    };
+    text::line(&line)
+}
+
+/// Tells staff (holders of `punishments.notify`: the line with its ID) and, unless it is silent
+/// or `broadcast` is off, every other player. The one who acted gets the staff line as their
+/// reply.
+fn announce(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    id: Option<u64>,
+    silent: bool,
+    public: &str,
+) {
+    let tag = if silent {
+        message("silent-tag", &[])
+    } else {
+        String::new()
+    };
+    let staff = match id {
+        Some(id) => message(
+            "staff",
+            &[("id", &id.to_string()), ("silent", &tag), ("line", public)],
+        ),
+        None => message("staff-lift", &[("silent", &tag), ("line", public)]),
+    };
+    let broadcast = store::with(|s| s.config.broadcast).unwrap_or(true) && !silent;
+    let actor = source_uuid(source);
+    let notify = perm::holders(host, perm::NOTIFY);
+    for player in host.players().server_players() {
+        let uuid = player.uuid();
+        if Some(uuid) == actor {
+            continue;
+        }
+        let line = if notify.contains(&uuid) {
+            &staff
+        } else if broadcast {
+            public
+        } else {
+            continue;
+        };
+        let _ = player.tell(host, text::line(line));
+    }
+    if !matches!(source, CommandSource::Console { .. }) {
+        eprintln!("[punishments] {}", text::plain(&staff));
+    }
+    reply(host, &staff);
+}
+
+/// What a punishment is: of whom, how long, why.
+pub struct Request {
+    pub kind: Kind,
+    pub who: Who,
+    /// None: for good (bans and mutes).
+    pub millis: Option<i64>,
+    pub reason: Option<String>,
+    pub silent: bool,
+    pub template: Option<String>,
+}
+
+/// Checks and applies a punishment of a player; the line to answer when refused.
+pub fn punish(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    req: Request,
+) -> Result<(), String> {
+    let who = &req.who;
+    if req.silent && !perm::allowed(host, source, perm::SILENT) {
+        return Err(message("no-silent", &[]));
+    }
+    if source_uuid(source) == Some(who.uuid) {
+        return Err(message("self", &[]));
+    }
+    if !perm::may_punish(host, source, who.uuid) {
+        return Err(message("rank", &[("player", &who.name)]));
+    }
+    let cap_node = match req.kind {
+        Kind::Ban | Kind::IpBan => Some(perm::MAX_BAN),
+        Kind::Mute => Some(perm::MAX_MUTE),
+        _ => None,
+    };
+    if let Some(node) = cap_node {
+        let verb = if req.kind == Kind::Mute {
+            "mute"
+        } else {
+            "ban"
+        };
+        match model::check_cap(perm::cap(host, source, node), req.millis) {
+            Ok(()) => {}
+            Err(CapRefusal::TooLong(max)) => {
+                return Err(message(
+                    "cap-too-long",
+                    &[("kind", verb), ("max", &duration::format(max))],
+                ));
+            }
+            Err(CapRefusal::Permanent(max)) => {
+                return Err(message(
+                    "cap-permanent",
+                    &[("kind", verb), ("max", &duration::format(max))],
+                ));
+            }
+        }
+    }
+    let now = duration::now();
+    if req.kind == Kind::Kick && who.online.is_none() {
+        return Err(message("not-online", &[("player", &who.name)]));
+    }
+    if req.kind == Kind::Ban && host.ban_entry(who.uuid).is_some() {
+        return Err(message("already-banned", &[("player", &who.name)]));
+    }
+    if req.kind == Kind::Mute
+        && let Some(id) = store::with(|s| s.data.mute(who.uuid, now).map(|r| r.id)).flatten()
+    {
+        return Err(message(
+            "already-muted",
+            &[("player", &who.name), ("id", &id.to_string())],
+        ));
+    }
+    let by = actor_name(host, source);
+    let until = req.millis.map(|m| now + m);
+    // The address their last login came from (`player_logged_in` keeps it).
+    let address =
+        store::with(|s| s.data.seen(who.uuid).and_then(|seen| seen.address.clone())).flatten();
+    let record = Record {
+        id: 0,
+        kind: req.kind,
+        uuid: Some(who.uuid),
+        name: who.name.clone(),
+        address,
+        reason: req.reason.clone(),
+        by: by.clone(),
+        created: now,
+        until,
+        template: req.template.clone(),
+        silent: req.silent,
+        lifted: None,
+        imported: false,
+    };
+    let id = store::with(|s| s.data.add(record)).ok_or_else(|| message("not-dedicated", &[]))?;
+    let reason = req.reason.as_deref();
+    match req.kind {
+        Kind::Ban => {
+            // The ban screen first: the ban's own kick then finds the player already leaving.
+            if let Some(player) = who.online {
+                let screen = ban_screen(false, Some(id), reason, until);
+                let _ = player.disconnect(host, text::line(&screen));
+            }
+            if let Err(e) = host.ban_player(who.uuid, &who.name, reason, &by, until) {
+                store::with(|s| s.data.records.retain(|r| r.id != id));
+                return Err(message("failed", &[("error", &format!("{e:?}"))]));
+            }
+        }
+        Kind::Kick => {
+            if let Some(player) = who.online {
+                let screen = message("kick-screen", &[("reason", &reason_text(reason))]);
+                let _ = player.disconnect(host, text::line(&screen));
+            }
+        }
+        Kind::Mute | Kind::Warn => {
+            if let Some(player) = who.online {
+                let key = if req.kind == Kind::Mute {
+                    "you-muted"
+                } else {
+                    "you-warned"
+                };
+                let line = message(
+                    key,
+                    &[
+                        ("time", &time_text(req.millis)),
+                        ("staff", &by),
+                        ("reason", &reason_text(reason)),
+                        ("id", &id.to_string()),
+                    ],
+                );
+                let _ = player.tell(host, text::line(&line));
+            }
+        }
+        Kind::IpBan => unreachable!("address bans go through ban_ip"),
+    }
+    save(host);
+    let public = message(
+        &format!("public-{}", req.kind.name()),
+        &[
+            ("player", &who.name),
+            ("time", &time_text(req.millis)),
+            ("staff", &by),
+            ("reason", &reason_text(reason)),
+        ],
+    );
+    announce(host, source, Some(id), req.silent, &public);
+    Ok(())
+}
+
+fn save(host: &mut dyn ServerHost) {
+    if let Some(Err(e)) = store::with(|s| s.save()) {
+        say(host, "failed", &[("error", &e)]);
+    }
+}
+
+/// Runs one of the mod's commands; false when it isn't one.
+pub fn run(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvocation) -> bool {
+    let lits: Vec<&str> = inv.literals.iter().map(String::as_str).collect();
+    let Some(node) = node_of(&lits) else {
+        return false;
+    };
+    if !perm::allowed(host, source, node) {
+        say(host, "no-permission", &[]);
+        return true;
+    }
+    if store::with(|s| s.dedicated) != Some(true) {
+        say(host, "not-dedicated", &[]);
+        return true;
+    }
+    let (words, silent) = words(inv);
+    let outcome = match lits.as_slice() {
+        ["ban", ..] => punish_words(host, source, Kind::Ban, false, &words, silent),
+        ["tempban", ..] => punish_words(host, source, Kind::Ban, true, &words, silent),
+        ["mute", ..] => punish_words(host, source, Kind::Mute, false, &words, silent),
+        ["tempmute", ..] => punish_words(host, source, Kind::Mute, true, &words, silent),
+        ["warn", ..] => punish_words(host, source, Kind::Warn, false, &words, silent),
+        ["kick", ..] => punish_words(host, source, Kind::Kick, false, &words, silent),
+        ["ban-ip", ..] => ban_ip(host, source, &words, silent),
+        ["pardon" | "unban", ..] => unban(host, source, &words, silent),
+        ["pardon-ip", ..] => unban_ip(host, source, &words, silent),
+        ["unmute", ..] => unmute(host, source, &words, silent),
+        ["banlist", rest @ ..] => {
+            banlist(host, rest.first().copied());
+            Ok(())
+        }
+        ["mutelist", ..] => {
+            mutelist(host);
+            Ok(())
+        }
+        ["history", ..] => history(host, &words),
+        ["punish", ..] => punish_menu(host, source, &words, silent),
+        ["punishments", "purge", ..] => purge(host, &words),
+        _ => return false,
+    };
+    if let Err(line) = outcome {
+        reply(host, &line);
+    }
+    true
+}
+
+fn usage_of(root: &str) -> String {
+    USAGES
+        .iter()
+        .find(|(_, u)| u.split(' ').next() == Some(root))
+        .map(|(_, u)| (*u).to_owned())
+        .unwrap_or_default()
+}
+
+/// `/ban`, `/tempban`, `/mute`, `/tempmute`, `/warn`, `/kick`: the player, a duration (required by
+/// the temporary forms; for `/ban` and `/mute` a first reason word that reads as one, as on
+/// LiteBans), then the reason.
+fn punish_words(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    kind: Kind,
+    temporary: bool,
+    words: &[String],
+    silent: bool,
+) -> Result<(), String> {
+    let root = match (kind, temporary) {
+        (Kind::Ban, true) => "tempban",
+        (Kind::Mute, true) => "tempmute",
+        (k, _) => k.name(),
+    };
+    let Some((name, mut rest)) = words.split_first() else {
+        return Err(message("usage", &[("usage", &usage_of(root))]));
+    };
+    let mut millis = None;
+    if kind.lasts() {
+        match rest.first().map(|w| (w, duration::parse(w))) {
+            Some((_, Some(d))) => {
+                millis = d.millis();
+                rest = &rest[1..];
+            }
+            Some((w, None)) if temporary => {
+                return Err(message("bad-duration", &[("duration", w)]));
+            }
+            None if temporary => {
+                return Err(message("usage", &[("usage", &usage_of(root))]));
+            }
+            _ => {}
+        }
+    }
+    let who = find(host, name).ok_or_else(|| message("unknown-player", &[("player", name)]))?;
+    let reason = (!rest.is_empty()).then(|| rest.join(" "));
+    punish(
+        host,
+        source,
+        Request {
+            kind,
+            who,
+            millis,
+            reason,
+            silent,
+            template: None,
+        },
+    )
+}
+
+/// `/ban-ip <address|player> [reason]`, as vanilla's: every player on the address is kicked.
+fn ban_ip(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    words: &[String],
+    silent: bool,
+) -> Result<(), String> {
+    let Some((target, mut rest)) = words.split_first() else {
+        return Err(message("usage", &[("usage", &usage_of("ban-ip"))]));
+    };
+    let mut millis = None;
+    if let Some(d) = rest.first().and_then(|w| duration::parse(w)) {
+        millis = d.millis();
+        rest = &rest[1..];
+    }
+    let reason = (!rest.is_empty()).then(|| rest.join(" "));
+    let (address, who) = if target.parse::<std::net::IpAddr>().is_ok() {
+        (target.clone(), None)
+    } else {
+        let who =
+            find(host, target).ok_or_else(|| message("unknown-player", &[("player", target)]))?;
+        let address = who.online.and_then(|p| p.address(host)).or_else(|| {
+            store::with(|s| s.data.seen(who.uuid).and_then(|seen| seen.address.clone())).flatten()
+        });
+        let address = address.ok_or_else(|| message("bad-address", &[("address", target)]))?;
+        (address, Some(who))
+    };
+    if silent && !perm::allowed(host, source, perm::SILENT) {
+        return Err(message("no-silent", &[]));
+    }
+    if let Some(who) = &who {
+        if source_uuid(source) == Some(who.uuid) {
+            return Err(message("self", &[]));
+        }
+        if !perm::may_punish(host, source, who.uuid) {
+            return Err(message("rank", &[("player", &who.name)]));
+        }
+    }
+    match model::check_cap(perm::cap(host, source, perm::MAX_BAN), millis) {
+        Ok(()) => {}
+        Err(CapRefusal::TooLong(max)) => {
+            return Err(message(
+                "cap-too-long",
+                &[("kind", "ban"), ("max", &duration::format(max))],
+            ));
+        }
+        Err(CapRefusal::Permanent(max)) => {
+            return Err(message(
+                "cap-permanent",
+                &[("kind", "ban"), ("max", &duration::format(max))],
+            ));
+        }
+    }
+    if host.ip_ban_entry(&address).is_some() {
+        return Err(message("already-ip-banned", &[("address", &address)]));
+    }
+    let now = duration::now();
+    let until = millis.map(|m| now + m);
+    let by = actor_name(host, source);
+    let record = Record {
+        id: 0,
+        kind: Kind::IpBan,
+        uuid: who.as_ref().map(|w| w.uuid),
+        name: who
+            .as_ref()
+            .map_or_else(|| address.clone(), |w| w.name.clone()),
+        address: Some(address.clone()),
+        reason: reason.clone(),
+        by: by.clone(),
+        created: now,
+        until,
+        template: None,
+        silent,
+        lifted: None,
+        imported: false,
+    };
+    let id = store::with(|s| s.data.add(record)).ok_or_else(|| message("not-dedicated", &[]))?;
+    let screen = ban_screen(true, Some(id), reason.as_deref(), until);
+    for player in host.players().server_players() {
+        if player.address(host).as_deref() == Some(address.as_str()) {
+            let _ = player.disconnect(host, text::line(&screen));
+        }
+    }
+    if let Err(e) = host.ban_ip(&address, reason.as_deref(), &by, until) {
+        store::with(|s| s.data.records.retain(|r| r.id != id));
+        return Err(message("failed", &[("error", &format!("{e:?}"))]));
+    }
+    save(host);
+    let shown = who.as_ref().map_or(address.as_str(), |w| w.name.as_str());
+    let public = message(
+        "public-ip-ban",
+        &[
+            ("player", shown),
+            ("time", &time_text(millis)),
+            ("staff", &by),
+            ("reason", &reason_text(reason.as_deref())),
+        ],
+    );
+    announce(host, source, Some(id), silent, &public);
+    Ok(())
+}
+
+fn lifted(host: &dyn ServerHost, source: &CommandSource, reason: &[String]) -> Lifted {
+    Lifted {
+        by: actor_name(host, source),
+        at: duration::now(),
+        reason: (!reason.is_empty()).then(|| reason.join(" ")),
+    }
+}
+
+/// `/unban` and vanilla's `/pardon`: by the name on the ban list, else any player known.
+fn unban(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    words: &[String],
+    silent: bool,
+) -> Result<(), String> {
+    let Some((name, rest)) = words.split_first() else {
+        return Err(message("usage", &[("usage", &usage_of("unban"))]));
+    };
+    if silent && !perm::allowed(host, source, perm::SILENT) {
+        return Err(message("no-silent", &[]));
+    }
+    let listed = host
+        .bans()
+        .into_iter()
+        .find(|b| b.name.eq_ignore_ascii_case(name))
+        .map(|b| (b.uuid, b.name));
+    let (uuid, shown) = match listed {
+        Some(found) => found,
+        None => {
+            let who = find(host, name)
+                .ok_or_else(|| message("not-banned", &[("player", name.as_str())]))?;
+            (who.uuid, who.name)
+        }
+    };
+    if !host.unban_player(uuid) {
+        return Err(message("not-banned", &[("player", &shown)]));
+    }
+    let lift = lifted(host, source, rest);
+    store::with(|s| {
+        s.data
+            .lift(Kind::Ban, Target::Player(uuid), &lift, duration::now())
+    });
+    save(host);
+    let public = message("public-unban", &[("player", &shown), ("staff", &lift.by)]);
+    announce(host, source, None, silent, &public);
+    Ok(())
+}
+
+/// `/pardon-ip <address>`.
+fn unban_ip(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    words: &[String],
+    silent: bool,
+) -> Result<(), String> {
+    let Some((address, rest)) = words.split_first() else {
+        return Err(message("usage", &[("usage", &usage_of("pardon-ip"))]));
+    };
+    if silent && !perm::allowed(host, source, perm::SILENT) {
+        return Err(message("no-silent", &[]));
+    }
+    if !host.unban_ip(address) {
+        return Err(message("not-ip-banned", &[("address", address)]));
+    }
+    let lift = lifted(host, source, rest);
+    store::with(|s| {
+        s.data.lift(
+            Kind::IpBan,
+            Target::Address(address),
+            &lift,
+            duration::now(),
+        )
+    });
+    save(host);
+    let public = message(
+        "public-unban-ip",
+        &[("player", address), ("staff", &lift.by)],
+    );
+    announce(host, source, None, silent, &public);
+    Ok(())
+}
+
+fn unmute(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    words: &[String],
+    silent: bool,
+) -> Result<(), String> {
+    let Some((name, rest)) = words.split_first() else {
+        return Err(message("usage", &[("usage", &usage_of("unmute"))]));
+    };
+    if silent && !perm::allowed(host, source, perm::SILENT) {
+        return Err(message("no-silent", &[]));
+    }
+    let who = find(host, name).ok_or_else(|| message("unknown-player", &[("player", name)]))?;
+    let lift = lifted(host, source, rest);
+    let count = store::with(|s| {
+        s.data
+            .lift(Kind::Mute, Target::Player(who.uuid), &lift, duration::now())
+    })
+    .unwrap_or(0);
+    if count == 0 {
+        return Err(message("not-muted", &[("player", &who.name)]));
+    }
+    save(host);
+    if let Some(player) = who.online {
+        let _ = player.tell(host, text::line(&message("you-unmuted", &[])));
+    }
+    let public = message(
+        "public-unmute",
+        &[("player", &who.name), ("staff", &lift.by)],
+    );
+    announce(host, source, None, silent, &public);
+    Ok(())
+}
+
+/// When a punishment ends, for lists: `3d 4h left` or `permanently`.
+fn left_text(until: Option<i64>, now: i64) -> String {
+    match until {
+        Some(end) => message(
+            "left",
+            &[("left", &duration::format(end.saturating_sub(now)))],
+        ),
+        None => message("permanent", &[]),
+    }
+}
+
+/// `/banlist [players|ips]`: vanilla's lists, with the mod's IDs.
+fn banlist(host: &mut dyn ServerHost, which: Option<&str>) {
+    let now = duration::now();
+    let mut lines = Vec::new();
+    if which != Some("ips") {
+        for ban in host.bans() {
+            let id = store::with(|s| s.data.active(Kind::Ban, ban.uuid, now).map(|r| r.id))
+                .flatten()
+                .map_or_else(String::new, |id| format!("#{id}"));
+            lines.push(message(
+                "banlist-line",
+                &[
+                    ("id", &id),
+                    ("player", &ban.name),
+                    ("staff", &ban.source),
+                    ("time", &left_text(ban.expires, now)),
+                    ("reason", &reason_text(ban.reason.as_deref())),
+                ],
+            ));
+        }
+    }
+    if which != Some("players") {
+        for ban in host.ip_bans() {
+            let id = store::with(|s| s.data.active_ip(&ban.address, now).map(|r| r.id))
+                .flatten()
+                .map_or_else(String::new, |id| format!("#{id}"));
+            lines.push(message(
+                "banlist-line",
+                &[
+                    ("id", &id),
+                    ("player", &ban.address),
+                    ("staff", &ban.source),
+                    ("time", &left_text(ban.expires, now)),
+                    ("reason", &reason_text(ban.reason.as_deref())),
+                ],
+            ));
+        }
+    }
+    if lines.is_empty() {
+        say(host, "banlist-empty", &[]);
+        return;
+    }
+    say(
+        host,
+        "banlist-header",
+        &[("count", &lines.len().to_string())],
+    );
+    for line in lines {
+        reply(host, &line);
+    }
+}
+
+fn mutelist(host: &mut dyn ServerHost) {
+    let now = duration::now();
+    let mutes: Vec<Record> = store::with(|s| {
+        let mut seen = std::collections::HashSet::new();
+        s.data
+            .records
+            .iter()
+            .rev()
+            .filter(|r| r.kind == Kind::Mute && r.active(now) && seen.insert(r.uuid))
+            .cloned()
+            .collect()
+    })
+    .unwrap_or_default();
+    if mutes.is_empty() {
+        say(host, "mutelist-empty", &[]);
+        return;
+    }
+    say(
+        host,
+        "mutelist-header",
+        &[("count", &mutes.len().to_string())],
+    );
+    for r in mutes {
+        let line = message(
+            "mutelist-line",
+            &[
+                ("id", &r.id.to_string()),
+                ("player", &r.name),
+                ("staff", &r.by),
+                ("time", &left_text(r.until, now)),
+                ("reason", &reason_text(r.reason.as_deref())),
+            ],
+        );
+        reply(host, &line);
+    }
+}
+
+const HISTORY_PAGE: usize = 8;
+
+fn history(host: &mut dyn ServerHost, words: &[String]) -> Result<(), String> {
+    let Some(name) = words.first() else {
+        return Err(message("usage", &[("usage", &usage_of("history"))]));
+    };
+    let who = find(host, name).ok_or_else(|| message("unknown-player", &[("player", name)]))?;
+    let page: usize = words
+        .get(1)
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(1)
+        .max(1);
+    let now = duration::now();
+    let records: Vec<Record> =
+        store::with(|s| s.data.history(who.uuid).into_iter().cloned().collect())
+            .unwrap_or_default();
+    if records.is_empty() {
+        say(host, "history-empty", &[("player", &who.name)]);
+        return Ok(());
+    }
+    let pages = records.len().div_ceil(HISTORY_PAGE);
+    let page = page.min(pages);
+    say(
+        host,
+        "history-header",
+        &[
+            ("player", &who.name),
+            ("page", &page.to_string()),
+            ("pages", &pages.to_string()),
+        ],
+    );
+    for r in records
+        .iter()
+        .skip((page - 1) * HISTORY_PAGE)
+        .take(HISTORY_PAGE)
+    {
+        let template = r
+            .template
+            .as_ref()
+            .map(|t| message("history-template", &[("template", t)]))
+            .unwrap_or_default();
+        let time = if r.kind.lasts() {
+            format!(
+                " {}",
+                time_text(r.until.map(|end| end.saturating_sub(r.created)))
+            )
+        } else {
+            String::new()
+        };
+        let state = match (&r.lifted, r.kind.lasts()) {
+            (Some(l), _) => message("state-lifted", &[("staff", &l.by)]),
+            (None, true) if r.active(now) => message("state-active", &[]),
+            (None, true) => message("state-ended", &[]),
+            (None, false) => String::new(),
+        };
+        let line = message(
+            "history-line",
+            &[
+                ("id", &r.id.to_string()),
+                ("kind", r.kind.name()),
+                ("template", &template),
+                ("date", &duration::date(r.created)),
+                ("staff", &r.by),
+                ("time", &time),
+                ("reason", &reason_text(r.reason.as_deref())),
+                ("state", &state),
+            ],
+        );
+        reply(host, &line);
+    }
+    Ok(())
+}
+
+/// The words a template's next step for a player reads as: `mute for 1h`.
+pub fn step_text(step: &model::Step) -> String {
+    let time = time_text(crate::config::step_millis(step));
+    match step.kind {
+        model::StepKind::Warn => message("step-warn", &[]),
+        model::StepKind::Kick => message("step-kick", &[]),
+        model::StepKind::Mute => message("step-mute", &[("time", &time)]),
+        model::StepKind::Ban => message("step-ban", &[("time", &time)]),
+    }
+}
+
+/// Applies a template's next step to a player; the line to answer when refused.
+pub fn apply_template(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    who: Who,
+    name: &str,
+    silent: bool,
+) -> Result<(), String> {
+    let template = store::with(|s| s.config.templates.get(name).cloned())
+        .flatten()
+        .ok_or_else(|| message("unknown-template", &[("template", name)]))?;
+    let offences = store::with(|s| s.data.offences(who.uuid, name)).unwrap_or(0);
+    let step = model::ladder_step(&template.ladder, offences)
+        .cloned()
+        .ok_or_else(|| message("unknown-template", &[("template", name)]))?;
+    // Each step still needs the node of what it does.
+    let node = match step.kind {
+        model::StepKind::Warn => perm::WARN,
+        model::StepKind::Mute => perm::MUTE,
+        model::StepKind::Kick => perm::KICK,
+        model::StepKind::Ban => perm::BAN,
+    };
+    if !perm::allowed(host, source, node) {
+        return Err(message("no-permission", &[]));
+    }
+    punish(
+        host,
+        source,
+        Request {
+            kind: step.kind.kind(),
+            who,
+            millis: match step.duration.as_deref().and_then(duration::parse) {
+                Some(Duration::Millis(m)) => Some(m),
+                _ => None,
+            },
+            reason: Some(template.reason.clone()),
+            silent,
+            template: Some(name.to_owned()),
+        },
+    )
+}
+
+/// `/punish <player> [template]`: a player without a template gets the menu, the console the list.
+fn punish_menu(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    words: &[String],
+    silent: bool,
+) -> Result<(), String> {
+    let Some(name) = words.first() else {
+        return Err(message("usage", &[("usage", &usage_of("punish"))]));
+    };
+    let who = find(host, name).ok_or_else(|| message("unknown-player", &[("player", name)]))?;
+    if let Some(template) = words.get(1) {
+        return apply_template(host, source, who, template, silent);
+    }
+    if let CommandSource::Player { player, .. } = source {
+        menu::open(host, player.uuid(), who);
+        return Ok(());
+    }
+    let lines: Vec<String> = store::with(|s| {
+        s.config
+            .templates
+            .iter()
+            .map(|(t, template)| {
+                let offences = s.data.offences(who.uuid, t);
+                (t.clone(), template.clone(), offences)
+            })
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default()
+    .into_iter()
+    .map(|(t, template, offences)| {
+        let step = model::ladder_step(&template.ladder, offences)
+            .map(step_text)
+            .unwrap_or_default();
+        message(
+            "templates-line",
+            &[
+                ("template", &t),
+                ("reason", &template.reason),
+                ("step", &step),
+            ],
+        )
+    })
+    .collect();
+    if lines.is_empty() {
+        say(host, "templates-empty", &[]);
+    } else {
+        say(host, "templates-header", &[("player", &who.name)]);
+        for line in lines {
+            reply(host, &line);
+        }
+    }
+    Ok(())
+}
+
+fn purge(host: &mut dyn ServerHost, words: &[String]) -> Result<(), String> {
+    let Some(name) = words.first() else {
+        return Err(message("usage", &[("usage", &usage_of("punishments"))]));
+    };
+    let who = find(host, name).ok_or_else(|| message("unknown-player", &[("player", name)]))?;
+    let count = store::with(|s| s.data.purge(who.uuid)).unwrap_or(0);
+    save(host);
+    say(
+        host,
+        "purged",
+        &[("count", &count.to_string()), ("player", &who.name)],
+    );
+    Ok(())
+}

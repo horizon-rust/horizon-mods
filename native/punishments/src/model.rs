@@ -1,0 +1,552 @@
+//! What the mod keeps: every punishment with its ID, and the rules worked out from them (which
+//! mute holds, how far along a template's ladder a player is, time caps, rank protection). Pure
+//! logic, no host: `command.rs` and `lib.rs` feed it what the server says.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// The kinds of punishment, as `/history` names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    Ban,
+    IpBan,
+    Mute,
+    Warn,
+    Kick,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Ban => "ban",
+            Kind::IpBan => "ip-ban",
+            Kind::Mute => "mute",
+            Kind::Warn => "warn",
+            Kind::Kick => "kick",
+        }
+    }
+
+    /// Whether it lasts (bans and mutes), as opposed to happening once (warnings and kicks).
+    pub fn lasts(self) -> bool {
+        matches!(self, Kind::Ban | Kind::IpBan | Kind::Mute)
+    }
+}
+
+/// Who lifted a punishment before its end.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Lifted {
+    pub by: String,
+    pub at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// One punishment.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Record {
+    /// The server's sequential ID, shown as `#id`.
+    pub id: u64,
+    pub kind: Kind,
+    /// The punished player; None for an address ban that named no player.
+    #[serde(default, with = "uuid_opt")]
+    pub uuid: Option<u128>,
+    /// The player's name then, or the address for an address ban that named no player.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Who punished: a player's name, `Server` (the console) or a command block.
+    pub by: String,
+    /// Epoch milliseconds.
+    pub created: i64,
+    /// When it ends (epoch milliseconds); None: for good. Only bans and mutes end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+    /// The `/punish` template it came from, which its ladder counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub silent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifted: Option<Lifted>,
+    /// Imported at the first start (an old `/tempban` or mute), not made by this mod.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
+}
+
+impl Record {
+    /// Whether it still holds at `now`: a ban or mute not lifted and not ended.
+    pub fn active(&self, now: i64) -> bool {
+        self.kind.lasts() && self.lifted.is_none() && self.until.is_none_or(|end| end > now)
+    }
+}
+
+/// The mod's file: every punishment, the next ID, and what it has seen of players.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Data {
+    #[serde(default = "first_id")]
+    pub next_id: u64,
+    #[serde(default)]
+    pub records: Vec<Record>,
+    /// Whether the first start's import ran.
+    #[serde(default)]
+    pub imported: bool,
+    /// Each player's last name and address, by UUID (hex), for offline lookups and `/ban-ip`.
+    #[serde(default)]
+    pub players: BTreeMap<String, Seen>,
+}
+
+fn first_id() -> u64 {
+    1
+}
+
+/// A player as last seen at a login.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Seen {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+}
+
+pub fn uuid_key(uuid: u128) -> String {
+    format!("{uuid:032x}")
+}
+
+/// A UUID as vanilla's files write it, with dashes.
+pub fn uuid_dashed(uuid: u128) -> String {
+    let h = format!("{uuid:032x}");
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..]
+    )
+}
+
+pub fn parse_uuid(text: &str) -> Option<u128> {
+    let hex = text.replace('-', "");
+    (hex.len() == 32)
+        .then(|| u128::from_str_radix(&hex, 16).ok())
+        .flatten()
+}
+
+mod uuid_opt {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(uuid: &Option<u128>, s: S) -> Result<S::Ok, S::Error> {
+        match uuid {
+            Some(u) => s.serialize_some(&super::uuid_dashed(*u)),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u128>, D::Error> {
+        let text: Option<String> = Option::deserialize(d)?;
+        Ok(text.as_deref().and_then(super::parse_uuid))
+    }
+}
+
+impl Data {
+    /// Adds a record under the next ID; its ID.
+    pub fn add(&mut self, mut record: Record) -> u64 {
+        if self.next_id == 0 {
+            self.next_id = 1;
+        }
+        record.id = self.next_id;
+        self.next_id += 1;
+        let id = record.id;
+        self.records.push(record);
+        id
+    }
+
+    /// The newest record of `kind` that still holds for this player.
+    pub fn active(&self, kind: Kind, uuid: u128, now: i64) -> Option<&Record> {
+        self.records
+            .iter()
+            .rev()
+            .find(|r| r.kind == kind && r.uuid == Some(uuid) && r.active(now))
+    }
+
+    /// The newest address ban of `address` that still holds.
+    pub fn active_ip(&self, address: &str, now: i64) -> Option<&Record> {
+        self.records.iter().rev().find(|r| {
+            r.kind == Kind::IpBan && r.address.as_deref() == Some(address) && r.active(now)
+        })
+    }
+
+    /// The mute in force for this player, if any.
+    pub fn mute(&self, uuid: u128, now: i64) -> Option<&Record> {
+        self.active(Kind::Mute, uuid, now)
+    }
+
+    /// Lifts every record of `kind` that holds for the player (or the address); how many.
+    pub fn lift(&mut self, kind: Kind, who: Target<'_>, lifted: &Lifted, now: i64) -> usize {
+        let mut count = 0;
+        for r in &mut self.records {
+            let matches = match who {
+                Target::Player(uuid) => r.uuid == Some(uuid),
+                Target::Address(a) => r.address.as_deref() == Some(a),
+            };
+            if r.kind == kind && matches && r.active(now) {
+                r.lifted = Some(lifted.clone());
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// The player's records, newest first.
+    pub fn history(&self, uuid: u128) -> Vec<&Record> {
+        self.records
+            .iter()
+            .rev()
+            .filter(|r| r.uuid == Some(uuid))
+            .collect()
+    }
+
+    /// How many times the player was punished from `template`: the ladder's next step.
+    pub fn offences(&self, uuid: u128, template: &str) -> usize {
+        self.records
+            .iter()
+            .filter(|r| r.uuid == Some(uuid) && r.template.as_deref() == Some(template))
+            .count()
+    }
+
+    /// Removes the player's whole history; how many records.
+    pub fn purge(&mut self, uuid: u128) -> usize {
+        let before = self.records.len();
+        self.records.retain(|r| r.uuid != Some(uuid));
+        self.players.remove(&uuid_key(uuid));
+        before - self.records.len()
+    }
+
+    /// A player the mod has seen, by name (case-insensitive): the newest login or record.
+    pub fn find_name(&self, name: &str) -> Option<(u128, String)> {
+        if let Some((key, seen)) = self
+            .players
+            .iter()
+            .find(|(_, s)| s.name.eq_ignore_ascii_case(name))
+        {
+            return parse_uuid(key).map(|u| (u, seen.name.clone()));
+        }
+        self.records
+            .iter()
+            .rev()
+            .find(|r| r.name.eq_ignore_ascii_case(name))
+            .and_then(|r| Some((r.uuid?, r.name.clone())))
+    }
+
+    pub fn seen(&self, uuid: u128) -> Option<&Seen> {
+        self.players.get(&uuid_key(uuid))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Target<'a> {
+    Player(u128),
+    Address(&'a str),
+}
+
+/// One step of a template's ladder.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Step {
+    #[serde(rename = "type")]
+    pub kind: StepKind,
+    /// `10m`, `1h`, `7d`...; absent or `permanent`: for good. Bans and mutes only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StepKind {
+    Warn,
+    Mute,
+    Kick,
+    Ban,
+}
+
+impl StepKind {
+    pub fn kind(self) -> Kind {
+        match self {
+            StepKind::Warn => Kind::Warn,
+            StepKind::Mute => Kind::Mute,
+            StepKind::Kick => Kind::Kick,
+            StepKind::Ban => Kind::Ban,
+        }
+    }
+}
+
+/// The step a player's next punishment from a ladder takes: the one after their past offences,
+/// the last one again once they are past the end. None for an empty ladder.
+pub fn ladder_step(steps: &[Step], offences: usize) -> Option<&Step> {
+    steps.get(offences.min(steps.len().checked_sub(1)?))
+}
+
+/// Why a duration is refused by a time cap (`punishments.max-ban`, `max-mute`: seconds, -1 for no
+/// cap). A permanent punishment (`millis` None) needs no cap.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CapRefusal {
+    /// Longer than the cap, which is in milliseconds.
+    TooLong(i64),
+    /// Permanent while a cap is set.
+    Permanent(i64),
+}
+
+pub fn check_cap(cap_seconds: i64, millis: Option<i64>) -> Result<(), CapRefusal> {
+    if cap_seconds < 0 {
+        return Ok(());
+    }
+    let cap = cap_seconds.saturating_mul(1000);
+    match millis {
+        None => Err(CapRefusal::Permanent(cap)),
+        Some(m) if m > cap => Err(CapRefusal::TooLong(cap)),
+        Some(_) => Ok(()),
+    }
+}
+
+/// Rank protection: whether an actor of rank `actor` may punish a target of rank `target`. A rank
+/// is `permissions.weight` when the `permissions` mod answers it, else the operator level. A
+/// target of rank 0 (no role, no operator level) is never protected; any other target only from
+/// actors ranked above them. (The console, command blocks and level-4 operators never ask.)
+pub fn may_punish(actor: i64, target: i64) -> bool {
+    target <= 0 || actor > target
+}
+
+/// `chat-filter-mutes.json`, as the engine's mutes wrote it before they moved here.
+#[derive(Deserialize)]
+struct OldMutes {
+    #[serde(default)]
+    mutes: Vec<OldMute>,
+}
+
+#[derive(Deserialize)]
+struct OldMute {
+    uuid: String,
+    name: String,
+    until: Option<i64>,
+    #[serde(default)]
+    by: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// The mutes of an old `chat-filter-mutes.json` still running at `now`, as records (IDs given by
+/// `Data::add`).
+pub fn import_mutes(json: &str, now: i64) -> Result<Vec<Record>, String> {
+    let old: OldMutes = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    Ok(old
+        .mutes
+        .into_iter()
+        .filter(|m| m.until.is_none_or(|end| end > now))
+        .filter_map(|m| {
+            Some(Record {
+                id: 0,
+                kind: Kind::Mute,
+                uuid: Some(parse_uuid(&m.uuid)?),
+                name: m.name,
+                address: None,
+                reason: m.reason,
+                by: m.by.unwrap_or_else(|| "Server".to_owned()),
+                created: now,
+                until: m.until,
+                template: None,
+                silent: false,
+                lifted: None,
+                imported: true,
+            })
+        })
+        .collect())
+}
+
+/// The temporary bans of the ban list still running at `now` (the old `/tempban`'s), as records.
+pub fn import_bans(bans: &[mod_api::BanEntry], now: i64) -> Vec<Record> {
+    bans.iter()
+        .filter(|b| b.expires.is_some_and(|end| end > now))
+        .map(|b| Record {
+            id: 0,
+            kind: Kind::Ban,
+            uuid: Some(b.uuid),
+            name: b.name.clone(),
+            address: None,
+            reason: b.reason.clone(),
+            by: b.source.clone(),
+            created: b.created,
+            until: b.expires,
+            template: None,
+            silent: false,
+            lifted: None,
+            imported: true,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(kind: Kind, uuid: u128, until: Option<i64>) -> Record {
+        Record {
+            id: 0,
+            kind,
+            uuid: Some(uuid),
+            name: "Ann".into(),
+            address: None,
+            reason: None,
+            by: "Op".into(),
+            created: 0,
+            until,
+            template: None,
+            silent: false,
+            lifted: None,
+            imported: false,
+        }
+    }
+
+    fn step(kind: StepKind, duration: &str) -> Step {
+        Step {
+            kind,
+            duration: Some(duration.into()),
+        }
+    }
+
+    #[test]
+    fn a_ladder_climbs_with_each_offence_and_stays_on_its_last_step() {
+        let steps = [
+            step(StepKind::Mute, "10m"),
+            step(StepKind::Mute, "1h"),
+            step(StepKind::Ban, "1d"),
+        ];
+        let mut data = Data::default();
+        let next = |data: &Data| ladder_step(&steps, data.offences(7, "spam")).cloned();
+        assert_eq!(next(&data), Some(steps[0].clone()));
+        for _ in 0..2 {
+            let mut r = record(Kind::Mute, 7, Some(1));
+            r.template = Some("spam".into());
+            data.add(r);
+        }
+        // Another player's offences and another template's don't count.
+        let mut other = record(Kind::Mute, 8, Some(1));
+        other.template = Some("spam".into());
+        data.add(other);
+        let mut other = record(Kind::Warn, 7, None);
+        other.template = Some("language".into());
+        data.add(other);
+        assert_eq!(next(&data), Some(steps[2].clone()));
+        let mut r = record(Kind::Ban, 7, Some(1));
+        r.template = Some("spam".into());
+        data.add(r);
+        assert_eq!(next(&data), Some(steps[2].clone()), "past the end");
+        assert_eq!(ladder_step(&[], 0), None);
+    }
+
+    #[test]
+    fn time_caps_refuse_longer_and_permanent_punishments() {
+        assert_eq!(check_cap(-1, None), Ok(()));
+        assert_eq!(check_cap(-1, Some(i64::MAX)), Ok(()));
+        assert_eq!(check_cap(3600, Some(3_600_000)), Ok(()));
+        assert_eq!(
+            check_cap(3600, Some(3_600_001)),
+            Err(CapRefusal::TooLong(3_600_000))
+        );
+        assert_eq!(check_cap(3600, None), Err(CapRefusal::Permanent(3_600_000)));
+        assert_eq!(check_cap(0, Some(1)), Err(CapRefusal::TooLong(0)));
+    }
+
+    #[test]
+    fn rank_protection_shields_ranked_targets_from_actors_not_above_them() {
+        // Helper (10) on a player with no role: allowed; on a Mod (20) or another Helper: refused.
+        assert!(may_punish(10, 0));
+        assert!(!may_punish(10, 20));
+        assert!(!may_punish(10, 10));
+        assert!(may_punish(30, 20));
+        // Without `permissions`: operator levels. A level-3 operator on a level-3 one: refused.
+        assert!(!may_punish(3, 3));
+        assert!(may_punish(3, 2));
+        // A player with no rank at all is not protected, even from another one.
+        assert!(may_punish(0, 0));
+    }
+
+    #[test]
+    fn a_mute_holds_until_its_end_or_until_lifted() {
+        let mut data = Data::default();
+        data.add(record(Kind::Mute, 1, Some(1_000)));
+        assert!(data.mute(1, 999).is_some());
+        assert!(data.mute(1, 1_000).is_none(), "ended at its time");
+        assert!(data.mute(2, 0).is_none());
+        data.add(record(Kind::Mute, 3, None));
+        assert!(data.mute(3, i64::MAX).is_some(), "permanent");
+        let lifted = Lifted {
+            by: "Op".into(),
+            at: 5,
+            reason: None,
+        };
+        assert_eq!(data.lift(Kind::Mute, Target::Player(3), &lifted, 5), 1);
+        assert!(data.mute(3, 6).is_none());
+        assert_eq!(data.lift(Kind::Mute, Target::Player(3), &lifted, 6), 0);
+    }
+
+    #[test]
+    fn the_first_start_imports_running_mutes_and_temporary_bans() {
+        let json = r#"{"mutes":[
+            {"uuid":"00000000-0000-0000-0000-000000000007","name":"Ann","until":null},
+            {"uuid":"00000000-0000-0000-0000-000000000008","name":"Bob","until":2000,"by":"Op","reason":"caps"},
+            {"uuid":"00000000-0000-0000-0000-000000000009","name":"Cid","until":500}
+        ]}"#;
+        let mutes = import_mutes(json, 1_000).unwrap();
+        let named: Vec<(&str, Option<i64>, &str)> = mutes
+            .iter()
+            .map(|m| (m.name.as_str(), m.until, m.by.as_str()))
+            .collect();
+        assert_eq!(
+            named,
+            [("Ann", None, "Server"), ("Bob", Some(2000), "Op")],
+            "Cid's mute had ended"
+        );
+        assert_eq!(mutes[1].uuid, Some(8));
+        assert_eq!(mutes[1].reason.as_deref(), Some("caps"));
+        assert!(import_mutes("not json", 0).is_err());
+
+        let ban = |uuid, expires| {
+            mod_api::BanEntry::new(uuid, "P".into(), 10, "Op".into(), expires, Some("x".into()))
+        };
+        let bans = [ban(1, Some(2_000)), ban(2, None), ban(3, Some(900))];
+        let imported = import_bans(&bans, 1_000);
+        assert_eq!(imported.len(), 1, "permanent and ended bans stay out");
+        assert_eq!(
+            (imported[0].uuid, imported[0].until, imported[0].created),
+            (Some(1), Some(2_000), 10)
+        );
+        let mut data = Data::default();
+        for r in mutes.into_iter().chain(imported) {
+            data.add(r);
+        }
+        assert_eq!(
+            data.records.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert!(data.active(Kind::Ban, 1, 1_500).is_some());
+        assert!(data.mute(7, 1_500).is_some());
+    }
+
+    #[test]
+    fn the_file_keeps_records_through_a_round_trip() {
+        let mut data = Data::default();
+        let mut r = record(
+            Kind::Ban,
+            0x0123_4567_89ab_cdef_0123_4567_89ab_cdef,
+            Some(9),
+        );
+        r.reason = Some("grief".into());
+        data.add(r);
+        let text = serde_json::to_string(&data).unwrap();
+        assert!(text.contains("01234567-89ab-cdef-0123-456789abcdef"));
+        let back: Data = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.records, data.records);
+        assert_eq!(back.next_id, 2);
+    }
+}

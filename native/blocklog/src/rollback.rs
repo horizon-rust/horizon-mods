@@ -230,6 +230,13 @@ pub fn tick(host: &mut dyn ServerHost) -> Option<Finished> {
     let mut job = lock(&JOB).take()?;
     if let Some(waiting) = &mut job.waiting {
         waiting.ticks += 1;
+        // Its level never ticked to write it (a level that closed): it is left out.
+        if waiting.ticks > 2 * LOAD_TIMEOUT_TICKS {
+            let waiting = job.waiting.take().expect("matched above");
+            release(host, &waiting.batch.world, &waiting.held, job.operation);
+            let b = &waiting.batch;
+            job.stats.skipped += (b.blocks.len() + b.items.len() + b.entities.len()) as u64;
+        }
     } else {
         match job.batches.pop_front() {
             Some(batch) => {

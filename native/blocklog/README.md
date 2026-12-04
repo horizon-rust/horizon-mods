@@ -1,29 +1,26 @@
 # Block Log
 
 Block Log is a native mod for Horizon dedicated servers: a CoreProtect-style log of who placed, broke, took and said
-what, with the commands staff know from CoreProtect (`/co inspect`, `/co lookup`). It keeps everything in one SQLite
-file and writes from a thread of its own, so the server's tick only queues records.
-
-This version logs and looks up. Rollback and restore (`/co rollback`, `/co restore`, `#preview`) come in the next one.
+what, with the commands staff know from CoreProtect (`/co inspect`, `/co lookup`, `/co rollback`, `/co restore`). It
+keeps everything in one SQLite file and writes from a thread of its own, so the server's tick only queues records.
 
 ## What it logs
 
 | Action (`a:`) | What | Hook |
 |---|---|---|
-| `-block` | A block a player broke, with its block entity's data (a chest's items, a sign's text) | `player_destroyed_block` |
-| `+block` | A block a player placed, and the block it replaced | `entity_place`, confirmed at the tick's end |
-| `+block` / `-block` | A bucket emptied (the fluid placed) or filled (the fluid taken) | `bucket_empty`, `fill_bucket` |
+| `-block` / `+block` | Every block change, with who or what made it: a break (to air) with the block entity it took (a chest's items, a sign's text), or a placement with the block it replaced. Players by name; anything else by CoreProtect's `#` names: `#creeper`, `#tnt`, `#explosion` (beds, anchors), `#fire`, `#water`, `#lava`, `#piston`, `#enderman` and the other mobs, `#decay`, `#tree`, `#mushroom`, `#vine`, `#natural`, `#command` (`/setblock`, `/fill`, functions, command blocks), `#<mod id>` (another mod's writes), `#unknown`. A change within one block (a door opening, a crop growing) isn't a change of block | `block_changed_by` |
 | `click` | A door, trapdoor, gate, button, lever, repeater, comparator, note block, daylight detector, jukebox, bell, cake or respawn anchor used; an item frame turned | `right_click_block`, `player_item_frame_change` |
-| `+container` / `-container` | Items put into or taken out of a container (by kind and count, compared between the menu's opening and its closing; a double chest is one container), an item frame or an armor stand | `player_container_open`/`close`, `player_item_frame_change`, `armor_stand_manipulate` |
+| `+container` / `-container` | Items put into or taken out of a container (by kind and count, compared between the menu's opening and its closing; a double chest is one container), an item frame or an armor stand | `player_container_open`/`close`, `player_item_frame_change`, `armor_stand_manipulated` |
 | `-block` | An item frame or a painting a player broke | `hanging_break` |
-| `kill` | A mob or a player killed by a player | `living_death`, confirmed by `living_death_post` |
+| `kill` | A mob or a player killed by a player, with the mob's data so a rollback can bring it back | `living_death`, confirmed by `living_death_post` |
 | `chat` | Chat, in full | `server_chat` |
 | `command` | Commands, in full (`/msg` included), except the roots in `skip-commands`, logged without their arguments | `player_command` |
-| `session` (`+session`, `-session`) | Logins and logouts, with where | `player_logged_in`, `player_logged_out` |
+| `session` (`+session`, `-session`) | Logins and logouts, with where | `player_logged_in`, `player_leaving` |
+| `sign` | The text a player wrote on a sign, as the other mods left it | `sign_changed` |
 
-Changes nobody made by hand (explosions, fire, fluids flowing, pistons, endermen, growth, decay) aren't logged yet: they
-wait for the engine to name a change's cause (`block_changed_by`, horizon-rust/horizon#21258's E2). They will be logged
-under CoreProtect's `#` names (`#creeper`, `#fire`, `#water`...), which the database already has room for.
+The listeners of moments another mod can cancel (chat, commands, signs, deaths, hanging entities) run last
+(`#[listener(priority = i32::MIN)]`), so the log keeps only what every other mod let through. A rollback's own writes
+aren't logged: the rows it undid are marked instead, and show `(rolled back)` in lookups.
 
 ## Commands
 
@@ -32,12 +29,16 @@ under CoreProtect's `#` names (`#creeper`, `#fire`, `#water`...), which the data
 | `/co inspect` (`/co i`) | `blocklog.inspect` (operator level 3) | Turn the inspector on or off. While it's on, a left click shows a block's history, a right click shows a container's, or the history of the block in front of the face clicked; nothing is broken, used or placed |
 | `/co lookup <parameters>` (`/co l`) | `blocklog.lookup` (3) | Search the log; see below. `/co lookup <page>` turns the last search's pages |
 | `/co menu [page]` | `blocklog.lookup` (3) | The last search as a chest menu, 45 results a page, with page buttons |
-| `/co purge t:<time>` | `blocklog.purge` (4) | Delete everything older than `<time>` (at least a day) |
+| `/co rollback <parameters>` (`/co rb`) | `blocklog.rollback` (3) | Undo the changes a lookup with these parameters finds: blocks, containers' items, killed mobs. `t:` is required; see below |
+| `/co restore <parameters>` (`/co rs`) | `blocklog.restore` (3) | Make the rolled back changes those parameters find again |
+| `... #preview` | `blocklog.rollback` (3) | With a rollback or restore: show its blocks to you only, changing nothing |
+| `/co apply` / `/co cancel` | `blocklog.rollback` (3) | Apply your preview, or cancel it (the real blocks show again) |
+| `/co undo` | `blocklog.rollback` (3), and the node of what it runs | Revert your last rollback (a restore of the same rows) or restore (a rollback) |
+| `/co purge t:<time> u:<player>` | `blocklog.purge` (4) | Delete everything older than `<time>` (at least a day), or every row of these players (any age, or older than `t:` when it's given too) |
 | `/co help` | `blocklog.inspect` (3) | The commands |
 
-Looking up chat, commands or sessions also needs `blocklog.lookup.chat` (3). `blocklog.rollback` and
-`blocklog.restore` (3) are declared already for the next version. With the `permissions` mod, roles grant these nodes;
-without it, the operator level in brackets does.
+Looking up chat, commands or sessions also needs `blocklog.lookup.chat` (3). With the `permissions` mod, roles grant
+these nodes; without it, the operator level in brackets does.
 
 The console can run every command but `/co inspect` and `/co menu`; a radius needs a player, so from the console use
 `r:#<world>` or `r:#global`.
@@ -51,10 +52,31 @@ CoreProtect's syntax, any order:
 | `u:` | `u:Notch,Steve` | These players |
 | `t:` | `t:2w5d7h2m10s`, `t:1.5h`, `t:3d-1d` | Within this long ago (`w d h m s`), or between two ages |
 | `r:` | `r:10`, `r:#nether`, `r:#global` | Within 10 blocks of you (in x and z, all heights), one world, or everywhere (the default) |
-| `a:` | `a:-block`, `a:container,click` | `block`, `+block`, `-block`, `container`, `+container`, `-container`, `click`, `kill`, `chat`, `command`, `session`, `+session`, `-session`. Without `a:`, all but chat, commands and sessions |
+| `u:` with a cause | `u:#creeper,#tnt` | Changes nobody made by hand, by their `#` name |
+| `a:` | `a:-block`, `a:container,click` | `block`, `+block`, `-block`, `container`, `+container`, `-container`, `click`, `kill`, `chat`, `command`, `session`, `+session`, `-session`, `sign`. Without `a:`, all but chat, commands, sessions and signs |
 | `b:` (or `i:`) | `b:diamond_ore,chest` | Only these blocks, items or entities |
 | `e:` | `e:stone,Notch` | Leave these out: a player's name leaves the player out, anything else a block, item or entity |
 | a number | `2` | The page |
+| `#preview` | | Rollback and restore only: a preview |
+
+### Rollback and restore
+
+They take the lookup's parameters, as CoreProtect's do. A time is required (`t:`). A player who names no `r:` and no
+`u:` works within `default-radius` (10) blocks; with `u:` and no `r:`, everywhere. `r:<blocks>` can be at most
+`max-radius` (100); `r:#global` and `r:#<world>` are always taken. Clicks, chat and the rest of the text aren't undone.
+
+- **Blocks:** each place goes back to what was there before the oldest change found (a rollback) or to what the newest
+  one left (a restore), with its block entity: a broken chest comes back with the items it held, a sign with its text.
+  The blocks are written in batches of 8 chunks through `edit_blocks`, after their level's tick, as many batches a tick
+  as `tick-budget-us` allows; no neighbour is told (as CoreProtect writes them), and the chunks go to the players whole,
+  through the anti-xray's obfuscation when it's installed. Chunks that aren't loaded are loaded for their batch under a
+  ticket of Block Log's own that is never saved, then let go; one that doesn't load within 10 seconds is left out and
+  counted.
+- **Containers:** items put in are taken out again, items taken are put back, through the container's storage.
+- **Kills:** a killed mob is summoned again from the data it died with (health full); a restore takes it away again.
+  Kills logged before this version have no data and stay dead.
+- One operation runs at a time. When it ends, its rows are marked rolled back (or not any more), and the caller is told
+  how many blocks, items and entities it wrote and how many it left out.
 
 ## Configuration
 
@@ -74,7 +96,18 @@ log-sessions = true
 lines-per-page = 7
 batch-size = 1000           # the most records one write holds
 flush-ms = 500              # how long the writer gathers records before it writes them
-tick-budget-us = 1000       # the time each tick may spend confirming placements; the rest waits a tick
+log-signs = true
+log-explosions = true       # the changes nobody made by hand, by cause
+log-fire = true
+log-fluids = true
+log-pistons = true
+log-mob-changes = true      # endermen, ravagers, withers, sheep, villagers farming
+log-natural = true          # decay, growth, melting, spreading
+log-command-changes = true  # /setblock, /fill, /clone, functions, command blocks
+log-mod-changes = true      # other mods' writes
+default-radius = 10         # a rollback's radius without r: or u:
+max-radius = 100            # the largest r:<blocks> a rollback takes; 0 for no limit
+tick-budget-us = 5000       # the time a rollback may write each tick (at least one batch); the rest waits a tick
 ```
 
 `config/blocklog/messages.toml` replaces any line players and staff read, by key, with `&` colour codes and
@@ -89,9 +122,9 @@ server stopped, or with `sqlite3 blocklog.db ".backup copy.db"`.
 `rusqlite` with `bundled` compiles SQLite from its C source, so building needs a C compiler (the same one the launcher
 already needs for `ring`). It is the version and feature set `horizon-mod-deps` allows native mods.
 
-This version pins Horizon commit `3d9540c8b5888f4efb14671a24c95974674e8459`, the head of horizon-rust/horizon#17831,
-for its permission nodes (`PermissionNode`, `permission_gather_nodes`, `Command::with_node`, `permission_bool`). The pin
-moves to main once the permission API is merged.
+This version pins Horizon commit `be770a8843ffe043aa9421520da490f6193eb92a`, the staff suite's engine stack: the
+permission nodes (horizon-rust/horizon#21265 and the layers below it) and `block_changed_by`, `armor_stand_manipulated`
+and chunk tickets for rollbacks (horizon-rust/horizon#21267 and below). The pin moves to main once they are merged.
 
 ```sh
 cargo test --locked
@@ -101,9 +134,8 @@ horizon-launcher native-build . --server-output OUT --trust-native-code   # a st
 
 ## Behaviour notes
 
-- A placement is logged at the end of the tick it happened in, once the block is there, so a placement another mod
-  cancels isn't logged.
+- A block change is logged once it is in the world, so a placement another mod cancels isn't logged.
 - Container changes are counted between the menu's opening and its closing: two players in one chest at once may be
   credited with each other's changes.
-- A chat line another mod blocks after Block Log heard it is still logged.
+- Item frames, paintings and armor stands' items are logged but not rolled back.
 - Block Log runs on dedicated servers only; in single player and on LAN it declares its commands and does nothing.

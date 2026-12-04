@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, OpenFlags};
 
 use crate::record::{Record, now};
-use crate::store::{self, Filter, Ids, LookupError, Page};
+use crate::store::{self, Filter, Ids, LookupError, Op, Page, Plan, Selection};
 
 /// Who asked: a player, or the server's console.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -41,13 +41,40 @@ pub enum Answer {
     },
     Purged {
         to: Asker,
-        result: Result<u64, String>,
+        result: Result<u64, LookupError>,
     },
+    /// What a rollback or restore will write.
+    Plan {
+        to: Asker,
+        op: Op,
+        preview: bool,
+        result: Result<Plan, LookupError>,
+    },
+}
+
+/// A purge: rows older than `before` (any age with None) of `users` (everyone's with none).
+pub struct PurgeOrder {
+    pub before: Option<i64>,
+    pub users: Vec<String>,
 }
 
 enum ToWriter {
     Record(Record),
-    Purge { to: Asker, before: i64 },
+    Purge {
+        to: Asker,
+        order: PurgeOrder,
+    },
+    /// Plans run on the writer, after every record sent before them is written.
+    Plan {
+        to: Asker,
+        op: Op,
+        preview: bool,
+        selection: Selection,
+    },
+    Mark {
+        ids: Vec<i64>,
+        rolled_back: bool,
+    },
     Stop,
 }
 
@@ -125,8 +152,22 @@ impl Worker {
         let _ = self.writer.send(ToWriter::Record(record));
     }
 
-    pub fn purge(&self, to: Asker, before: i64) {
-        let _ = self.writer.send(ToWriter::Purge { to, before });
+    pub fn purge(&self, to: Asker, order: PurgeOrder) {
+        let _ = self.writer.send(ToWriter::Purge { to, order });
+    }
+
+    pub fn plan(&self, to: Asker, op: Op, preview: bool, selection: Selection) {
+        let _ = self.writer.send(ToWriter::Plan {
+            to,
+            op,
+            preview,
+            selection,
+        });
+    }
+
+    /// Marks the rows an operation wrote: rolled back, or not any more.
+    pub fn mark(&self, ids: Vec<i64>, rolled_back: bool) {
+        let _ = self.writer.send(ToWriter::Mark { ids, rolled_back });
     }
 
     pub fn lookup(&self, to: Asker, shown: Shown, filter: Filter, page: u32, per_page: u32) {
@@ -191,13 +232,40 @@ fn write_loop(
         while let Some(message) = next.take() {
             match message {
                 ToWriter::Record(record) => batch.push(record),
-                ToWriter::Purge { to, before } => {
+                ToWriter::Purge { to, order } => {
                     flush(conn, &mut ids, &mut batch);
-                    let result = store::purge(conn, before).map_err(|e| e.to_string());
+                    let result = store::purge(conn, order.before, &order.users);
                     answers
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .push(Answer::Purged { to, result });
+                }
+                ToWriter::Plan {
+                    to,
+                    op,
+                    preview,
+                    selection,
+                } => {
+                    flush(conn, &mut ids, &mut batch);
+                    let result = store::plan(conn, &selection, op);
+                    answers
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(Answer::Plan {
+                            to,
+                            op,
+                            preview,
+                            result,
+                        });
+                }
+                ToWriter::Mark {
+                    ids: rows,
+                    rolled_back,
+                } => {
+                    flush(conn, &mut ids, &mut batch);
+                    if let Err(e) = store::mark(conn, &rows, rolled_back) {
+                        eprintln!("[blocklog] could not mark {} rows: {e}", rows.len());
+                    }
                 }
                 ToWriter::Stop => {
                     stop = true;
@@ -224,8 +292,8 @@ fn write_loop(
         if tuning.retention_days > 0 && retained.elapsed() >= RETENTION_EVERY {
             retained = Instant::now();
             let before = now() - i64::from(tuning.retention_days) * 86_400;
-            if let Err(e) = store::purge(conn, before) {
-                eprintln!("[blocklog] retention purge failed: {e}");
+            if let Err(e) = store::purge(conn, Some(before), &[]) {
+                eprintln!("[blocklog] retention purge failed: {e:?}");
             }
         }
     }

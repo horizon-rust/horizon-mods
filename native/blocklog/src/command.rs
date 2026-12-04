@@ -9,10 +9,11 @@ use mod_api::{
 use crate::format;
 use crate::glue::{self, MenuView, player_place};
 use crate::params::{self, Params, Radius};
-use crate::record::{Action, now};
-use crate::store::{Area, Entry, Filter, LookupError, Page, Row};
+use crate::record::{Action, TextKind, now};
+use crate::rollback::{self, Finished};
+use crate::store::{Area, Entry, Filter, LookupError, Op, Page, Plan, Row, Selection, UNDOABLE};
 use crate::text;
-use crate::worker::{Answer, Asker, Shown};
+use crate::worker::{Answer, Asker, PurgeOrder, Shown};
 
 /// The permission nodes (phase 0's list) and the operator level each grants by default.
 pub const INSPECT: &str = "blocklog.inspect";
@@ -25,7 +26,6 @@ const NODES: [(&str, u8); 6] = [
     (INSPECT, 3),
     (LOOKUP, 3),
     (LOOKUP_CHAT, 3),
-    // Declared now so roles can name them; `/co rollback` and `/co restore` come with the next version.
     (ROLLBACK, 3),
     (RESTORE, 3),
     (PURGE, 4),
@@ -62,6 +62,13 @@ pub fn usages(commands: &mut Vec<NodeCommand>) {
         ("co lookup [params:text]", LOOKUP),
         ("co l [params:text]", LOOKUP),
         ("co menu [page:integer]", LOOKUP),
+        ("co rollback <params:text>", ROLLBACK),
+        ("co rb <params:text>", ROLLBACK),
+        ("co restore <params:text>", RESTORE),
+        ("co rs <params:text>", RESTORE),
+        ("co apply", ROLLBACK),
+        ("co cancel", ROLLBACK),
+        ("co undo", ROLLBACK),
         ("co purge <params:text>", PURGE),
     ];
     for (usage, name) in usages {
@@ -113,8 +120,14 @@ fn tell(host: &mut dyn ServerHost, to: Asker, line: &str) {
                 let _ = p.tell(host, text::line(line));
             }
         }
-        // The console's command has returned by now: its answer goes to the server's output.
-        Asker::Console => println!("[blocklog] {}", text::plain(line)),
+        // The console's command has returned by now: its answer goes to the server's console.
+        Asker::Console => {
+            let _ = host.messages().console_log(
+                crate::causes::OWN_ID,
+                mod_api::ConsoleLevel::Info,
+                &text::plain(line),
+            );
+        }
     }
 }
 
@@ -155,6 +168,8 @@ pub fn run(
     let needs = match sub {
         "inspect" | "i" | "help" => INSPECT,
         "lookup" | "l" | "menu" => LOOKUP,
+        "rollback" | "rb" | "apply" | "cancel" | "undo" => ROLLBACK,
+        "restore" | "rs" => RESTORE,
         "purge" => PURGE,
         _ => return false,
     };
@@ -177,6 +192,21 @@ pub fn run(
         "inspect" | "i" => inspect(host, source),
         "lookup" | "l" => lookup(host, source, &text_argument(invocation, "params")),
         "menu" => menu(host, source, integer_argument(invocation, "page")),
+        "rollback" | "rb" => operate(
+            host,
+            source,
+            Op::Rollback,
+            &text_argument(invocation, "params"),
+        ),
+        "restore" | "rs" => operate(
+            host,
+            source,
+            Op::Restore,
+            &text_argument(invocation, "params"),
+        ),
+        "apply" => apply(host, source),
+        "cancel" => cancel(host, source),
+        "undo" => undo(host, source),
         "purge" => purge(host, source, &text_argument(invocation, "params")),
         _ => {
             for line in message("help", &[]).lines() {
@@ -287,7 +317,7 @@ fn lookup(host: &mut dyn ServerHost, source: &CommandSource, words: &str) {
             }
         }
     };
-    if !filter.texts.is_empty() && !allowed(host, source, LOOKUP_CHAT) {
+    if filter.texts.iter().any(|k| k.is_private()) && !allowed(host, source, LOOKUP_CHAT) {
         reply(host, &message("lookup-chat-needs-permission", &[]));
         return;
     }
@@ -340,10 +370,13 @@ pub fn inspect_at(
     pos: [i32; 3],
     containers: bool,
 ) {
-    let actions = if containers {
-        vec![Action::ContainerAdd, Action::ContainerRemove]
+    let (actions, texts) = if containers {
+        (vec![Action::ContainerAdd, Action::ContainerRemove], vec![])
     } else {
-        vec![Action::Break, Action::Place, Action::Click, Action::Kill]
+        (
+            vec![Action::Break, Action::Place, Action::Click, Action::Kill],
+            vec![TextKind::Sign],
+        )
     };
     let filter = Filter {
         users: vec![],
@@ -357,20 +390,22 @@ pub fn inspect_at(
             max: pos,
         },
         actions,
-        texts: vec![],
+        texts,
     };
     ask(host, Asker::Player(player), Shown::Inspect(pos), filter, 1);
+}
+
+fn error_line(error: &LookupError) -> String {
+    match error {
+        LookupError::UnknownUser(user) => message("unknown-user", &[("user", user)]),
+        LookupError::Database(error) => message("database-error", &[("error", error)]),
+    }
 }
 
 fn page_lines(result: &Result<Page, LookupError>, shown: Shown) -> Vec<String> {
     let page = match result {
         Ok(page) => page,
-        Err(LookupError::UnknownUser(user)) => {
-            return vec![message("unknown-user", &[("user", user)])];
-        }
-        Err(LookupError::Database(error)) => {
-            return vec![message("database-error", &[("error", error)])];
-        }
+        Err(error) => return vec![error_line(error)],
     };
     let header = match shown {
         Shown::Inspect([x, y, z]) => {
@@ -393,17 +428,21 @@ fn page_lines(result: &Result<Page, LookupError>, shown: Shown) -> Vec<String> {
 
 fn purge(host: &mut dyn ServerHost, source: &CommandSource, words: &str) {
     let words: Vec<&str> = words.split_whitespace().collect();
-    let age = match params::parse_purge(&words) {
-        Ok(age) => age,
+    let purge = match params::parse_purge(&words) {
+        Ok(purge) => purge,
         Err(refused) => {
             reply(host, &message(refused.key, &[("word", &refused.word)]));
             return;
         }
     };
     let to = asker(source);
+    let order = PurgeOrder {
+        before: purge.age.map(|age| now() - age),
+        users: purge.users,
+    };
     glue::with(|s| {
         if let Ok(w) = s.worker() {
-            w.purge(to, now() - age);
+            w.purge(to, order);
         }
     });
     let shown = words.join(" ");
@@ -572,12 +611,257 @@ pub fn deliver(host: &mut dyn ServerHost) {
             Answer::Purged { to, result } => {
                 let line = match result {
                     Ok(rows) => message("purge-done", &[("rows", &rows.to_string())]),
-                    Err(error) => message("purge-failed", &[("error", &error)]),
+                    Err(LookupError::Database(error)) => {
+                        message("purge-failed", &[("error", &error)])
+                    }
+                    Err(error) => error_line(&error),
                 };
                 tell(host, to, &line);
             }
+            Answer::Plan {
+                to,
+                op,
+                preview,
+                result,
+            } => planned(host, to, op, preview, result),
         }
     }
+    if let Some(finished) = rollback::tick(host) {
+        finish(host, finished);
+    }
+}
+
+// ---- rollback and restore ----
+
+fn op_key(op: Op, what: &str) -> String {
+    match op {
+        Op::Rollback => format!("rollback-{what}"),
+        Op::Restore => format!("restore-{what}"),
+    }
+}
+
+fn command_name(op: Op) -> &'static str {
+    match op {
+        Op::Rollback => "rollback",
+        Op::Restore => "restore",
+    }
+}
+
+/// `/co rollback` and `/co restore`: the lookup's parameters, a time required, a default
+/// radius around a player who names no one, and `#preview`.
+fn operate(host: &mut dyn ServerHost, source: &CommandSource, op: Op, words: &str) {
+    let words: Vec<&str> = words.split_whitespace().collect();
+    let params = match params::parse(&words) {
+        Ok(params) => params,
+        Err(refused) => {
+            reply(host, &message(refused.key, &[("word", &refused.word)]));
+            return;
+        }
+    };
+    if params.time.is_none() {
+        reply(
+            host,
+            &message("rollback-needs-time", &[("command", command_name(op))]),
+        );
+        return;
+    }
+    let (default_radius, max_radius) =
+        glue::with(|s| (s.config.default_radius, s.config.max_radius)).unwrap_or((10, 100));
+    let mut params = params;
+    if let Some(Radius::Blocks(r)) = params.radius
+        && max_radius > 0
+        && r > max_radius
+    {
+        let max = max_radius.to_string();
+        reply(host, &message("radius-too-big", &[("max", &max)]));
+        return;
+    }
+    let is_player = matches!(source, CommandSource::Player { .. });
+    if params.radius.is_none() && params.users.is_empty() && is_player {
+        params.radius = Some(Radius::Blocks(default_radius));
+    }
+    if params.preview && !is_player {
+        reply(host, &message("preview-needs-player", &[]));
+        return;
+    }
+    let mut filter = match filter_of(host, source, &params) {
+        Ok(filter) => filter,
+        Err(line) => {
+            reply(host, &line);
+            return;
+        }
+    };
+    filter.actions.retain(|a| UNDOABLE.contains(a));
+    filter.texts.clear();
+    if rollback::busy() {
+        reply(host, &message("rollback-busy", &[]));
+        return;
+    }
+    plan(
+        host,
+        asker(source),
+        op,
+        params.preview,
+        Selection::Filter(filter),
+    );
+}
+
+fn plan(host: &mut dyn ServerHost, to: Asker, op: Op, preview: bool, selection: Selection) {
+    let sent = glue::with(|s| {
+        s.worker()
+            .map(|w| w.plan(to, op, preview, selection))
+            .is_ok()
+    })
+    .unwrap_or(false);
+    if sent {
+        reply(host, &message("rollback-searching", &[]));
+    }
+}
+
+/// A plan came back: shown to its caller for a preview, else started.
+fn planned(
+    host: &mut dyn ServerHost,
+    to: Asker,
+    op: Op,
+    preview: bool,
+    result: Result<Plan, LookupError>,
+) {
+    let plan = match result {
+        Ok(plan) => plan,
+        Err(error) => return tell(host, to, &error_line(&error)),
+    };
+    if plan.is_empty() {
+        return tell(host, to, &message(&op_key(op, "none"), &[]));
+    }
+    if preview {
+        if let Asker::Player(uuid) = to {
+            // A new preview replaces the old one, whose blocks are shown as they are first.
+            let _ = rollback::end_preview(host, uuid);
+            let shown = rollback::preview(host, uuid, op, plan);
+            tell(
+                host,
+                to,
+                &message("preview-shown", &[("blocks", &shown.to_string())]),
+            );
+        }
+        return;
+    }
+    begin(host, to, op, plan);
+}
+
+fn begin(host: &mut dyn ServerHost, to: Asker, op: Op, plan: Plan) {
+    let counts = [
+        plan.ids.len(),
+        plan.blocks.len(),
+        plan.items.len(),
+        plan.entities.len(),
+    ]
+    .map(|n| n.to_string());
+    if !rollback::start(to, op, plan) {
+        return tell(host, to, &message("rollback-busy", &[]));
+    }
+    let line = message(
+        &op_key(op, "started"),
+        &[
+            ("rows", &counts[0]),
+            ("blocks", &counts[1]),
+            ("items", &counts[2]),
+            ("entities", &counts[3]),
+        ],
+    );
+    tell(host, to, &line);
+}
+
+/// An operation ended: its rows are marked, its caller told, and `/co undo` can revert it.
+fn finish(host: &mut dyn ServerHost, f: Finished) {
+    glue::with(|s| {
+        if let Ok(w) = s.worker() {
+            w.mark(f.ids.clone(), f.op == Op::Rollback);
+        }
+    });
+    let skipped = if f.stats.skipped > 0 {
+        message(
+            "rollback-skipped",
+            &[("count", &f.stats.skipped.to_string())],
+        )
+    } else {
+        String::new()
+    };
+    let seconds = format!("{:.1}", f.seconds);
+    let line = message(
+        &op_key(f.op, "done"),
+        &[
+            ("blocks", &f.stats.blocks.to_string()),
+            ("items", &f.stats.items.to_string()),
+            ("entities", &f.stats.entities.to_string()),
+            ("seconds", &seconds),
+            ("skipped", &skipped),
+        ],
+    );
+    tell(host, f.to, &line);
+    rollback::done(f.to, f.op, f.ids);
+}
+
+fn previewer(host: &mut dyn ServerHost, source: &CommandSource) -> Option<u128> {
+    match source {
+        CommandSource::Player { player, .. } => Some(player.uuid()),
+        _ => {
+            reply(host, &message("preview-needs-player", &[]));
+            None
+        }
+    }
+}
+
+/// `/co apply`: the caller's preview, made real.
+fn apply(host: &mut dyn ServerHost, source: &CommandSource) {
+    let Some(uuid) = previewer(host, source) else {
+        return;
+    };
+    if rollback::busy() {
+        return reply(host, &message("rollback-busy", &[]));
+    }
+    match rollback::end_preview(host, uuid) {
+        Some((op, plan)) => {
+            if op == Op::Restore && !allowed(host, source, RESTORE) {
+                return reply(host, &message("no-permission", &[]));
+            }
+            begin(host, Asker::Player(uuid), op, plan);
+        }
+        None => reply(host, &message("preview-none", &[])),
+    }
+}
+
+/// `/co cancel`: the caller's preview goes, and the real blocks show again.
+fn cancel(host: &mut dyn ServerHost, source: &CommandSource) {
+    let Some(uuid) = previewer(host, source) else {
+        return;
+    };
+    let key = match rollback::end_preview(host, uuid) {
+        Some(_) => "preview-cancelled",
+        None => "preview-none",
+    };
+    reply(host, &message(key, &[]));
+}
+
+/// `/co undo`: the caller's last rollback restored, or their last restore rolled back.
+fn undo(host: &mut dyn ServerHost, source: &CommandSource) {
+    let to = asker(source);
+    if rollback::busy() {
+        return reply(host, &message("rollback-busy", &[]));
+    }
+    let Some((op, ids)) = rollback::take_done(to) else {
+        return reply(host, &message("undo-none", &[]));
+    };
+    let reverse = op.opposite();
+    let needs = match reverse {
+        Op::Rollback => ROLLBACK,
+        Op::Restore => RESTORE,
+    };
+    if !allowed(host, source, needs) {
+        rollback::done(to, op, ids);
+        return reply(host, &message("no-permission", &[]));
+    }
+    plan(host, to, reverse, false, Selection::Ids(ids));
 }
 
 /// Whether `player` is inspecting.

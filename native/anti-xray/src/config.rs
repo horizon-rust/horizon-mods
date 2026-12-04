@@ -51,7 +51,7 @@ impl Config {
         Self::parse(std::str::from_utf8(&bytes).map_err(|error| error.to_string())?)
     }
 
-    fn parse(source: &str) -> Result<Self, String> {
+    pub(crate) fn parse(source: &str) -> Result<Self, String> {
         let config: Self = toml::from_str(source).map_err(|error| error.to_string())?;
         for dimension in config.dimensions.keys() {
             if !DIMENSIONS.contains(&dimension.as_str()) {
@@ -59,6 +59,14 @@ impl Config {
             }
         }
         Ok(config)
+    }
+
+    /// Whether any protected dimension sets `permission_bypass`: the node then defaults to operators.
+    pub fn bypass_by_default(&self) -> bool {
+        DIMENSIONS
+            .iter()
+            .filter_map(|dimension| self.policy(dimension).ok())
+            .any(|policy| policy.enabled && policy.bypass)
     }
 
     pub fn policy(&self, dimension: &str) -> Result<Policy<'_>, String> {

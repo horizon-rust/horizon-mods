@@ -1,0 +1,752 @@
+//! Staff Tools, a native server mod for dedicated servers: vanish, invsee and endersee, reports,
+//! last positions (ported from the SMP), freeze, staff chat, social spy, staff mode, one
+//! `staff.log` and `/staff purge`.
+//!
+//! The hooks below hand the game's moments to the features: `command.rs` the commands,
+//! `actions.rs` what they do, `invsee*.rs` the inventory menus, `modes.rs` and `staffmode.rs`
+//! staff mode, `freeze.rs` the freeze's rules. A frozen player and a staff member in staff mode
+//! can't touch the world: those hooks are the block "hands off" below.
+
+mod actions;
+mod command;
+mod config;
+mod freeze;
+mod invsee;
+mod invsee_glue;
+mod lastpos;
+mod log;
+mod menu;
+mod messages;
+mod migrate;
+mod modes;
+mod nbt_codec;
+mod perm;
+mod reports;
+mod staffmode;
+mod state;
+mod store;
+mod text;
+mod vanish;
+
+use mod_api::{
+    Flow, Hand, Hooks, HostSide, InteractionResult, LevelSide, ServerHost, ServerTickPhase,
+    TriState,
+};
+
+use crate::lastpos::LastPosition;
+use crate::state::{Actor, Queued, State, message, tell};
+
+#[derive(Default)]
+struct Mod;
+
+const PLAYER: &str = "minecraft:player";
+
+fn cancel(canceled: bool) -> Flow {
+    if canceled {
+        Flow::Cancel
+    } else {
+        Flow::Continue
+    }
+}
+
+/// Frozen, or in staff mode: their hands are off the world.
+fn held(uuid: u128) -> bool {
+    state::with(|s| s.frozen(uuid) || s.in_mode.contains(&uuid)) == Some(true)
+}
+
+fn acting(host: &dyn ServerHost) -> Option<u128> {
+    host.players().acting_player().map(|p| p.uuid())
+}
+
+fn acting_held(host: &dyn ServerHost) -> Flow {
+    cancel(acting(host).is_some_and(held))
+}
+
+fn read_config(host: &dyn ServerHost, name: &str) -> Option<String> {
+    let path = mod_api::ConfigPath::new(&format!("staff_tools/{name}")).ok()?;
+    let bytes = host.config_files().read(&path).ok()?;
+    String::from_utf8(bytes)
+        .map_err(|e| eprintln!("[staff-tools] config/staff_tools/{name}: {e}"))
+        .ok()
+}
+
+fn load(host: &dyn ServerHost) -> State {
+    fn parsed<T: Default>(name: &str, result: Result<T, String>) -> T {
+        result.unwrap_or_else(|e| {
+            eprintln!("[staff-tools] config/staff_tools/{name}: {e}; using the defaults");
+            T::default()
+        })
+    }
+    let config = read_config(host, "staff_tools.toml").map_or_else(Default::default, |text| {
+        parsed(
+            "staff_tools.toml",
+            toml::from_str(&text).map_err(|e| e.to_string()),
+        )
+    });
+    let messages = read_config(host, "messages.toml").map_or_else(Default::default, |text| {
+        parsed("messages.toml", messages::Messages::parse(&text))
+    });
+    let dir = host
+        .instance_dir()
+        .join("horizon-mod-data")
+        .join("staff_tools");
+    State::open(&dir, host.world_dir().as_deref(), config, messages)
+}
+
+#[mod_api::horizon_mod]
+impl Hooks for Mod {
+    fn permission_gather_nodes(&self, event: &mut mod_api::PermissionGatherNodesEvent<'_>) {
+        perm::declare(event.nodes);
+    }
+
+    fn register_node_commands(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::RegisterNodeCommandsEvent<'_>,
+    ) {
+        command::usages(event.commands);
+    }
+
+    fn run_mod_command(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::RunModCommandEvent<'_>,
+    ) -> Flow {
+        cancel(command::run(host, event.source, event.command))
+    }
+
+    /// The mod runs on dedicated servers only.
+    fn server_started(&self, host: &mut dyn ServerHost, event: &mut mod_api::ServerStartedEvent) {
+        state::set(event.dedicated.then(|| load(host)));
+    }
+
+    fn world_lifecycle(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::WorldLifecycleEvent<'_>,
+    ) {
+        if matches!(
+            event.phase,
+            mod_api::WorldPhase::WorldCloseFinal | mod_api::WorldPhase::WorldCloseFailed
+        ) {
+            state::set(None);
+        }
+    }
+
+    fn server_tick(&self, host: &mut dyn ServerHost, event: &mut mod_api::ServerTickEvent<'_>) {
+        if !matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
+            return;
+        }
+        let Some((second, lines, back, restores)) = state::with(|s| {
+            s.ticks += 1;
+            (
+                s.ticks % 20 == 0,
+                std::mem::take(&mut s.outbox),
+                std::mem::take(&mut s.give_back),
+                s.restores.iter().copied().collect::<Vec<_>>(),
+            )
+        }) else {
+            return;
+        };
+        for q in lines {
+            let theirs = q
+                .skip
+                .is_some_and(|name| name.eq_ignore_ascii_case(&state::name_of(host, q.to)));
+            if !theirs && perm::has(host, q.to, q.node) {
+                tell(host, q.to, q.line);
+            }
+        }
+        for (uuid, stack) in back {
+            modes::give(host, uuid, stack);
+        }
+        command::open_menus(host);
+        invsee_glue::tick(host, second);
+        if !second {
+            return;
+        }
+        for uuid in restores {
+            modes::restore(host, uuid);
+        }
+        // The reminders on the action bar, which fades after three seconds.
+        let online: Vec<u128> = host
+            .players()
+            .server_players()
+            .iter()
+            .map(|p| p.uuid())
+            .collect();
+        for uuid in online {
+            let key = state::with(|s| {
+                if s.frozen(uuid) {
+                    Some("frozen-bar")
+                } else {
+                    s.vanished(uuid).then_some("vanish-subtitle")
+                }
+            })
+            .flatten();
+            if let (Some(key), Some(player)) = (key, host.player(uuid)) {
+                let _ = player.action_bar(host, message(key, &[]));
+            }
+        }
+    }
+
+    fn player_logged_in(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerLoggedInEvent<'_>,
+    ) {
+        let (uuid, name) = (event.player, event.name);
+        let Some(player) = host.player(uuid) else {
+            return;
+        };
+        let entity = player.entity().id() as i32;
+        let Some((vanished, frozen)) = state::with(|s| {
+            s.entities.insert(entity, uuid);
+            (s.vanished(uuid), s.frozen(uuid))
+        }) else {
+            return;
+        };
+        if vanished {
+            actions::apply_vanish(host, uuid, true);
+        }
+        modes::restore(host, uuid);
+        if frozen {
+            actions::hold(host, uuid);
+            tell(host, uuid, message("frozen-you", &[]));
+            state::notify(
+                host,
+                perm::FREEZE,
+                Some(uuid),
+                "frozen-joined",
+                &[("player", name)],
+            );
+        }
+        let day = state::with(|s| s.reports.last_day(store::now_ms())).unwrap_or(0);
+        if day > 0 && perm::has(host, uuid, perm::REPORTS) {
+            let line = message("reports-day", &[("count", &day.to_string())]);
+            tell(host, uuid, line);
+        }
+    }
+
+    /// Before they are gone: where they stood, and staff mode ends so their own inventory is
+    /// the one saved.
+    fn player_leaving(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerLeavingEvent<'_>,
+    ) {
+        let (uuid, name) = (event.player, event.name);
+        invsee_glue::left(host, uuid);
+        let back = state::with(|s| {
+            let (mine, others) = std::mem::take(&mut s.give_back)
+                .into_iter()
+                .partition::<Vec<_>, _>(|(u, _)| *u == uuid);
+            s.give_back = others;
+            mine
+        })
+        .unwrap_or_default();
+        for (_, stack) in back {
+            modes::give(host, uuid, stack);
+        }
+        if state::with(|s| s.in_mode.contains(&uuid)) == Some(true) {
+            let actor = Actor::player(host, uuid);
+            modes::leave(host, &actor, uuid, false);
+        }
+        let position = host.player(uuid).and_then(|p| {
+            let [x, y, z] = p.entity().position(host)?;
+            Some(LastPosition {
+                name: name.to_owned(),
+                dimension: p.dimension(host)?.to_string(),
+                x,
+                y,
+                z,
+                at: store::now_ms(),
+            })
+        });
+        let frozen = state::with(|s| {
+            if let (Ok(last), Some(position)) = (&mut s.last, position)
+                && let Err(e) = last.left(uuid, position)
+            {
+                eprintln!("[staff-tools] {e}");
+            }
+            s.frozen(uuid)
+        });
+        if frozen == Some(true) {
+            let args = [("player", name)];
+            state::notify(host, perm::FREEZE, Some(uuid), "frozen-left", &args);
+        }
+    }
+
+    fn player_logged_out(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerLoggedOutEvent<'_>,
+    ) {
+        let uuid = event.player;
+        state::with(|s| {
+            s.entities.retain(|_, u| *u != uuid);
+            s.in_mode.remove(&uuid);
+            s.restores.remove(&uuid);
+            s.kit_used.remove(&uuid);
+            s.report_menus.remove(&uuid);
+        });
+    }
+
+    fn player_respawned(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerRespawnedEvent<'_>,
+    ) {
+        let uuid = event.player;
+        if state::with(|s| s.in_mode.contains(&uuid)) == Some(true) {
+            modes::restock(host, uuid);
+        }
+        if let Some(player) = host.player(uuid) {
+            let entity = player.entity().id() as i32;
+            state::with(|s| {
+                s.entities.retain(|_, u| *u != uuid);
+                s.entities.insert(entity, uuid);
+            });
+        }
+    }
+
+    /// A frozen player's commands, and social spy. Early, so no mod acts on a command a freeze
+    /// refuses; social spy therefore shows what was typed, even if a later mod refuses it.
+    #[listener(priority = 1000)]
+    fn player_command(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerCommandEvent<'_>,
+    ) -> Flow {
+        let (uuid, name, line) = (event.player, event.name, event.command);
+        let refused = state::with(|s| {
+            if s.frozen(uuid) && !freeze::command_allowed(line, &s.config.freeze.allowed_commands) {
+                return Some(s.messages.text("frozen-command", &[]));
+            }
+            if let Some((to, text)) = actions::private_message(line) {
+                let spy = s.messages.text(
+                    "spy-format",
+                    &[("from", name), ("to", to), ("message", text)],
+                );
+                // Not to who sent it. Sent at the tick's end: nobody can be told here.
+                let spies: Vec<u128> = s
+                    .toggles
+                    .socialspy
+                    .iter()
+                    .filter_map(|k| store::parse_uuid(k))
+                    .filter(|&u| u != uuid && s.entities.values().any(|&on| on == u))
+                    .collect();
+                let recipient = to.to_owned();
+                s.outbox.extend(spies.into_iter().map(|u| Queued {
+                    to: u,
+                    node: perm::SOCIALSPY,
+                    skip: Some(recipient.clone()),
+                    line: spy.clone(),
+                }));
+            }
+            None
+        })
+        .flatten();
+        match refused {
+            Some(line) => {
+                event.replies.push(line);
+                Flow::Cancel
+            }
+            None => Flow::Continue,
+        }
+    }
+
+    /// Staff chat left on: the line goes to the staff and nowhere else. Early, before chat
+    /// filters and relays hear it.
+    #[listener(priority = 1000)]
+    fn server_chat(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::ServerChatEvent<'_>,
+    ) -> Flow {
+        let uuid = event.player;
+        let on = state::with(|s| s.toggles.staffchat.contains(&store::uuid_string(uuid)));
+        if on != Some(true) {
+            return Flow::Continue;
+        }
+        // A line meant for the staff never turns public because the permission went.
+        if !perm::has(host, uuid, perm::CHAT) {
+            state::with(|s| {
+                s.toggles.staffchat.remove(&store::uuid_string(uuid));
+                s.save_toggles();
+            });
+            event.replies.push(message("chat-lost", &[]));
+            return Flow::Cancel;
+        }
+        let line = message(
+            "chat-format",
+            &[("player", event.username), ("message", event.raw_text)],
+        );
+        println!(
+            "[staff-tools] {}",
+            state::plain(
+                "chat-format",
+                &[("player", event.username), ("message", event.raw_text)]
+            )
+        );
+        let staff = perm::holders(host, perm::CHAT);
+        state::with(|s| {
+            s.outbox.extend(staff.into_iter().map(|u| Queued {
+                to: u,
+                node: perm::CHAT,
+                skip: None,
+                line: line.clone(),
+            }));
+        });
+        Flow::Cancel
+    }
+
+    // ---- hands off ----
+
+    /// A frozen player stays where they are.
+    fn player_move(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerMoveEvent,
+    ) -> Flow {
+        cancel(
+            freeze::blocks_move(event.from, event.to)
+                && state::with(|s| s.frozen(event.player)) == Some(true),
+        )
+    }
+
+    fn player_toggle_flight(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerToggleFlightEvent<'_>,
+    ) -> Flow {
+        cancel(state::with(|s| s.frozen(event.player)) == Some(true))
+    }
+
+    fn break_block(
+        &self,
+        host: &mut dyn ServerHost,
+        _event: &mut mod_api::BreakBlockEvent<'_>,
+    ) -> Flow {
+        acting_held(host)
+    }
+
+    fn left_click_block(
+        &self,
+        host: &mut dyn ServerHost,
+        _event: &mut mod_api::LeftClickBlockEvent,
+    ) -> Flow {
+        acting_held(host)
+    }
+
+    fn right_click_block(
+        &self,
+        host: HostSide,
+        event: &mut mod_api::RightClickBlockEvent<'_>,
+    ) -> Flow {
+        let HostSide::Server(host) = host else {
+            return Flow::Continue;
+        };
+        let uuid = event.click.player;
+        if !held(uuid) {
+            return Flow::Continue;
+        }
+        if state::with(|s| s.in_mode.contains(&uuid)) == Some(true)
+            && let Some(tool) = event.click.stack.and_then(modes::tool_of)
+        {
+            modes::use_tool(host, uuid, tool, None);
+        }
+        *event.cancellation_result = InteractionResult::Fail;
+        Flow::Cancel
+    }
+
+    fn use_item_on_block(
+        &self,
+        host: HostSide,
+        event: &mut mod_api::UseItemOnBlockEvent<'_>,
+    ) -> Flow {
+        if !matches!(host, HostSide::Server(_)) || !held(event.click.player) {
+            return Flow::Continue;
+        }
+        *event.cancellation_result = InteractionResult::Fail;
+        Flow::Cancel
+    }
+
+    fn right_click_item(
+        &self,
+        host: HostSide,
+        event: &mut mod_api::RightClickItemEvent<'_>,
+    ) -> Flow {
+        let HostSide::Server(host) = host else {
+            return Flow::Continue;
+        };
+        let uuid = event.click.player;
+        if !held(uuid) {
+            return Flow::Continue;
+        }
+        if state::with(|s| s.in_mode.contains(&uuid)) == Some(true)
+            && let Some(tool) = modes::tool_of(event.click.stack)
+        {
+            modes::use_tool(host, uuid, tool, None);
+        }
+        *event.cancellation_result = InteractionResult::Fail;
+        Flow::Cancel
+    }
+
+    fn entity_interact(
+        &self,
+        host: HostSide,
+        event: &mut mod_api::EntityInteractEvent<'_>,
+    ) -> Option<InteractionResult> {
+        let HostSide::Server(host) = host else {
+            return None;
+        };
+        let uuid = acting(host).filter(|&u| held(u))?;
+        if state::with(|s| s.in_mode.contains(&uuid)) == Some(true)
+            && event.hand == Hand::Main
+            && let Some(tool) = event.stack.and_then(modes::tool_of)
+        {
+            let target = (event.kind == PLAYER)
+                .then(|| state::with(|s| s.entities.get(&event.entity).copied()).flatten())
+                .flatten();
+            modes::use_tool(host, uuid, tool, target);
+        }
+        Some(InteractionResult::Fail)
+    }
+
+    /// A click on a point of an entity (an armor stand's slots). A player is left to
+    /// `entity_interact`, which knows the hand.
+    fn entity_interact_specific(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::EntityInteractSpecificEvent<'_>,
+    ) -> Flow {
+        cancel(event.kind != PLAYER && acting(host).is_some_and(held))
+    }
+
+    fn attack_entity(
+        &self,
+        host: &mut dyn ServerHost,
+        _event: &mut mod_api::AttackEntityEvent<'_>,
+    ) -> Flow {
+        acting_held(host)
+    }
+
+    fn armor_stand_manipulate(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::ArmorStandManipulateEvent<'_>,
+    ) -> Flow {
+        cancel(held(event.player))
+    }
+
+    fn bucket_empty(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::BucketEmptyEvent<'_>,
+    ) -> Flow {
+        cancel(held(event.player))
+    }
+
+    fn fill_bucket(
+        &self,
+        host: &mut dyn ServerHost,
+        _event: &mut mod_api::FillBucketEvent<'_>,
+    ) -> Flow {
+        acting_held(host)
+    }
+
+    fn player_edit_book(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerEditBookEvent<'_>,
+    ) -> Flow {
+        cancel(held(event.player))
+    }
+
+    /// Nothing moves in their inventory or a container's. A mod's menu (`/invsee`) isn't asked.
+    fn container_click(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::ContainerClickEvent<'_>,
+    ) -> Flow {
+        cancel(held(event.player))
+    }
+
+    fn creative_slot(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::CreativeSlotEvent<'_>,
+    ) -> Flow {
+        cancel(held(event.player))
+    }
+
+    fn player_swap_hands(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerSwapHandsEvent<'_>,
+    ) -> Flow {
+        cancel(held(event.player))
+    }
+
+    fn player_pick_item(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerPickItemEvent<'_>,
+    ) -> Flow {
+        cancel(held(event.player))
+    }
+
+    fn inventory_block_start(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::InventoryBlockStartEvent<'_>,
+    ) -> Flow {
+        cancel(held(event.player))
+    }
+
+    fn item_picked_up(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::ItemPickedUpEvent<'_>,
+    ) {
+        if held(event.player) {
+            *event.can_pickup = TriState::False;
+        }
+    }
+
+    /// A cancelled toss would destroy the stack, which has left the inventory already: it is
+    /// handed back at the tick's end.
+    fn item_toss(&self, host: &mut dyn ServerHost, event: &mut mod_api::ItemTossEvent) -> Flow {
+        let uuid = event.player;
+        if state::with(|s| s.dropping) == Some(true) || !held(uuid) {
+            return Flow::Continue;
+        }
+        let Some(stack) = event.item.stack(host) else {
+            return Flow::Continue;
+        };
+        state::with(|s| s.give_back.push((uuid, stack)));
+        Flow::Cancel
+    }
+
+    /// A staff member's kit doesn't drop when they die.
+    fn living_drops(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::LivingDropsEvent<'_>,
+    ) -> Flow {
+        if let Some(uuid) = event.player
+            && state::with(|s| s.in_mode.contains(&uuid)) == Some(true)
+        {
+            event.drops.retain(|d| modes::tool_of(&d.stack).is_none());
+        }
+        Flow::Continue
+    }
+
+    /// Frozen players and staff in staff mode take no damage; `/kill` and the void still do.
+    fn entity_invulnerability_check(
+        &self,
+        _level: LevelSide,
+        event: &mut mod_api::EntityInvulnerabilityCheckEvent<'_>,
+    ) {
+        if matches!(
+            event.source.damage_type,
+            "minecraft:generic_kill" | "minecraft:out_of_world"
+        ) {
+            return;
+        }
+        let protected = state::with(|s| {
+            s.entities.get(&event.entity).is_some_and(|&u| {
+                s.in_mode.contains(&u) || (s.config.freeze.invulnerable && s.frozen(u))
+            })
+        });
+        if protected == Some(true) {
+            event.invulnerable = true;
+        }
+    }
+
+    fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuClickedEvent) {
+        if !invsee_glue::clicked(host, event.uuid, event.window, event.slot, event.mode) {
+            menu::clicked(host, event.uuid, event.window, event.slot);
+        }
+    }
+
+    fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuClosedEvent) {
+        if !invsee_glue::closed(host, event.uuid, event.window) {
+            menu::closed(event.uuid, event.window);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::freeze::Frozen;
+    use mod_api::testing::FakeHost;
+
+    fn start(dir: &std::path::Path) {
+        state::set(Some(State::open(
+            dir,
+            None,
+            Default::default(),
+            Default::default(),
+        )));
+    }
+
+    /// Whether the mod lets the player walk, run `command` and click in their inventory.
+    fn lets(host: &mut FakeHost, player: u128, command: &str) -> [bool; 3] {
+        let mut moved = mod_api::PlayerMoveEvent {
+            player,
+            from: [0.0, 64.0, 0.0],
+            from_rotation: [0.0; 2],
+            to: [0.5, 64.0, 0.0],
+            to_rotation: [0.0; 2],
+            cancelled: false,
+        };
+        let mut replies = Vec::new();
+        let mut ran = mod_api::PlayerCommandEvent {
+            player,
+            name: "Steve",
+            command,
+            replies: &mut replies,
+            cancelled: false,
+        };
+        let mut clicked = mod_api::ContainerClickEvent {
+            player,
+            window: 0,
+            slot: 36,
+            button: 0,
+            mode: 0,
+            carried: None,
+            clicked: None,
+            cancelled: false,
+        };
+        [
+            Mod.player_move(host, &mut moved) == Flow::Continue,
+            Mod.player_command(host, &mut ran) == Flow::Continue,
+            Mod.container_click(host, &mut clicked) == Flow::Continue,
+        ]
+    }
+
+    #[test]
+    fn a_freeze_holds_over_a_restart_until_unfreeze() {
+        let dir = store::scratch("freeze");
+        let mut host = FakeHost::new();
+        start(&dir);
+        state::with(|s| {
+            let entry = Frozen {
+                name: "Steve".into(),
+                ..Frozen::default()
+            };
+            s.freeze.as_mut().unwrap().freeze(2, entry).unwrap()
+        });
+        // The server restarts.
+        start(&dir);
+        assert_eq!(lets(&mut host, 2, "home"), [false; 3]);
+        assert_eq!(lets(&mut host, 2, "msg Alex why?"), [false, true, false]);
+        assert_eq!(lets(&mut host, 3, "home"), [true; 3], "nobody else");
+        state::with(|s| s.freeze.as_mut().unwrap().unfreeze(2).unwrap());
+        start(&dir);
+        assert_eq!(lets(&mut host, 2, "home"), [true; 3]);
+        state::set(None);
+    }
+}

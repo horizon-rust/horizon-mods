@@ -107,8 +107,12 @@ fn above(actor: i64, target: i64) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn rank_protection_needs_a_rank_above_the_targets() {
-        assert!(super::above(20, 10));
-        assert!(!super::above(10, 10) && !super::above(0, 0) && !super::above(3, 4));
+    fn rank_protection_needs_a_rank_strictly_above_the_targets() {
+        // Weights from `permissions`: a roleless level-3 operator (30) on a plain player (0).
+        assert!(super::above(30, 0));
+        // A Mod (20) on a roleless level-4 operator (40).
+        assert!(!super::above(20, 40));
+        // Equal weights, two plain players included.
+        assert!(!super::above(20, 20) && !super::above(0, 0));
     }
 }

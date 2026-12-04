@@ -22,9 +22,10 @@ with operator levels, and with a permission handler such as `permissions` when o
 
 Social spy shows what a player typed, even when another mod (a mute) then refuses it.
 
-**Rank protection.** You can't freeze, unfreeze, invsee, endersee or purge a player whose rank isn't below yours.
-With a permission handler that has `permissions.weight`, the rank is that weight (an operator with no role weighs
-0). Without one, it is the operator level. The console, command blocks, functions and level-4 operators pass.
+**Rank protection.** You can freeze, unfreeze, invsee, endersee or purge only a player whose rank is strictly below
+yours. With the `permissions` mod, the rank is `permissions.weight`: the highest weight of the player's roles, or,
+with no role, their operator level x 10. Without it, the rank is the operator level. The console, command blocks,
+functions and level-4 operators pass.
 
 ## Freeze
 

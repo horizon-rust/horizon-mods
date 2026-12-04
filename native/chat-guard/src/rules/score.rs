@@ -167,6 +167,15 @@ impl Levels {
             .any(|((who, _), level)| *who == player && level.muted_until > now)
     }
 
+    /// A mute `strike` gave that was never carried out (nothing to mute with, or the command
+    /// failed): the player isn't muted, and the window runs from `now`.
+    pub fn not_muted(&mut self, player: u128, category: Category, window_minutes: u32, now: i64) {
+        if let Some(level) = self.0.get_mut(&(player, category)) {
+            level.muted_until = 0;
+            level.counts_until = now.saturating_add(i64::from(window_minutes) * MINUTE);
+        }
+    }
+
     /// Forgets a player's levels, as when an operator lifts their mute.
     pub fn forget(&mut self, player: u128) {
         self.0.retain(|(who, _), _| *who != player);
@@ -215,6 +224,23 @@ mod tests {
         assert!(levels.muted(2, NOW + 14 * MINUTE));
         levels.forget(2);
         assert_eq!(words(&mut levels, 2, NOW + 14 * MINUTE).level, 1);
+    }
+
+    #[test]
+    fn a_mute_never_carried_out_leaves_the_player_unmuted_and_counting() {
+        let mut levels = Levels::default();
+        words(&mut levels, 3, NOW);
+        let second = NOW + MINUTE;
+        assert!(words(&mut levels, 3, second).mute_until.is_some());
+        assert!(levels.muted(3, second + MINUTE));
+        levels.not_muted(3, Category::Words, 10, second);
+        assert!(!levels.muted(3, second + MINUTE));
+        // The next hit, 8 minutes on (the mute would still run), is within the window: the ban.
+        assert!(
+            words(&mut levels, 3, second + 8 * MINUTE)
+                .ban_until
+                .is_some()
+        );
     }
 
     #[test]

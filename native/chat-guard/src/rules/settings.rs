@@ -149,9 +149,10 @@ section!(
 );
 
 section!(Staff {
-    /// Operators of this level skip every check but the words.
+    /// The operator level that holds `chat-guard.bypass` by default: it skips every check but
+    /// the words. Read when the server starts (the node's default can't change while it runs);
+    /// a role can grant the node to anyone.
     bypass_level: u8 = 2,
-    alert_level: u8 = 2,
 });
 
 /// A command that carries a message, and how many arguments come before it.

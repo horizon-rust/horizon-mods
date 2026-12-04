@@ -89,8 +89,9 @@ ban_hours = 24
 alert = 1
 
 [staff]
-bypass_level = 2 # operators of this level skip everything but the words
-alert_level = 2  # who reads the alerts
+# The operator level that holds the node chat-guard.bypass by default: it skips everything but the
+# words. Read at the server's start; a role (permissions mod) can grant the node to anyone.
+bypass_level = 2
 
 [commands] # the commands that carry a message, and the arguments before it
 messages = [

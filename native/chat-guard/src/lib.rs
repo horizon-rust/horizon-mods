@@ -3,9 +3,11 @@
 //! warnings, mutes and temporary bans. It takes over from Horizon's built-in chat filter; mutes and
 //! bans are the server's own. The checks themselves are in `rules`.
 mod command;
+mod escalate;
 mod ignore;
 mod log;
 mod messages;
+mod perm;
 mod rules;
 
 use std::{
@@ -17,10 +19,11 @@ use std::{
 
 use mod_api::{
     AnvilUpdateEvent, ChatRecipientEvent, Command, CommandArgumentValue, CommandSource,
-    ConfigFileError, ConfigPath, ConsoleLevel, Flow, Hooks, HostSide, PlayerCommandEvent,
-    PlayerEditBookTextEvent, PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerLoginEvent,
-    RegisterCommandsEvent, RunModCommandEvent, ServerChatEvent, ServerHost, ServerStartedEvent,
-    ServerTickEvent, ServerTickPhase, SignChangedEvent, Text,
+    ConfigFileError, ConfigPath, ConsoleLevel, Flow, Hooks, HostSide, PermissionGatherNodesEvent,
+    PlayerCommandEvent, PlayerEditBookTextEvent, PlayerLoggedInEvent, PlayerLoggedOutEvent,
+    PlayerLoginEvent, RegisterCommandsEvent, RegisterNodeCommandsEvent, RunModCommandEvent,
+    ServerChatEvent, ServerHost, ServerStartedEvent, ServerTickEvent, ServerTickPhase,
+    SignChangedEvent, Text,
 };
 
 use mod_api::text::TextStyle;
@@ -173,9 +176,10 @@ impl Guard {
         Ok(verdicts)
     }
 
-    /// Counts a refusal, logs it and queues the staff alert. `muted` says whether the player is
-    /// muted right now: a running mute of ours that is gone was lifted by an operator, who gives
-    /// the player a clean start.
+    /// Counts a refusal, logs it and queues the staff alert. A chat line or message command from a
+    /// player whose mute of ours should still run got past the punishments mod, which drops a
+    /// muted player's lines before this mod hears them: an operator lifted the mute and gives the
+    /// player a clean start. (A sign, a book or an anvil name is no line a mute stops: it counts.)
     #[allow(clippy::too_many_arguments)]
     fn refuse(
         &mut self,
@@ -185,11 +189,10 @@ impl Guard {
         reason: Reason,
         score: u32,
         text: &str,
-        muted: bool,
     ) -> (Option<Hit>, Option<String>) {
         let at = now();
         let hit = reason.category().filter(|_| score > 0).map(|category| {
-            if !muted && self.levels.muted(player, at) {
+            if matches!(place, Place::Chat | Place::Command) && self.levels.muted(player, at) {
                 self.levels.forget(player);
             }
             let ladder = match category {
@@ -274,11 +277,19 @@ impl ChatGuard {
         }
         let lists = Lists::new(default_list, &extra);
         let on = settings.enabled.0;
-        let summary = if on {
+        let mut summary = if on {
             format!("on, {} listed words", lists.words())
         } else {
             "off (enabled = false)".to_owned()
         };
+        // The node's default level is fixed when the server starts.
+        if settings.staff.bypass_level != perm::declared_bypass_level() {
+            summary.push_str(&format!(
+                "; staff.bypass_level {} takes effect at the next start (chat-guard.bypass is at level {})",
+                settings.staff.bypass_level,
+                perm::declared_bypass_level()
+            ));
+        }
         self.start(host, settings, lists, directory);
         Ok(summary)
     }
@@ -318,13 +329,11 @@ impl ChatGuard {
 
     /// Notes whether the player's operator level puts them above the checks.
     fn refresh_staff(&self, host: &mut dyn ServerHost, player: u128) {
-        let level = host.player(player).and_then(|p| p.permission_level(&*host));
-        if let Some(level) = level {
-            self.with(|g| {
-                let staff = level >= g.state.settings.staff.bypass_level;
-                g.state.set_staff(player, staff);
-            });
+        if self.with(|_| ()).is_none() {
+            return;
         }
+        let staff = perm::has(host, player, perm::BYPASS);
+        self.with(|g| g.state.set_staff(player, staff));
     }
 
     /// Checks a player's texts. `Ok` holds each one's verdict (none a block); `Err` is a refusal,
@@ -341,16 +350,10 @@ impl ChatGuard {
         joined: &str,
     ) -> Result<Vec<Verdict>, Option<String>> {
         self.refresh_staff(host, player);
-        let muted = host.player(player).is_some_and(|p| p.muted(&*host));
-        // The server checks a mute as it reads a chat packet, and asks the mods later: lines it
-        // had already read when a mute began still get here. Drop them, without another hit.
-        if muted && matches!(place, Place::Chat | Place::Command) && self.with(|_| ()).is_some() {
-            return Err(None);
-        }
         let Some(checked) = self.with(|g| {
             g.check(player, name, place, texts)
                 .map_err(|(reason, score)| {
-                    let (hit, failed) = g.refuse(player, name, place, reason, score, joined, muted);
+                    let (hit, failed) = g.refuse(player, name, place, reason, score, joined);
                     (reason, hit, failed)
                 })
         }) else {
@@ -360,13 +363,12 @@ impl ChatGuard {
             if let Some(failed) = failed {
                 console(host, ConsoleLevel::Warn, &format!("cannot log: {failed}"));
             }
-            self.punish(host, player, name, place, reason, hit, muted)
+            self.punish(host, player, name, place, reason, hit)
         })
     }
 
     /// Carries out what a hit leads to. Returns the line to give the sender: none when a mute or a
     /// ban already tells them.
-    #[allow(clippy::too_many_arguments)]
     fn punish(
         &self,
         host: &mut dyn ServerHost,
@@ -375,7 +377,6 @@ impl ChatGuard {
         place: Place,
         reason: Reason,
         hit: Option<Hit>,
-        muted: bool,
     ) -> Option<String> {
         let Some(Hit { category, penalty }) = hit else {
             return Some(messages::refused(place, reason, false));
@@ -391,30 +392,72 @@ impl ChatGuard {
                 &format!("{what} {name} ({}, hit {})", reason.name(), penalty.level),
             );
         };
-        let failed = |host: &mut dyn ServerHost, what: &str| {
+        let failed = |host: &mut dyn ServerHost, what: &str, why: &str| {
             console(
                 host,
                 ConsoleLevel::Warn,
-                &format!("could not {what} {name} ({})", reason.name()),
+                &format!("could not {what} {name} ({}): {why}", reason.name()),
             );
         };
+        // Asked once a hit, and only when it leads to a mute or a ban.
+        let punishments = (penalty.mute_until.is_some() || penalty.ban_until.is_some())
+            && escalate::plain_name(name)
+            && escalate::punishments_installed(host);
+        let at = now();
         if let Some(until) = penalty.ban_until {
-            if handle.ban_until(host, until, messages::ban(category)) {
+            let reason_text = messages::ban(category);
+            let mut why = None;
+            if punishments {
+                match escalate::run(host, &escalate::ban_line(name, at, until, reason_text)) {
+                    Ok(()) => {
+                        done(host, "banned");
+                        return None;
+                    }
+                    Err(error) => why = Some(error),
+                }
+            }
+            // Without the punishments mod (or when its command refused) the server's own
+            // temporary ban.
+            if handle.ban_until(host, until, reason_text) {
                 done(host, "banned");
                 return None;
             }
-            failed(host, "ban");
+            failed(
+                host,
+                "ban",
+                why.as_deref().unwrap_or("the server refused it"),
+            );
             let _ = handle.disconnect(host, red(refused));
             return None;
         }
         let mut told = false;
         if let Some(until) = penalty.mute_until {
-            if handle.mute_until(host, until, messages::punishment(category)) {
-                // A mute already running says nothing again.
-                told = !muted;
-                done(host, "muted");
+            let muted = if punishments {
+                let line = escalate::mute_line(name, at, until, messages::punishment(category));
+                escalate::run(host, &line)
             } else {
-                failed(host, "mute");
+                // The engine has no mutes of its own: nothing to mute with.
+                Err("the punishments mod isn't installed, so there is no mute".to_owned())
+            };
+            match muted {
+                // The mod's own notice tells the player they are muted.
+                Ok(()) => {
+                    told = true;
+                    done(host, "muted");
+                }
+                Err(error) => {
+                    if punishments {
+                        failed(host, "mute", &error);
+                    }
+                    self.with(|g| {
+                        let window = match category {
+                            Category::Words => g.state.settings.punish.words.window_minutes,
+                            Category::Spam => g.state.settings.punish.spam.window_minutes,
+                            Category::Ads => g.state.settings.punish.ads.window_minutes,
+                        };
+                        g.levels.not_muted(player, category, window, at);
+                    });
+                }
             }
         }
         if penalty.kick {
@@ -425,25 +468,20 @@ impl ChatGuard {
                 done(host, "kicked");
                 return None;
             }
-            failed(host, "kick");
+            failed(host, "kick", "the server refused it");
         }
         (!told).then_some(refused)
     }
 
     fn send_alerts(&self, host: &mut dyn ServerHost) {
-        let Some((alerts, level)) = self.with(|g| {
-            (
-                std::mem::take(&mut g.alerts),
-                g.state.settings.staff.alert_level,
-            )
-        }) else {
+        let Some(alerts) = self.with(|g| std::mem::take(&mut g.alerts)) else {
             return;
         };
         if alerts.is_empty() {
             return;
         }
         for player in host.players().server_players() {
-            if player.permission_level(&*host).is_some_and(|l| l >= level) {
+            if perm::has(host, player.uuid(), perm::ALERTS) {
                 for alert in &alerts {
                     let _ = player.tell(host, coloured(format!("[Chat Guard] {alert}"), "yellow"));
                 }
@@ -556,7 +594,6 @@ impl Hooks for ChatGuard {
                 // A refused name is no hit: the player never got in.
                 0,
                 event.name,
-                false,
             );
             Some((reason, failed))
         });
@@ -585,6 +622,9 @@ impl Hooks for ChatGuard {
         });
     }
 
+    /// After the punishments mod, which drops a muted player's lines: this mod hears only what
+    /// is let through.
+    #[listener(priority = -100)]
     fn server_chat(&self, host: &mut dyn ServerHost, event: &mut ServerChatEvent<'_>) -> Flow {
         let raw = event.raw_text;
         match self.hear(host, event.player, event.username, Place::Chat, &[raw], raw) {
@@ -601,6 +641,8 @@ impl Hooks for ChatGuard {
         }
     }
 
+    /// After the punishments mod, which refuses a muted player's messages.
+    #[listener(priority = -100)]
     fn player_command(
         &self,
         host: &mut dyn ServerHost,
@@ -613,6 +655,7 @@ impl Hooks for ChatGuard {
         else {
             return Flow::Continue;
         };
+        self.refresh_staff(host, event.player);
         // A whisper to someone who ignores the sender is theirs not to get. A target that is no
         // account name (a selector, a UUID, a nickname) may reach anyone: while someone on
         // ignores the sender, it is refused.
@@ -747,10 +790,7 @@ impl Hooks for ChatGuard {
             let failed = g
                 .anvil
                 .insert(player)
-                .then(|| {
-                    g.refuse(player, &name, Place::Anvil, reason, 0, &typed, false)
-                        .1
-                })
+                .then(|| g.refuse(player, &name, Place::Anvil, reason, 0, &typed).1)
                 .flatten();
             Some((reason, failed))
         });
@@ -807,15 +847,24 @@ impl Hooks for ChatGuard {
         }
     }
 
-    fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
-        for usage in [
-            "slowmode <seconds:integer>",
-            "chatlock",
-            "clearchat",
-            "chatguard reload",
-        ] {
-            event.commands.push(Command::op(usage, 3));
+    fn permission_gather_nodes(&self, event: &mut PermissionGatherNodesEvent<'_>) {
+        perm::declare(event.nodes);
+    }
+
+    /// Each staff command behind its node, at the node's default level for the built-in handler.
+    fn register_node_commands(
+        &self,
+        _: &mut dyn ServerHost,
+        event: &mut RegisterNodeCommandsEvent<'_>,
+    ) {
+        for (node, usage) in command::STAFF {
+            event
+                .commands
+                .push(Command::op(usage, perm::level(node)).with_node(&perm::node(node)));
         }
+    }
+
+    fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
         event.commands.push(Command::new("ignore [player:player]"));
         event.commands.push(Command::new("unignore <player:word>"));
     }
@@ -828,6 +877,16 @@ impl Hooks for ChatGuard {
         let Some(literal) = event.command.literals.first() else {
             return Flow::Continue;
         };
+        // The server gates these by their nodes already; the console and a handler that failed
+        // are checked here too.
+        if let Some(node) = command::node_of(literal)
+            && !perm::allowed(host, event.source, node)
+        {
+            let _ = host
+                .commands()
+                .feedback(red("You don't have permission to do that."));
+            return Flow::Cancel;
+        }
         let reply = match literal.as_str() {
             "chatguard" => match self.configure(host) {
                 Ok(summary) => format!("Chat Guard reloaded: {summary}"),

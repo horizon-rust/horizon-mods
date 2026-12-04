@@ -1,4 +1,5 @@
 //! The message of a typed command (`player_command` gives the line without its slash).
+use crate::perm;
 use crate::rules::settings::MessageCommand;
 
 /// A command that carries a message.
@@ -7,6 +8,25 @@ pub struct Message<'a> {
     /// The first argument before the message: `/msg`'s target.
     pub target: Option<&'a str>,
     pub text: &'a str,
+}
+
+/// The staff commands and the node that gates each; `/ignore` and `/unignore` are open to everyone.
+pub const STAFF: [(&str, &str); 4] = [
+    (perm::SLOWMODE, "slowmode <seconds:integer>"),
+    (perm::CHATLOCK, "chatlock"),
+    (perm::CLEARCHAT, "clearchat"),
+    (perm::RELOAD, "chatguard reload"),
+];
+
+/// The node a command's first word needs; none for one open to everyone.
+pub fn node_of(literal: &str) -> Option<&'static str> {
+    Some(match literal {
+        "slowmode" => perm::SLOWMODE,
+        "chatlock" => perm::CHATLOCK,
+        "clearchat" => perm::CLEARCHAT,
+        "chatguard" => perm::RELOAD,
+        _ => return None,
+    })
 }
 
 /// The first argument of `text` and the rest: a selector keeps its bracketed options, quotes

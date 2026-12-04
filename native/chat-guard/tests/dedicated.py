@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Run Chat Guard on a real dedicated server, with bare protocol clients (offline mode, a flat world).
 
-    python3 tests/dedicated.py --engine HORIZON --binary OUT/horizon-engine --resources RESOURCES --out RUNS
+    python3 tests/dedicated.py --engine HORIZON --binary OUT/horizon-engine --resources RESOURCES --out RUNS \
+        [--binary-without-punishments OUT2/horizon-engine [--without-env NAME=VALUE ...]]
 
 HORIZON is the checkout the engine was built from (its tools/ drive the server and the wire), OUT the
-native server export. Everything runs in fresh folders under RUNS. The slurs the run types are the point
-of the test; they are never printed.
+native server export of chat-guard, permissions and punishments. Everything runs in fresh folders under
+RUNS. The slurs the run types are the point of the test; they are never printed.
+
+The mutes and bans are the punishments mod's: a hit's escalation runs its commands from inside the
+`server_chat` hook. The last part starts the export OUT2, one without the punishments mod, to see the
+server's own temporary ban stand in (there are no mutes then); `--without-env` sets variables for that
+run only.
 """
 import argparse
 import json
@@ -218,8 +224,9 @@ def client_type(engine):
 
 
 class Run:
-    def __init__(self, args, folder):
+    def __init__(self, args, folder, binary=None, env=()):
         self.args, self.folder = args, folder
+        self.binary, self.extra_env = binary or args.binary, dict(env)
         self.client = client_type(args.engine)
         import lab
         from server_bench import DONE, Server
@@ -232,15 +239,15 @@ class Run:
             'level-seed': 1, 'level-type': 'minecraft:flat', 'generate-structures': 'false', 'gamemode': 'creative',
             'force-gamemode': 'true', 'spawn-protection': 0, 'view-distance': 4, 'simulation-distance': 4,
             'spawn-monsters': 'false', 'pause-when-empty-seconds': -1, 'enforce-secure-profile': 'false',
-            'difficulty': 'peaceful',
+            'difficulty': 'peaceful', 'permission-handler': 'permissions',
         }
         (folder / 'server.properties').write_text(''.join(f'{k}={v}\n' for k, v in properties.items()))
         (folder / 'server.toml').write_text('[anticheat]\nenabled = false\n')
         (folder / 'eula.txt').write_text('eula=true\n')
         (folder / 'config').mkdir()
-        (folder / 'ops.json').write_text(json.dumps([{
-            'uuid': str(lab.offline_uuid('Operator')), 'name': 'Operator', 'level': 4,
-            'bypassesPlayerLimit': False}]))
+        (folder / 'ops.json').write_text(json.dumps([
+            {'uuid': str(lab.offline_uuid(name)), 'name': name, 'level': level, 'bypassesPlayerLimit': False}
+            for name, level in (('Operator', 4), ('Moddy', 2), ('Lowly', 1))]))
 
     def start(self, log):
         env = os.environ.copy()
@@ -249,7 +256,8 @@ class Run:
             env[variable] = tempfile.mkdtemp(dir=self.folder, prefix=variable.lower() + '-')
         env['HORIZON_NO_AUDIO'] = '1'
         env['HORIZON_TELEMETRY_URL'] = 'off'
-        self.server = self.Server([self.args.binary, '--game-dir', self.folder, '--resources', self.args.resources,
+        env.update(self.extra_env)
+        self.server = self.Server([self.binary, '--game-dir', self.folder, '--resources', self.args.resources,
                                    '--dedicated', '--nogui'], self.folder, self.folder / log, env)
         self.server.wait_for(self.DONE, 300)
 
@@ -317,6 +325,9 @@ def scenario(game):
     check("can't join with this name" in str(refused.failure), 'a name holding a slur is refused at login')
 
     operator, bob = game.join('Operator'), game.join('Bob')
+    # A role holds nodes; an operator of level 2 holds the bypass by default and not the alerts (level 3).
+    helper, moddy = game.join('Helper'), game.join('Moddy')
+    game.console('perm user Helper parent add helper', r'Helper')
     alice = game.join('Alice')
     mark = alice.mark()
     alice.say('too early')
@@ -330,28 +341,32 @@ def scenario(game):
     check(True, 'ordinary chat reaches the others')
     pause()
     mine, theirs, staff = alice.mark(), bob.mark(), operator.mark()
+    helped, moddied = helper.mark(), moddy.mark()
     alice.say(f'you {SLUR}')
     shown(alice, mine, "That message wasn't sent: slurs aren't allowed here. This is a warning.")
     pause(2)
     check(bob.not_heard(SLUR, theirs), 'the slur in chat reaches nobody')
     mine, theirs = alice.mark(), bob.mark()
     alice.command(f'msg Bob you {SLUR}')
-    shown(alice, mine, "You're muted for")
+    shown(alice, mine, 'You were muted')
     shown(operator, staff, '[Chat Guard]')
+    shown(helper, helped, '[Chat Guard]')
+    check(not any('[Chat Guard]' in line for line in moddy.system_lines(moddied)),
+          'chat-guard.alerts: a role and level 4 hear the alert, level 2 does not')
     pause(2)
     check(bob.not_heard(SLUR, theirs), 'the slur in /msg reaches nobody')
     check(not any("wasn't sent" in line for line in alice.system_lines(mine)),
           'the mute is the only notice: no second one')
     mine, theirs = alice.mark(), bob.mark()
     alice.say('hello again')
-    shown(alice, mine, "You're muted for")
+    shown(alice, mine, 'You are muted')
     alice.command('msg Bob are you there')
     pause(2)
     check(bob.not_heard('hello again', theirs) and bob.not_heard('are you there', theirs),
           'a muted player reaches nobody, by chat or /msg')
-    listed = game.console('mutelist', r'Alice was muted by')
+    listed = game.console('mutelist', r'Alice by ')
     print(f'    /mutelist: {listed}')
-    check('chat_guard' in listed and 'slurs' in listed, "the mute is in /mutelist, by chat_guard, with its reason")
+    check('Chat Guard' in listed and 'Slurs' in listed, "the mute is the punishments mod's, with Chat Guard's reason")
 
     print('== a spam burst is refused, then mutes')
     carol = game.join('Carol')
@@ -363,13 +378,13 @@ def scenario(game):
     for line in lines:
         carol.say(line)
     shown(carol, mine, 'slow down')
-    shown(carol, mine, "You're muted for")
+    shown(carol, mine, 'You were muted')
     pause(2)
     got = [line for line in lines if not bob.not_heard(line, theirs)]
     check(5 <= len(got) <= 6, f'of 12 messages at once {len(got)} were sent')
-    listed = game.console('mutelist', r'Carol was muted by')
+    listed = game.console('mutelist', r'Carol by ')
     print(f'    /mutelist: {listed}')
-    check('spamming' in listed, 'the spam burst muted Carol for spamming')
+    check('Spamming' in listed, 'the spam burst muted Carol for spamming')
 
     print('== a sign, a book and the temporary ban')
     dave = game.join('Dave')
@@ -396,7 +411,7 @@ def scenario(game):
     check('my shop' in text and 'open daily' in text, 'a clean sign is written')
     mark = dave.mark()
     dave.book(1, ['a page', f'about {SLUR}'], 'Diary')
-    shown(dave, mark, "You're muted for")
+    shown(dave, mark, 'You were muted')
     held = game.console('data get entity Dave Inventory', 'has the following entity data')
     check('writable_book' in held and 'written_book' not in held, 'the refused book stays unsigned (2nd hit: muted)')
     mark = dave.mark()
@@ -410,7 +425,10 @@ def scenario(game):
     ban = next(b for b in bans if b['name'] == 'Dave')
     print(f"    banned-players.json: source {ban['source']}, reason {ban['reason']}, "
           f"{ban['created']} -> {ban['expires']}")
-    check(ban['source'] == 'chat_guard' and ban['expires'] != 'forever', 'the 3rd hit bans Dave for a day')
+    check('Chat Guard' in ban['reason'] and ban['expires'] != 'forever', 'the 3rd hit bans Dave for a day')
+    history = game.console('history Dave', r'#\d+')
+    print(f'    /history: {history}')
+    check('Chat Guard' in history, "the ban is in the punishments mod's history")
 
     print('== an anvil name: refused, never a hit')
     erin = game.join('Erin')
@@ -449,10 +467,11 @@ def scenario(game):
     (game.folder / 'config/chat_guard').mkdir()
     (game.folder / 'config/chat_guard/soft.txt').write_text('=heck\n')
     (game.folder / 'config/chat_guard.toml').write_text(
-        '[join]\nlinks_seconds = 0\n'
+        '[join]\nlinks_seconds = 0\n[staff]\nbypass_level = 1\n'
         '[words]\nlists = [{ file = "config/chat_guard/soft.txt", action = "censor" }]\n')
     reply = game.console('chatguard reload', 'Chat Guard reloaded')
     print(f'    {reply}')
+    check('takes effect at the next start' in reply, "a changed staff.bypass_level waits for a restart: the node's default is fixed")
     pause()
     mine, theirs = erin.mark(), bob.mark()
     erin.say('join play (dot) example (dot) com')
@@ -499,21 +518,79 @@ def scenario(game):
     shown(bob, theirs, 'Chat was cleared.')
     check(bob.system_lines(theirs).count('') >= 100, '/clearchat sends 100 blank lines')
 
+    print('== roles: the bypass node, and each command behind its node')
+    frank = game.join('Frank')
+    time.sleep(4)
+    lines = ['mangoes ripen late', 'newts hide under logs', 'otters float on lakes', 'pandas eat bamboo',
+             'quail run through grass', 'rooks gather at dusk', 'seals bask on rocks', 'tigers walk at night',
+             'urchins cling to reefs', 'voles dig long tunnels', 'wrens nest in walls', 'yaks graze on slopes']
+    for name, who in (('Helper (a role)', helper), ('Moddy (level 2)', moddy)):
+        mine, theirs = who.mark(), bob.mark()
+        for line in lines:
+            who.say(line)
+            time.sleep(0.35)  # faster, and the vanilla server kicks for spamming
+        pause(2)
+        got = [line for line in lines if not bob.not_heard(line, theirs)]
+        print(f'    {name}: {len(got)} of {len(lines)} reach Bob')
+        check(len(got) == len(lines) and not any('slow down' in text for text in who.system_lines(mine)),
+              f'chat-guard.bypass: {name} is not rate limited')
+    mine, theirs = frank.mark(), bob.mark()
+    for line in lines:
+        frank.say(line)
+        time.sleep(0.35)
+    pause(2)
+    got = [line for line in lines if not bob.not_heard(line, theirs)]
+    check(len(got) < len(lines), f'Frank has no role: {len(got)} of {len(lines)} reach Bob')
+    for who, command, note in ((helper, 'slowmode 30', '/slowmode'), (helper, 'chatlock', '/chatlock'),
+                               (helper, 'clearchat', '/clearchat'), (helper, 'chatguard reload', 'reload')):
+        theirs = bob.mark()
+        who.command(command)
+        pause(1.5)
+        check(not any('Slow mode' in t or 'locked' in t or 'cleared' in t for t in bob.system_lines(theirs)),
+              f'Helper holds no node for {note}: nothing happens')
+    game.console('perm user Helper permission set chat-guard.slowmode', r'Helper')
+    pause(1.5)
+    mine, theirs = helper.mark(), bob.mark()
+    helper.command('slowmode 30')
+    bob.heard('one message every 30 s', theirs)
+    check(True, 'chat-guard.slowmode lets Helper set slow mode')
+    # Bob waits between messages; Helper, who holds the bypass, does not.
+    mine = bob.mark()
+    bob.say('one under the helper slow mode')
+    pause()
+    bob.say('two under the helper slow mode')
+    shown(bob, mine, 'slow mode is on')
+    mine, theirs = helper.mark(), bob.mark()
+    helper.say('helpers bypass slow mode one')
+    pause()
+    helper.say('helpers bypass slow mode two')
+    bob.heard('helpers bypass slow mode two', theirs)
+    check(True, 'chat-guard.bypass: the slow mode does not hold Helper')
+    game.console('slowmode 0', 'Slow mode is off')
+    game.console('perm user Helper permission set chat-guard.slowmode false', r'Helper')
+
     print('== a restart')
     game.stop()
     game.start('console-2.log')
-    for name, reason in (('Alice', 'slurs'), ('Carol', 'spamming')):
-        listed = game.console('mutelist', rf'{name} was muted by')
+    for name, reason in (('Alice', 'Slurs'), ('Carol', 'Spamming')):
+        listed = game.console('mutelist', rf'{name} by ')
         print(f'    /mutelist: {listed}')
-        check('chat_guard' in listed and reason in listed, f"{name}'s mute is kept over the restart")
-    alice, bob = game.join('Alice'), game.join('Bob')
+        check('Chat Guard' in listed and reason in listed, f"{name}'s mute is kept over the restart")
+    alice, bob, lowly = game.join('Alice'), game.join('Bob'), game.join('Lowly')
     time.sleep(4)
+    mine, theirs = lowly.mark(), bob.mark()
+    for line in lines:
+        lowly.say(line)
+        time.sleep(0.35)
+    pause(2)
+    got = [line for line in lines if not bob.not_heard(line, theirs)]
+    check(len(got) == len(lines), f'staff.bypass_level = 1, read at the start: Lowly (level 1) bypasses ({len(got)} of {len(lines)})')
     mine, theirs = alice.mark(), bob.mark()
     alice.say('after the restart')
-    shown(alice, mine, "You're muted for")
+    shown(alice, mine, 'You are muted')
     pause(2)
     check(bob.not_heard('after the restart', theirs), 'Alice is still muted')
-    game.console('unmute Alice', 'Unmuted Alice')
+    game.console('unmute Alice', 'Alice was unmuted')
     pause()
     theirs, mine = bob.mark(), alice.mark()
     alice.say('thank you')
@@ -523,6 +600,48 @@ def scenario(game):
     print('== logs/chat-guard.log (the typed text left out)')
     for line in game.log_lines():
         print('    ' + line.split(': ', 1)[0].replace(SLUR_NAME, '<that name>'))
+
+
+def run_without(args, folder):
+    """The same server without the punishments mod: the server's own temporary ban stands in."""
+    folder.mkdir()
+    game = Run(args, folder, args.binary_without_punishments, args.without_env)
+    try:
+        scenario_without(game)
+    finally:
+        game.stop()
+
+
+def scenario_without(game):
+    print('== without the punishments mod')
+    game.start('console-1.log')
+    game.server.wait_for(r'\[chat_guard\] on, \d+ listed words', 5)
+    bob, alice = game.join('Bob'), game.join('Alice')
+    time.sleep(4)
+    mine = alice.mark()
+    alice.say(f'one {SLUR}')
+    shown(alice, mine, 'This is a warning.')
+    pause()
+    mine = alice.mark()
+    alice.say(f'two {SLUR}')
+    shown(alice, mine, "That message wasn't sent: slurs aren't allowed here.")
+    check(not any('muted' in line for line in alice.system_lines(mine)), 'the 2nd hit gives no mute: there is none')
+    pause()
+    theirs = bob.mark()
+    alice.say('still here')
+    bob.heard('still here', theirs)
+    check(True, 'Alice still chats after the 2nd hit')
+    pause()
+    gone = game.server.count()
+    alice.say(f'three {SLUR}')
+    game.server.wait_for(r'Alice lost connection', 30)
+    print('    ' + next(l.split(']: ', 1)[-1] for l in game.server.since(gone) if 'lost connection' in l))
+    bans = json.loads((game.folder / 'banned-players.json').read_text())
+    ban = next(b for b in bans if b['name'] == 'Alice')
+    print(f"    banned-players.json: source {ban['source']}, reason {ban['reason']}, "
+          f"{ban['created']} -> {ban['expires']}")
+    check(ban['source'] == 'chat_guard' and ban['expires'] != 'forever',
+          "the 3rd hit is the server's own temporary ban for a day")
 
 
 def lab_varint(data):
@@ -539,11 +658,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ('engine', 'binary', 'resources', 'out'):
         parser.add_argument(f'--{name}', type=lambda p: Path(p).resolve(), required=True)
+    parser.add_argument('--binary-without-punishments', type=lambda p: Path(p).resolve())
+    parser.add_argument('--without-env', action='append', default=[], metavar='NAME=VALUE')
     args = parser.parse_args()
+    args.without_env = [pair.split('=', 1) for pair in args.without_env]
     args.out.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix='chat-guard-', dir=args.out))
     print(f'server folder: {folder}', flush=True)
     run(args, folder)
+    if args.binary_without_punishments:
+        run_without(args, folder / 'without-punishments')
     print('PASS')
 
 

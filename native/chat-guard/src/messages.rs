@@ -20,12 +20,12 @@ pub fn why(reason: Reason) -> String {
     }
 }
 
-/// The reason a mute or a ban for a category's levels carries.
+/// The reason a mute for a category's levels carries, in the punishments' history.
 pub fn punishment(category: Category) -> &'static str {
     match category {
-        Category::Words => "slurs aren't allowed here",
-        Category::Spam => "spamming",
-        Category::Ads => "advertising",
+        Category::Words => "Slurs aren't allowed here (Chat Guard)",
+        Category::Spam => "Spamming (Chat Guard)",
+        Category::Ads => "Advertising (Chat Guard)",
     }
 }
 

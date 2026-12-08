@@ -194,11 +194,32 @@ fn arg_int(inv: &CommandInvocation, name: &str) -> Option<i32> {
         })
 }
 
-/// Who acts, for rank protection: the console, command blocks, functions and level-4 operators
-/// pass; a player weighs as `resolve::weight` says.
-pub fn actor(host: &dyn ServerHost, source: &CommandSource) -> Actor {
+/// Where a command comes from, as rank protection and giving on trust it.
+pub enum Origin<'a> {
+    /// A player, ranked by their weight.
+    Player(&'a PlayerRef, PermissionLevel),
+    /// The console, a command block or a command-block minecart: the server's own.
+    Trusted,
+    /// A source whose rank can't be known (one this mod doesn't know): it outranks nobody.
+    Untrusted,
+}
+
+pub fn origin(source: &CommandSource) -> Origin<'_> {
     match source {
-        CommandSource::Player { player, permission } => {
+        CommandSource::Player { player, permission } => Origin::Player(player, *permission),
+        CommandSource::Console { .. }
+        | CommandSource::CommandBlock { .. }
+        | CommandSource::CommandBlockMinecart { .. }
+        | CommandSource::Function { .. } => Origin::Trusted,
+        _ => Origin::Untrusted,
+    }
+}
+
+/// Who acts, for rank protection: the console, command blocks, functions and level-4 operators
+/// pass; a player weighs as `resolve::weight` says; any other source outranks nobody.
+pub fn actor(host: &dyn ServerHost, source: &CommandSource) -> Actor {
+    match origin(source) {
+        Origin::Player(player, permission) => {
             let uuid = player.uuid();
             let level = host.operator_level(uuid).unwrap_or(0);
             if permission.level() >= 4 || level >= 4 {
@@ -211,7 +232,8 @@ pub fn actor(host: &dyn ServerHost, source: &CommandSource) -> Actor {
             });
             Actor::Weight(w.unwrap_or(0))
         }
-        _ => Actor::Bypass,
+        Origin::Trusted => Actor::Bypass,
+        Origin::Untrusted => Actor::Untrusted,
     }
 }
 
@@ -230,7 +252,7 @@ pub fn actor_name(host: &dyn ServerHost, source: &CommandSource) -> String {
         }
         CommandSource::CommandBlockMinecart { .. } => "command block minecart".into(),
         CommandSource::Function { id, .. } => format!("function {id:?}"),
-        _ => "server".into(),
+        other => format!("an unknown source ({other:?})"),
     }
 }
 
@@ -401,6 +423,8 @@ fn default_shown(default: &NodeDefault) -> String {
         NodeDefault::Value(PermissionValue::Boolean(v)) => v.to_string(),
         NodeDefault::Value(PermissionValue::String(v)) => format!("\"{v}\""),
         NodeDefault::Value(PermissionValue::Text(_)) => "text".into(),
+        NodeDefault::Value(_) => "a value of an unknown type".into(),
+        _ => "an unknown default".into(),
     }
 }
 
@@ -651,8 +675,15 @@ pub fn grant_allowed(
     node: &str,
     value: bool,
 ) -> bool {
-    let CommandSource::Player { player, .. } = source else {
-        return true;
+    let player = match origin(source) {
+        Origin::Player(player, _) => player,
+        Origin::Trusted => return true,
+        Origin::Untrusted => {
+            if value {
+                reply(host, &message("grant-not-held", &[("node", node)]));
+            }
+            return !value;
+        }
     };
     if !value || actor(host, source) == Actor::Bypass {
         return true;
@@ -955,6 +986,7 @@ fn value_shown(value: &PermissionValue) -> String {
         PermissionValue::Integer(v) => v.to_string(),
         PermissionValue::String(v) => format!("\"{v}\""),
         PermissionValue::Text(t) => format!("{t:?}"),
+        other => format!("{other:?}"),
     }
 }
 

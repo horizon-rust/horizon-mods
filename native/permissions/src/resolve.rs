@@ -192,7 +192,8 @@ pub fn meta<'a>(
         .find_map(|h| h.role.meta.get(key))
 }
 
-/// A stored value as the node's type; None when it can't be (a word for a number).
+/// A stored value as the node's type; None when it can't be (a word for a number, a Boolean, or
+/// a type this mod doesn't know).
 fn typed(value: &MetaValue, ty: PermissionValueType) -> Option<PermissionValue> {
     Some(match (ty, value) {
         (PermissionValueType::Integer, MetaValue::Integer(v)) => PermissionValue::Integer(*v),
@@ -202,6 +203,7 @@ fn typed(value: &MetaValue, ty: PermissionValueType) -> Option<PermissionValue> 
         (PermissionValueType::String, v) => PermissionValue::String(v.shown()),
         (PermissionValueType::Text, v) => PermissionValue::Text(text::line(&v.shown())),
         (PermissionValueType::Boolean, _) => return None,
+        _ => return None,
     })
 }
 
@@ -215,16 +217,24 @@ pub fn answer(
     op_level: u8,
     now: u64,
 ) -> Result<PermissionValue, PermissionError> {
+    // A value node's default is a value of its type; an operator level, nobody, a value of
+    // another type or a default this mod doesn't know is refused.
     let fallback = || match default {
         NodeDefault::Value(v) if v.value_type() == node.value_type => Ok(v.clone()),
+        NodeDefault::Level(_) | NodeDefault::Nobody | NodeDefault::Value(_) => {
+            Err(PermissionError::WrongType)
+        }
         _ => Err(PermissionError::WrongType),
     };
     match node.value_type {
         PermissionValueType::Boolean => {
+            // The registry declares a Boolean node with an operator level or nobody; any other
+            // default is refused before a role is asked, so it never turns into a grant.
             let by_level = match default {
                 NodeDefault::Level(level) => op_level >= level.level(),
-                NodeDefault::Value(PermissionValue::Boolean(v)) => *v,
-                _ => false,
+                NodeDefault::Nobody => false,
+                NodeDefault::Value(_) => return Err(PermissionError::WrongType),
+                _ => return Err(PermissionError::WrongType),
             };
             let by_role = resolve_bool(roles, user, &node.name, now) == Some(true);
             Ok(PermissionValue::Boolean(by_level || by_role))
@@ -233,7 +243,11 @@ pub fn answer(
             let weight = weight(roles, user, op_level, now);
             Ok(PermissionValue::Integer(weight))
         }
-        ty if node.name == PREFIX || node.name == SUFFIX => {
+        ty @ (PermissionValueType::Integer
+        | PermissionValueType::String
+        | PermissionValueType::Text)
+            if node.name == PREFIX || node.name == SUFFIX =>
+        {
             match affix(roles, user, node.name == SUFFIX, now) {
                 Some(written) => {
                     typed(&MetaValue::Text(written.to_owned()), ty).map_or_else(fallback, Ok)
@@ -241,10 +255,15 @@ pub fn answer(
                 None => fallback(),
             }
         }
-        ty => match meta(roles, user, &node.name, now).and_then(|v| typed(v, ty)) {
-            Some(value) => Ok(value),
-            None => fallback(),
-        },
+        ty @ (PermissionValueType::Integer
+        | PermissionValueType::String
+        | PermissionValueType::Text) => {
+            match meta(roles, user, &node.name, now).and_then(|v| typed(v, ty)) {
+                Some(value) => Ok(value),
+                None => fallback(),
+            }
+        }
+        _ => Err(PermissionError::WrongType),
     }
 }
 
@@ -255,6 +274,8 @@ pub enum Actor {
     Bypass,
     /// A player of this weight.
     Weight(i64),
+    /// A source whose rank can't be known: it outranks nobody, not even a negative weight.
+    Untrusted,
 }
 
 impl Actor {
@@ -264,6 +285,7 @@ impl Actor {
         match self {
             Self::Bypass => true,
             Self::Weight(own) => weight < own,
+            Self::Untrusted => false,
         }
     }
 }
@@ -582,6 +604,28 @@ mod tests {
             0,
             NodeDefault::Nobody
         ));
+    }
+
+    #[test]
+    fn a_boolean_node_with_a_value_default_is_refused_not_granted() {
+        let roles = Config::defaults().roles;
+        let owner = user(&["owner"], &[]);
+        // Even a role that grants `*` doesn't turn a default the registry refuses into a grant.
+        for default in [
+            NodeDefault::Value(PermissionValue::Boolean(true)),
+            NodeDefault::Value(PermissionValue::Integer(1)),
+        ] {
+            assert_eq!(
+                answer(&roles, Some(&owner), &bool_node("smp.eco"), &default, 4, NOW),
+                Err(PermissionError::WrongType)
+            );
+        }
+        // A value node with an operator-level default has no value to fall back on.
+        let int = PermissionNode::new("smp.homes", PermissionValueType::Integer);
+        assert_eq!(
+            answer(&roles, Some(&owner), &int, &level(0), 4, NOW),
+            Err(PermissionError::WrongType)
+        );
     }
 
     #[test]

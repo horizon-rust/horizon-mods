@@ -27,6 +27,7 @@ fn own(actor: Actor) -> String {
     match actor {
         Actor::Bypass => "console".into(),
         Actor::Weight(w) => w.to_string(),
+        Actor::Untrusted => "unknown".into(),
     }
 }
 

@@ -338,10 +338,14 @@ impl Hooks for Mod {
 
     fn player_logged_out(
         &self,
-        _host: &mut dyn ServerHost,
+        host: &mut dyn ServerHost,
         event: &mut mod_api::PlayerLoggedOutEvent<'_>,
     ) {
-        store::with(|s| s.menus.remove(&event.player));
+        // A session replaced by a new login of the same account can log out after the new one
+        // logged in: its menu is the new session's then.
+        if host.player(event.player).is_none() {
+            store::with(|s| s.menus.remove(&event.player));
+        }
     }
 
     /// The ban screen: the ban's ID, reason, time left and the appeal text.
@@ -552,6 +556,31 @@ mod tests {
         assert!(command::run(&mut host, &console, &line("mute", &[("player", "Alex")])));
         assert_eq!(lets(&mut host, 8, "msg Steve hi"), [true, true]);
         let _ = std::fs::remove_file(&dir);
+        store::set(None);
+    }
+
+    #[test]
+    fn the_logout_of_a_replaced_session_keeps_the_new_sessions_menu() {
+        let _serial = store::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = store::scratch("menu-logout");
+        store::set(Some(store::State::open(&dir, Default::default(), Default::default())));
+        let menu = store::MenuView {
+            window: 3,
+            target: 8,
+            name: "Alex".into(),
+        };
+        store::with(|s| s.menus.insert(7, menu));
+        let mut logout = mod_api::PlayerLoggedOutEvent {
+            player: 7,
+            name: "Steve",
+        };
+        let mut host = FakeHost::new();
+        host.join(7, 1);
+        Mod.player_logged_out(&mut host, &mut logout);
+        assert_eq!(store::with(|s| s.menus.contains_key(&7)), Some(true), "still online");
+        let mut host = FakeHost::new();
+        Mod.player_logged_out(&mut host, &mut logout);
+        assert_eq!(store::with(|s| s.menus.contains_key(&7)), Some(false), "gone");
         store::set(None);
     }
 

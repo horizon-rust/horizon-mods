@@ -161,40 +161,63 @@ mod uuid_opt {
         }
     }
 
+    /// A text that isn't a UUID is an error, not an absent player: a mute that names nobody
+    /// would hold for nobody.
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u128>, D::Error> {
-        let text: Option<String> = Option::deserialize(d)?;
-        Ok(text.as_deref().and_then(super::parse_uuid))
+        match Option::<String>::deserialize(d)? {
+            None => Ok(None),
+            Some(text) => super::parse_uuid(&text).map(Some).ok_or_else(|| {
+                serde::de::Error::custom(format!("\"{text}\" is not a UUID"))
+            }),
+        }
     }
 }
 
 impl Data {
-    /// Adds a record under the next ID; its ID.
-    pub fn add(&mut self, mut record: Record) -> u64 {
-        if self.next_id == 0 {
-            self.next_id = 1;
-        }
-        record.id = self.next_id;
-        self.next_id += 1;
-        let id = record.id;
+    /// Adds a record under the next ID; its ID. Refused once the IDs run out (only a hand-edited
+    /// `next_id` near the top can get there): an ID is never given twice.
+    pub fn add(&mut self, mut record: Record) -> Result<u64, String> {
+        let id = self.next_id.max(1);
+        self.next_id = id.checked_add(1).ok_or("no punishment IDs are left")?;
+        record.id = id;
         self.records.push(record);
-        id
+        Ok(id)
+    }
+
+    /// Checks a file just read. Every ban or mute not lifted names whom it holds (a player, or an
+    /// address for an address ban), else the file is refused: it would hold for nobody. `next_id`
+    /// is raised above every ID when a hand edit left it lower, so no ID is given twice.
+    pub fn check(&mut self) -> Result<(), String> {
+        for r in &self.records {
+            let names = match r.kind {
+                Kind::IpBan => r.address.is_some(),
+                _ => r.uuid.is_some(),
+            };
+            if r.kind.lasts() && r.lifted.is_none() && !names {
+                let whom = if r.kind == Kind::IpBan { "address" } else { "player" };
+                return Err(format!("{} #{} names no {whom}", r.kind.name(), r.id));
+            }
+        }
+        let top = self.records.iter().map(|r| r.id).max().unwrap_or(0);
+        self.next_id = self.next_id.max(top.saturating_add(1));
+        Ok(())
     }
 
     /// Adds the imported mutes not already here; how many. An imported mute is known by its
     /// player and end (an old mute's identity), whatever became of it since (lifted, ended or
     /// still running), so a retried import never adds one twice.
-    pub fn add_imported_mutes(&mut self, mutes: Vec<Record>) -> usize {
+    pub fn add_imported_mutes(&mut self, mutes: Vec<Record>) -> Result<usize, String> {
         let mut added = 0;
         for record in mutes {
             let known = self.records.iter().any(|r| {
                 r.imported && r.kind == Kind::Mute && r.uuid == record.uuid && r.until == record.until
             });
             if !known {
-                self.add(record);
+                self.add(record)?;
                 added += 1;
             }
         }
-        added
+        Ok(added)
     }
 
     /// The newest record of `kind` that still holds for this player.
@@ -574,7 +597,7 @@ mod tests {
         let mut r = record(Kind::Mute, 3, None);
         r.name = "Gone".into();
         r.address = Some("0:0:0:0:0:0:0:1".into());
-        data.add(r);
+        data.add(r).unwrap();
         // Another spelling of the address; each player once.
         let mut known = data.known_on("0:0:0:0:0:0:0:1");
         known.sort();
@@ -620,11 +643,11 @@ mod tests {
         let mut r = record(Kind::IpBan, 1, None);
         r.uuid = None;
         r.address = Some("1.2.3.4".into());
-        data.add(r);
+        data.add(r).unwrap();
         let mut v6 = record(Kind::IpBan, 1, None);
         v6.uuid = None;
         v6.address = Some("::1".into());
-        data.add(v6);
+        data.add(v6).unwrap();
         assert!(data.active_ip("::ffff:1.2.3.4", 0).is_some());
         assert!(data.active_ip("0:0:0:0:0:0:0:1", 0).is_some());
         let lifted = Lifted {
@@ -652,19 +675,19 @@ mod tests {
         for _ in 0..2 {
             let mut r = record(Kind::Mute, 7, Some(1));
             r.template = Some("spam".into());
-            data.add(r);
+            data.add(r).unwrap();
         }
         // Another player's offences and another template's don't count.
         let mut other = record(Kind::Mute, 8, Some(1));
         other.template = Some("spam".into());
-        data.add(other);
+        data.add(other).unwrap();
         let mut other = record(Kind::Warn, 7, None);
         other.template = Some("language".into());
-        data.add(other);
+        data.add(other).unwrap();
         assert_eq!(next(&data), Some(steps[2].clone()));
         let mut r = record(Kind::Ban, 7, Some(1));
         r.template = Some("spam".into());
-        data.add(r);
+        data.add(r).unwrap();
         assert_eq!(next(&data), Some(steps[2].clone()), "past the end");
         assert_eq!(ladder_step(&[], 0), None);
     }
@@ -696,11 +719,11 @@ mod tests {
     #[test]
     fn a_mute_holds_until_its_end_or_until_lifted() {
         let mut data = Data::default();
-        data.add(record(Kind::Mute, 1, Some(1_000)));
+        data.add(record(Kind::Mute, 1, Some(1_000))).unwrap();
         assert!(data.mute(1, 999).is_some());
         assert!(data.mute(1, 1_000).is_none(), "ended at its time");
         assert!(data.mute(2, 0).is_none());
-        data.add(record(Kind::Mute, 3, None));
+        data.add(record(Kind::Mute, 3, None)).unwrap();
         assert!(data.mute(3, i64::MAX).is_some(), "permanent");
         let lifted = Lifted {
             by: "Op".into(),
@@ -756,7 +779,7 @@ mod tests {
         );
         let mut data = Data::default();
         for r in mutes.into_iter().chain(imported) {
-            data.add(r);
+            data.add(r).unwrap();
         }
         assert_eq!(
             data.records.iter().map(|r| r.id).collect::<Vec<_>>(),
@@ -775,11 +798,26 @@ mod tests {
             Some(9),
         );
         r.reason = Some("grief".into());
-        data.add(r);
+        data.add(r).unwrap();
         let text = serde_json::to_string(&data).unwrap();
         assert!(text.contains("01234567-89ab-cdef-0123-456789abcdef"));
         let back: Data = serde_json::from_str(&text).unwrap();
         assert_eq!(back.records, data.records);
         assert_eq!(back.next_id, 2);
+    }
+
+    #[test]
+    fn ids_run_out_rather_than_wrap() {
+        let mut data = Data {
+            next_id: u64::MAX - 1,
+            ..Data::default()
+        };
+        assert_eq!(data.add(record(Kind::Warn, 1, None)), Ok(u64::MAX - 1));
+        assert!(data.add(record(Kind::Warn, 1, None)).is_err());
+        assert_eq!(data.records.len(), 1, "a refused record isn't kept");
+        let mut top = Data::default();
+        top.records.push(Record { id: u64::MAX, ..record(Kind::Warn, 1, None) });
+        top.check().unwrap();
+        assert!(top.add(record(Kind::Warn, 1, None)).is_err(), "never #{} twice", u64::MAX);
     }
 }

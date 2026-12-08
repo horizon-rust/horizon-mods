@@ -155,15 +155,15 @@ fn import_from(file: &std::path::Path, bans: &[mod_api::BanEntry], now: i64) -> 
         Vec::new()
     };
     let committed = store::with(|s| {
-        s.commit(|data| {
-            let m = data.add_imported_mutes(mutes);
+        s.try_commit(|data| {
+            let m = data.add_imported_mutes(mutes)?;
             let b = bans.len();
             for record in bans {
-                data.add(record);
+                data.add(record)?;
             }
             data.bans_imported = true;
             data.mutes_imported = complete;
-            (m, b)
+            Ok((m, b))
         })
     })?;
     let (m, b) = match committed {

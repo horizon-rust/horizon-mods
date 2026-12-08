@@ -51,11 +51,11 @@ impl State {
     pub fn open(dir: &Path, config: Config, messages: Messages) -> Self {
         let mut text = None;
         let (data, broken) = match std::fs::read_to_string(dir.join(FILE)) {
-            Ok(read) => match serde_json::from_str(&read) {
+            Ok(read) => match load(&read) {
                 Ok(data) => (data, None),
                 Err(e) => {
                     text = Some(read);
-                    (Data::default(), Some(e.to_string()))
+                    (Data::default(), Some(e))
                 }
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Data::default(), None),
@@ -99,8 +99,16 @@ impl State {
     /// Stages `change` on a copy of the data, writes it, and keeps it only when it was written:
     /// what a restart would read back is what holds.
     pub fn commit<R>(&mut self, change: impl FnOnce(&mut Data) -> R) -> Result<R, String> {
+        self.try_commit(|data| Ok(change(data)))
+    }
+
+    /// `commit` for a change that can be refused: a refused change writes and keeps nothing.
+    pub fn try_commit<R>(
+        &mut self,
+        change: impl FnOnce(&mut Data) -> Result<R, String>,
+    ) -> Result<R, String> {
         let mut staged = self.data.clone();
-        let out = change(&mut staged);
+        let out = change(&mut staged)?;
         self.write(&staged)?;
         self.data = staged;
         Ok(out)
@@ -111,7 +119,14 @@ impl State {
     }
 }
 
-/// Copies a file that didn't parse to `punishments.json.broken-<n>` (once per distinct content),
+/// The data in a file's text, checked (`Data::check`).
+fn load(text: &str) -> Result<Data, String> {
+    let mut data: Data = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    data.check()?;
+    Ok(data)
+}
+
+/// Copies a file that didn't load to `punishments.json.broken-<n>` (once per distinct content),
 /// so a hand repair or a later write can't lose it; where the copy is.
 fn keep_aside(dir: &Path, text: &str) -> Option<PathBuf> {
     let prefix = format!("{FILE}.broken-");
@@ -128,7 +143,7 @@ fn keep_aside(dir: &Path, text: &str) -> Option<PathBuf> {
             n = n.max(i);
         }
     }
-    let copy = dir.join(format!("{prefix}{}", n + 1));
+    let copy = dir.join(format!("{prefix}{}", n.checked_add(1)?));
     match std::fs::write(&copy, text) {
         Ok(()) => Some(copy),
         Err(e) => {
@@ -189,5 +204,36 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().contains(".broken-"))
             .count();
         assert_eq!(copies, 1);
+    }
+
+    fn mute_of(uuid: &str) -> String {
+        format!(
+            r#"{{"next_id":2,"records":[{{"id":1,"kind":"mute","uuid":{uuid},"name":"Ann","by":"Op","created":0}}]}}"#
+        )
+    }
+
+    #[test]
+    fn a_mute_that_names_no_readable_player_refuses_the_file() {
+        for uuid in [r#""not-a-uuid""#, "null"] {
+            let dir = scratch("bad-uuid");
+            std::fs::write(dir.join(FILE), mute_of(uuid)).unwrap();
+            let state = State::open(&dir, Config::default(), Messages::default());
+            assert!(state.broken.is_some(), "{uuid} loaded as a mute of nobody");
+        }
+        let dir = scratch("good-uuid");
+        std::fs::write(dir.join(FILE), mute_of(r#""00000000-0000-0000-0000-000000000007""#)).unwrap();
+        let state = State::open(&dir, Config::default(), Messages::default());
+        assert!(state.broken.is_none());
+        assert!(state.data.mute(7, 1).is_some());
+    }
+
+    #[test]
+    fn the_next_id_is_raised_above_every_record() {
+        let dir = scratch("low-next-id");
+        let text = mute_of(r#""00000000-0000-0000-0000-000000000007""#).replace(r#""id":1"#, r#""id":9"#);
+        std::fs::write(dir.join(FILE), text).unwrap();
+        let state = State::open(&dir, Config::default(), Messages::default());
+        assert!(state.broken.is_none());
+        assert_eq!(state.data.next_id, 10, "#9 would be given again");
     }
 }

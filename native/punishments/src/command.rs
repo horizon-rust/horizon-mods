@@ -405,7 +405,7 @@ pub fn punish(
         imported: false,
     };
     // Saved before anything else happens: a mute, warning or kick that wasn't saved isn't made.
-    let id = match store::with(|s| s.commit(|data| data.add(record))) {
+    let id = match store::with(|s| s.try_commit(|data| data.add(record))) {
         Some(Ok(id)) => id,
         Some(Err(e)) if req.kind == Kind::Ban => {
             // The ban stands in vanilla's list; only its history is missing.
@@ -669,7 +669,7 @@ fn ban_ip(
         lifted: None,
         imported: false,
     };
-    let id = match store::with(|s| s.commit(|data| data.add(record))) {
+    let id = match store::with(|s| s.try_commit(|data| data.add(record))) {
         Some(Ok(id)) => id,
         Some(Err(e)) => {
             return Err(message("ban-unrecorded", &[("player", &address), ("error", &e)]));

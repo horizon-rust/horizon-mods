@@ -110,7 +110,9 @@ Holders of `punishments.notify` hear it with the ID instead, and also hear silen
 ## Files
 
 - `horizon-mod-data/punishments/punishments.json`: every punishment, the next ID, and each player's last name and
-  address (for `/ban-ip <player>` and offline lookups). A file that fails to load is never written over: a copy is kept
+  address (for `/ban-ip <player>` and offline lookups). A file fails to load when it isn't valid JSON or when a
+  ban or mute in it that wasn't lifted names no readable player (or address, for an address ban). A file that fails to
+  load is never written over: a copy is kept
   beside it as `punishments.json.broken-<n>`, it is logged, and until it is fixed and the server restarted no
   punishment is made or lifted (the actor is told why, and holders of `punishments.notify` are warned when they join
   and when someone tries). Mutes aren't enforced meanwhile, because the history can't be read.

@@ -205,10 +205,13 @@ impl Data {
             .find(|r| r.kind == kind && r.uuid == Some(uuid) && r.active(now))
     }
 
-    /// The newest address ban of `address` that still holds.
+    /// The newest address ban of `address` that still holds, however either spells the address
+    /// (as the engine finds a ban).
     pub fn active_ip(&self, address: &str, now: i64) -> Option<&Record> {
         self.records.iter().rev().find(|r| {
-            r.kind == Kind::IpBan && r.address.as_deref() == Some(address) && r.active(now)
+            r.kind == Kind::IpBan
+                && r.address.as_deref().is_some_and(|a| same_address(a, address))
+                && r.active(now)
         })
     }
 
@@ -223,7 +226,7 @@ impl Data {
         for r in &mut self.records {
             let matches = match who {
                 Target::Player(uuid) => r.uuid == Some(uuid),
-                Target::Address(a) => r.address.as_deref() == Some(a),
+                Target::Address(a) => r.address.as_deref().is_some_and(|r| same_address(r, a)),
             };
             if r.kind == kind && matches && r.active(now) {
                 r.lifted = Some(lifted.clone());
@@ -609,6 +612,31 @@ mod tests {
         assert_eq!(address_refusal(None, &kid), Some(Protected::OwnRank));
         // Nobody known on it: still refused, the actor's rank being what failed.
         assert_eq!(address_refusal(None, &[]), Some(Protected::OwnRank));
+    }
+
+    #[test]
+    fn an_address_ban_is_found_and_lifted_by_any_spelling() {
+        let mut data = Data::default();
+        let mut r = record(Kind::IpBan, 1, None);
+        r.uuid = None;
+        r.address = Some("1.2.3.4".into());
+        data.add(r);
+        let mut v6 = record(Kind::IpBan, 1, None);
+        v6.uuid = None;
+        v6.address = Some("::1".into());
+        data.add(v6);
+        assert!(data.active_ip("::ffff:1.2.3.4", 0).is_some());
+        assert!(data.active_ip("0:0:0:0:0:0:0:1", 0).is_some());
+        let lifted = Lifted {
+            by: "Op".into(),
+            at: 1,
+            reason: None,
+        };
+        assert_eq!(
+            data.lift(Kind::IpBan, Target::Address("0:0::1"), &lifted, 1),
+            1
+        );
+        assert!(data.active_ip("::1", 2).is_none());
     }
 
     #[test]

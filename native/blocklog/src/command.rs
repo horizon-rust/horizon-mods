@@ -90,6 +90,19 @@ pub fn allowed(host: &mut dyn ServerHost, source: &CommandSource, name: &str) ->
     }
 }
 
+/// Whether the online player `uuid` holds the node `name`. Without a permission service nothing can
+/// have changed since the command that opened the menu checked the operator level, so it holds.
+fn player_allowed(host: &mut dyn ServerHost, uuid: u128, name: &str) -> bool {
+    let Some(player) = host.player(uuid) else {
+        return false;
+    };
+    match player.permission_bool(host, &node(name)) {
+        Ok(granted) => granted,
+        Err(PermissionError::NotInitialized | PermissionError::Unregistered) => true,
+        Err(_) => false,
+    }
+}
+
 fn asker(source: &CommandSource) -> Asker {
     match source {
         CommandSource::Player { player, .. } => Asker::Player(player.uuid()),
@@ -562,6 +575,9 @@ pub fn menu_clicked(host: &mut dyn ServerHost, uuid: u128, window: i32, slot: i3
     }) else {
         return;
     };
+    if !filter.texts.is_empty() && !player_allowed(host, uuid, LOOKUP_CHAT) {
+        return;
+    }
     match slot {
         PREVIOUS if page > 1 => ask(host, Asker::Player(uuid), Shown::Menu, filter, page - 1),
         NEXT => ask(host, Asker::Player(uuid), Shown::Menu, filter, page + 1),

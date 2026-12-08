@@ -157,6 +157,10 @@ pub struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
+/// The tests share the one state.
+#[cfg(test)]
+pub static SERIAL: Mutex<()> = Mutex::new(());
+
 thread_local! {
     /// Whether this thread is inside `with`.
     static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -504,8 +508,7 @@ mod tests {
     use crate::model::{Grant, Membership};
     use std::path::{Path, PathBuf};
 
-    /// The tests share the one state.
-    static SERIAL: Mutex<()> = Mutex::new(());
+
 
     fn scratch(name: &str) -> PathBuf {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))

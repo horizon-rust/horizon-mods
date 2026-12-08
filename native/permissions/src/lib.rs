@@ -147,11 +147,14 @@ impl Hooks for Mod {
         host: &mut dyn ServerHost,
         event: &mut mod_api::PlayerLoggedOutEvent<'_>,
     ) {
-        store::with(|s| s.menus.remove(&event.player));
         // A session replaced by a new login of the same account can log out after the new one
-        // logged in: the player is still online then, and keeps what is known of them.
+        // logged in: the player is still online then, and keeps what is known of them, their
+        // open menu included.
         if host.player(event.player).is_none() {
-            store::with(|s| s.forget_user(event.player));
+            store::with(|s| {
+                s.menus.remove(&event.player);
+                s.forget_user(event.player);
+            });
             affix::forget(event.player);
         }
     }
@@ -201,7 +204,17 @@ mod tests {
 
     #[test]
     fn the_logout_of_a_replaced_session_keeps_the_online_player() {
+        let _serial = store::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("permissions-menu-{}", std::process::id()));
+        store::load(Box::new(store::FsDisk(dir.clone())), Default::default());
         let uuid = 0x5eed_0002_u128;
+        let menu = store::MenuView {
+            window: 3,
+            subject: store::Subject::Role("mod".into()),
+            page: 0,
+            shown: Vec::new(),
+        };
+        store::with(|s| s.menus.insert(uuid, menu));
         affix::update(uuid, "Twice");
         let mut logout = mod_api::PlayerLoggedOutEvent {
             player: uuid,
@@ -211,8 +224,11 @@ mod tests {
         host.join(uuid, 1);
         Mod.player_logged_out(&mut host, &mut logout);
         assert!(affix::known(uuid), "the new session is online");
+        assert_eq!(store::with(|s| s.menus.contains_key(&uuid)), Some(true));
         let mut host = mod_api::testing::FakeHost::new();
         Mod.player_logged_out(&mut host, &mut logout);
         assert!(!affix::known(uuid), "the last session left");
+        assert_eq!(store::with(|s| s.menus.contains_key(&uuid)), Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -456,18 +456,26 @@ impl ChatGuard {
         if let Some(until) = penalty.ban_until {
             let reason_text = messages::ban(category);
             let mut why = None;
+            // A command's success says it was handled, not that a ban was made: the ban list
+            // says whether one holds.
             if punishments {
                 match escalate::run(host, &escalate::ban_line(name, at, until, reason_text)) {
-                    Ok(()) => {
+                    Ok(()) if escalate::ban_holds(host.ban_entry(player).as_ref(), until) => {
                         done(host, "banned");
                         return None;
                     }
+                    Ok(()) => why = Some("its command made no ban".to_owned()),
                     Err(error) => why = Some(error),
                 }
+                if let Some(why) = &why {
+                    failed(host, "ban through the punishments mod", why);
+                }
             }
-            // Without the punishments mod (or when its command refused) the server's own
+            // Without the punishments mod (or when its ban didn't take) the server's own
             // temporary ban.
-            if handle.ban_until(host, until, reason_text) {
+            if handle.ban_until(host, until, reason_text)
+                && escalate::ban_holds(host.ban_entry(player).as_ref(), until)
+            {
                 done(host, "banned");
                 return None;
             }

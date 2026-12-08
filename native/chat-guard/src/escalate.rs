@@ -38,6 +38,14 @@ pub fn ban_line(name: &str, now: i64, until: i64, reason: &str) -> String {
     format!("tempban {name} {}s -s {reason}", seconds(now, until))
 }
 
+/// Whether the ban list holds a ban of the player lasting at least to `until` (epoch
+/// milliseconds; the list keeps whole seconds, rounded up): the punishment took effect, whoever
+/// carried it out and whatever their command said.
+pub fn ban_holds(entry: Option<&mod_api::BanEntry>, until: i64) -> bool {
+    // A second's rounding either way is the same ban.
+    entry.is_some_and(|ban| ban.expires.is_none_or(|end| end >= until - 1000))
+}
+
 /// Runs `line` as the console does. The error is what the command said.
 pub fn run(host: &mut dyn ServerHost, line: &str) -> Result<(), String> {
     let result = host.commands().run_command_with_output(line);
@@ -75,6 +83,21 @@ mod tests {
         // A part of a second counts as the next whole one; the time is never 0.
         assert_eq!(mute_line("A", NOW, NOW + 1_001, "x"), "tempmute A 2s -s x");
         assert_eq!(mute_line("A", NOW, NOW, "x"), "tempmute A 1s -s x");
+    }
+
+    #[test]
+    fn a_ban_counts_only_when_the_ban_list_holds_it() {
+        let entry = |expires| {
+            mod_api::BanEntry::new(7, "Dave".into(), 0, "punishments".into(), expires, None)
+        };
+        let until = NOW + 86_400_000;
+        assert!(!ban_holds(None, until), "a command that said yes but banned nothing");
+        assert!(ban_holds(Some(&entry(Some(until))), until));
+        // Rounded up to the second, and a permanent one, hold.
+        assert!(ban_holds(Some(&entry(Some(until + 999))), until));
+        assert!(ban_holds(Some(&entry(None)), until));
+        // An older, shorter ban is not this one.
+        assert!(!ban_holds(Some(&entry(Some(NOW + 60_000))), until));
     }
 
     #[test]

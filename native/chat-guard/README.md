@@ -92,10 +92,15 @@ a refused `/chatguard reload` keeps the running settings. A list it can't read t
 
 ## Moving from `[chat_filter]`
 
-The old section of `server.toml` does nothing now; delete it. The punishments mod imports the old filter's running
-mutes and temporary bans at its first start. `mute_after`, `tempban_after`, `window_minutes`,
-`mute_minutes` and `tempban_hours` are `[punish.words]`' `mute`, `ban`, `window_minutes`, `mute_minutes` and
-`ban_hours`. A `words_file` is a `block` list with `words.default_list = false`.
+Keep the old section of `server.toml`: the engine still reads its word list for mods that ask `text_allowed`, and
+Chat Guard carries its settings at each start and reload, so an upgraded server keeps its policy. Each setting there
+that `config/chat_guard.toml` doesn't set itself applies, and the console says which: `enabled` is `enabled`;
+`mute_after`, `tempban_after`, `window_minutes`, `mute_minutes` and `tempban_hours` are `[punish.words]`' `mute`,
+`ban`, `window_minutes`, `mute_minutes` and `ban_hours` (a `[punish.words]` in `chat_guard.toml` is a whole ladder and
+wins); a `words_file` is a `block` list with `words.default_list = false` (unless `chat_guard.toml` sets `[words]`'
+`lists` or `default_list`); `log` is `log` (empty: no log). To change one, set it in `chat_guard.toml`. A section that
+can't be carried is logged and `chat_guard.toml` alone applies. The punishments mod imports the old filter's running
+mutes and temporary bans; without it a mute can't be made.
 
 Differences from the old filter: book pages are checked too, not only titles; player names are checked; there is no
 `chat_filtered` event in horizon-server's event stream.

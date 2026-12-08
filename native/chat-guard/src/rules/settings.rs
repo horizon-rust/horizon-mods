@@ -188,6 +188,18 @@ impl Settings {
     }
 
     fn check(&self) -> Result<(), String> {
+        self.check_ladders()?;
+        if self.rate.enabled && (self.rate.messages == 0 || self.rate.per_seconds == 0) {
+            return Err("rate.messages and rate.per_seconds must be 1 or more".into());
+        }
+        if !(self.similar.threshold > 0.0 && self.similar.threshold <= 1.0) {
+            return Err("similar.threshold must be above 0 and at most 1".into());
+        }
+        Ok(())
+    }
+
+    /// The punishment ladders' own rules.
+    pub fn check_ladders(&self) -> Result<(), String> {
         for (name, ladder) in [
             ("words", &self.punish.words),
             ("spam", &self.punish.spam),
@@ -196,12 +208,6 @@ impl Settings {
             ladder
                 .check()
                 .map_err(|error| format!("punish.{name}: {error}"))?;
-        }
-        if self.rate.enabled && (self.rate.messages == 0 || self.rate.per_seconds == 0) {
-            return Err("rate.messages and rate.per_seconds must be 1 or more".into());
-        }
-        if !(self.similar.threshold > 0.0 && self.similar.threshold <= 1.0) {
-            return Err("similar.threshold must be above 0 and at most 1".into());
         }
         Ok(())
     }

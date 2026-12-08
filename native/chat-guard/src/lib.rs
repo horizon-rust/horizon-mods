@@ -5,6 +5,7 @@
 mod command;
 mod escalate;
 mod ignore;
+mod legacy;
 mod log;
 mod messages;
 mod perm;
@@ -59,6 +60,48 @@ fn red(text: impl Into<String>) -> Text {
 
 fn console(host: &mut dyn ServerHost, level: ConsoleLevel, line: &str) {
     let _ = host.messages().console_log(ID, level, line);
+}
+
+/// Carries `server.toml`'s `[chat_filter]` into `settings` where `explicit` (`chat_guard.toml`) is
+/// silent (`legacy::carry`): the line saying what was carried, None when nothing was. A section
+/// that can't be carried is logged, and the settings stay as `chat_guard.toml` has them.
+fn carry_legacy(
+    host: &mut dyn ServerHost,
+    settings: &mut Settings,
+    explicit: &toml::Table,
+) -> Option<String> {
+    let file = host.instance_dir().join("server.toml");
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            console(
+                host,
+                ConsoleLevel::Warn,
+                &format!(
+                    "cannot read server.toml ({error}): its [chat_filter] settings are not carried; config/{CONFIG} alone applies"
+                ),
+            );
+            return None;
+        }
+    };
+    match legacy::carry(settings, explicit, &text) {
+        Ok(lines) if lines.is_empty() => None,
+        Ok(lines) => Some(format!(
+            "carried from server.toml [chat_filter] (set them in config/{CONFIG} to change them): {}",
+            lines.join(", ")
+        )),
+        Err(error) => {
+            console(
+                host,
+                ConsoleLevel::Warn,
+                &format!(
+                    "server.toml [chat_filter] was not carried ({error}); config/{CONFIG} alone applies"
+                ),
+            );
+            None
+        }
+    }
 }
 
 /// Tells everyone; a source that is no player gets the line as the command's answer too.
@@ -247,14 +290,17 @@ impl ChatGuard {
     /// Reads the configuration and the lists. On error the running one stays.
     fn configure(&self, host: &mut dyn ServerHost) -> Result<String, String> {
         let path = ConfigPath::new(CONFIG).expect("static config name");
-        let settings = match host.config_files().read(&path) {
+        let (mut settings, explicit) = match host.config_files().read(&path) {
             Ok(bytes) => {
                 let text = String::from_utf8(bytes).map_err(|_| "not UTF-8".to_owned())?;
-                Settings::parse(&text)?
+                let settings = Settings::parse(&text)?;
+                let explicit: toml::Table = toml::from_str(&text).map_err(|e| e.to_string())?;
+                (settings, explicit)
             }
-            Err(ConfigFileError::NotFound) => Settings::default(),
+            Err(ConfigFileError::NotFound) => (Settings::default(), toml::Table::new()),
             Err(error) => return Err(error.to_string()),
         };
+        let carried = carry_legacy(host, &mut settings, &explicit);
         let directory = host.instance_dir();
         let mut default_list = settings.words.default_list;
         let mut extra: Vec<(String, Action, String)> = Vec::new();
@@ -282,6 +328,9 @@ impl ChatGuard {
         } else {
             "off (enabled = false)".to_owned()
         };
+        if let Some(carried) = carried {
+            summary.push_str(&format!("; {carried}"));
+        }
         // The node's default level is fixed when the server starts.
         if settings.staff.bypass_level != perm::declared_bypass_level() {
             summary.push_str(&format!(
@@ -572,8 +621,13 @@ impl Hooks for ChatGuard {
                     &format!("config/{CONFIG} was refused, using the defaults: {error}"),
                 );
                 let directory = host.instance_dir();
+                let mut settings = Settings::default();
+                if let Some(carried) = carry_legacy(host, &mut settings, &toml::Table::new()) {
+                    console(host, ConsoleLevel::Info, &carried);
+                }
+                // No list is read on this path: the built-in one holds.
                 let lists = Lists::new(true, &[]);
-                self.start(host, Settings::default(), lists, directory);
+                self.start(host, settings, lists, directory);
             }
         }
     }

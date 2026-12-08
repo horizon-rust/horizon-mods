@@ -17,6 +17,12 @@ use crate::text;
 /// The mod's own nodes (phase 0's list).
 pub const EDIT: &str = "permissions.edit";
 pub const VIEW: &str = "permissions.view";
+/// Setting a typed value (`meta set`/`unset`) or giving on a role that carries one: a value such
+/// as `punishments.max-ban` is authority like a node, but has no Boolean to hold, so one node
+/// stands for all of them. Level 4 by default: only the console, command blocks, level-4
+/// operators and players it is granted to.
+pub const META: &str = "permissions.meta";
+pub const META_LEVEL: i32 = 4;
 pub const WEIGHT: &str = "permissions.weight";
 pub const PREFIX: &str = "permissions.prefix";
 pub const SUFFIX: &str = "permissions.suffix";
@@ -190,6 +196,29 @@ pub fn unheld_in_role(
 }
 
 /// Every node `role` and the roles it inherits grant, each once.
+/// The keys of the typed values (`meta`) role `role` and the roles it inherits set: what giving
+/// it on conveys besides nodes. Prefixes and suffixes are not among them.
+pub fn meta_in_role(roles: &BTreeMap<String, Role>, role: &str) -> Vec<String> {
+    let mut queue = vec![role];
+    let mut seen = HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    while let Some(name) = queue.pop() {
+        let Some((name, r)) = roles.get_key_value(name) else {
+            continue;
+        };
+        if !seen.insert(name.as_str()) {
+            continue;
+        }
+        queue.extend(r.parents.iter().map(String::as_str));
+        for key in r.meta.keys() {
+            if !out.contains(key) {
+                out.push(key.clone());
+            }
+        }
+    }
+    out
+}
+
 pub fn granted_in_role(roles: &BTreeMap<String, Role>, role: &str, now: u64) -> Vec<String> {
     let mut queue = vec![role];
     let mut seen = HashSet::new();
@@ -448,6 +477,22 @@ mod tests {
     ) -> bool {
         answer(roles, Some(user), &bool_node(node), &default, op, NOW)
             == Ok(PermissionValue::Boolean(true))
+    }
+
+    #[test]
+    fn a_role_conveys_the_values_it_inherits() {
+        let mut roles = BTreeMap::new();
+        let mut helper = Role::default();
+        helper
+            .meta
+            .insert("punishments.max-ban".into(), crate::model::MetaValue::Integer(3600));
+        roles.insert("helper".to_owned(), helper);
+        let mut trainee = Role::default();
+        trainee.parents.push("helper".into());
+        roles.insert("trainee".to_owned(), trainee);
+        roles.insert("plain".to_owned(), Role::default());
+        assert_eq!(meta_in_role(&roles, "trainee"), ["punishments.max-ban"]);
+        assert!(meta_in_role(&roles, "plain").is_empty());
     }
 
     #[test]

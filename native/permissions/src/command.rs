@@ -25,6 +25,10 @@ pub fn gather(nodes: &mut dyn PermissionNodes) {
     let level3 = NodeDefault::Level(PermissionLevel::from_level(3));
     let empty = || NodeDefault::Value(PermissionValue::Text(Text::literal("")));
     let declared = [
+        (
+            bool_node(resolve::META),
+            NodeDefault::Level(PermissionLevel::from_level(resolve::META_LEVEL)),
+        ),
         (bool_node(EDIT), level3.clone()),
         (bool_node(VIEW), level3),
         (
@@ -709,6 +713,32 @@ pub fn grant_allowed(
     holds
 }
 
+/// Whether the source may set a typed value or give on a role that carries one: the console,
+/// command blocks and level-4 operators may, a function never, a player who holds
+/// `permissions.meta`. Tells the player when not.
+pub fn meta_allowed(host: &mut dyn ServerHost, source: &CommandSource, what: &str) -> bool {
+    let allowed = match origin(source) {
+        Origin::Trusted => true,
+        Origin::Untrusted => false,
+        Origin::Player(..) => {
+            actor(host, source) == Actor::Bypass || allowed(host, source, resolve::META)
+        }
+    };
+    if !allowed {
+        reply(
+            host,
+            &message("meta-not-held", &[("what", what), ("node", resolve::META)]),
+        );
+    }
+    allowed
+}
+
+/// Whether a holder change sets or removes a typed value (`meta set`, `meta unset`): a value
+/// removed falls back to the node's default, which can be looser (no cap at all).
+fn sets_meta(tail: &[&str]) -> bool {
+    matches!(tail, ["meta", "set" | "unset"])
+}
+
 /// Whether the player who runs a change may give the role `role` on (to a player, as a parent, or
 /// by promoting onto it): every node it and the roles it inherits grant must be one they could
 /// grant themselves (`grant_allowed`'s rule). The console, command blocks and level-4 operators
@@ -724,6 +754,12 @@ pub fn role_allowed(host: &mut dyn ServerHost, source: &CommandSource, role: &st
     };
     if actor(host, source) == Actor::Bypass {
         return true;
+    }
+    // The values it and its parents set are conveyed with it, under the one rule `meta set`
+    // follows.
+    let meta = store::with(|s| resolve::meta_in_role(&s.config.roles, role)).unwrap_or_default();
+    if !meta.is_empty() && !meta_allowed(host, source, &format!("{role} ({})", meta.join(", "))) {
+        return false;
     }
     let uuid = player.uuid();
     let level = host.operator_level(uuid).unwrap_or(0);
@@ -967,6 +1003,11 @@ fn user(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvocati
             if !grant_of_command_allowed(host, source, inv, tail) {
                 return;
             }
+            if sets_meta(tail)
+                && !meta_allowed(host, source, &arg_string(inv, "key").unwrap_or_default())
+            {
+                return;
+            }
             let done = change_user(host, source, uuid, &name, |_, u, _, now| {
                 let target = u.name.clone();
                 let h = Holder {
@@ -1167,6 +1208,11 @@ fn role(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvocati
             if !grant_of_command_allowed(host, source, inv, tail) {
                 return;
             }
+            if sets_meta(tail)
+                && !meta_allowed(host, source, &arg_string(inv, "key").unwrap_or_default())
+            {
+                return;
+            }
             let done = change_config(host, source, |c, a, now| {
                 edit::guard_role(c, a, &name)?;
                 let r = c.roles.get_mut(&name).expect("guarded");
@@ -1319,6 +1365,24 @@ mod tests {
         ] {
             assert!(!granted(failed), "{failed:?}");
         }
+    }
+
+    #[test]
+    fn typed_values_need_their_own_node() {
+        assert!(sets_meta(&["meta", "set"]));
+        assert!(sets_meta(&["meta", "unset"]));
+        assert!(!sets_meta(&["meta", "setprefix"]));
+        assert!(!sets_meta(&["permission", "set"]));
+        let mut host = mod_api::testing::FakeHost::new();
+        let function = CommandSource::Function {
+            id: mod_api::Identifier::parse("smp:caps").unwrap(),
+            permission: PermissionLevel::Owners,
+        };
+        assert!(!meta_allowed(&mut host, &function, "punishments.max-ban"));
+        let console = CommandSource::Console {
+            permission: PermissionLevel::Owners,
+        };
+        assert!(meta_allowed(&mut host, &console, "punishments.max-ban"));
     }
 
     #[test]

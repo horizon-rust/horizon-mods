@@ -47,6 +47,10 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
         "&cYou can't grant {node}: you don't have it yourself.",
     ),
     (
+        "meta-not-held",
+        "&cYou can't set or give typed values ({what}): that needs {node}.",
+    ),
+    (
         "grant-role-not-held",
         "&cYou can't give {role}: it grants {node} (itself or through a role it inherits), which you don't have yourself.",
     ),

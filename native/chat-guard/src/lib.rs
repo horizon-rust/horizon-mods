@@ -127,6 +127,9 @@ struct Guard {
     state: State,
     levels: Levels,
     ignores: Ignores,
+    /// Why `ignores.json` didn't load: it is left as it is, and the lists can't change until it
+    /// is fixed and the server restarted.
+    ignores_broken: Option<String>,
     directory: PathBuf,
     /// The players on, by UUID.
     online: HashMap<u128, String>,
@@ -138,12 +141,22 @@ struct Guard {
 }
 
 impl Guard {
-    fn new(settings: Settings, lists: Lists, ignores: Ignores, directory: PathBuf) -> Self {
+    fn new(
+        settings: Settings,
+        lists: Lists,
+        ignores: Result<Ignores, String>,
+        directory: PathBuf,
+    ) -> Self {
+        let (ignores, ignores_broken) = match ignores {
+            Ok(ignores) => (ignores, None),
+            Err(error) => (Ignores::default(), Some(error)),
+        };
         Self {
             on: settings.enabled.0,
             state: State::new(settings, lists),
             levels: Levels::default(),
             ignores,
+            ignores_broken,
             directory,
             online: HashMap::new(),
             alerts: Vec::new(),
@@ -365,13 +378,14 @@ impl ChatGuard {
             Err(ConfigFileError::NotFound) => Ok(Ignores::default()),
             Err(error) => Err(error.to_string()),
         }
-        .unwrap_or_else(|error| {
+        .inspect_err(|error| {
             console(
                 host,
                 ConsoleLevel::Warn,
-                &format!("cannot read {IGNORES}, starting it empty: {error}"),
+                &format!(
+                    "cannot read {IGNORES} ({error}): it is left as it is, nobody's ignores apply, and /ignore changes nothing until it is fixed and the server restarted"
+                ),
             );
-            Ignores::default()
         });
         *self.lock() = Some(Guard::new(settings, lists, ignores, directory));
     }
@@ -584,6 +598,12 @@ impl ChatGuard {
             _ => None,
         };
         let Some((line, save)) = self.with(|g| {
+            if g.ignores_broken.is_some() {
+                return (
+                    "Ignore lists can't change right now: the server couldn't read them. Staff have been told in the log.".to_owned(),
+                    None,
+                );
+            }
             if literal == "unignore" {
                 let Some(CommandArgumentValue::String(name)) = target else {
                     return ("Usage: /unignore <player>".to_owned(), None);

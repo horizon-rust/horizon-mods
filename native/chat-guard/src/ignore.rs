@@ -17,22 +17,26 @@ struct Saved {
 pub struct Ignores(HashMap<u128, BTreeMap<u128, String>>);
 
 impl Ignores {
+    /// The saved lists. A UUID that doesn't read refuses the whole file, which is then kept as
+    /// it is (never written over with what could be read).
     pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
         let saved: Saved = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-        let id = |text: &str| u128::from_str_radix(&text.replace('-', ""), 16).ok();
-        Ok(Self(
-            saved
-                .players
-                .iter()
-                .filter_map(|(player, ignored)| {
-                    let ignored = ignored
-                        .iter()
-                        .filter_map(|(other, name)| Some((id(other)?, name.clone())))
-                        .collect();
-                    Some((id(player)?, ignored))
-                })
-                .collect(),
-        ))
+        let id = |text: &str| {
+            let hex = text.replace('-', "");
+            (hex.len() == 32)
+                .then(|| u128::from_str_radix(&hex, 16).ok())
+                .flatten()
+                .ok_or_else(|| format!("\"{text}\" is not a UUID"))
+        };
+        let mut players = HashMap::new();
+        for (player, ignored) in &saved.players {
+            let mut list = BTreeMap::new();
+            for (other, name) in ignored {
+                list.insert(id(other)?, name.clone());
+            }
+            players.insert(id(player)?, list);
+        }
+        Ok(Self(players))
     }
 
     pub fn to_json(&self) -> Vec<u8> {
@@ -91,6 +95,14 @@ impl Ignores {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_with_a_bad_uuid_is_refused_whole() {
+        let bad = br#"{"players":{"00000000-0000-0000-0000-000000000001":{"nope":"Bob"}}}"#;
+        assert!(Ignores::from_json(bad).is_err());
+        let bad = br#"{"players":{"x":{}}}"#;
+        assert!(Ignores::from_json(bad).is_err());
+    }
 
     #[test]
     fn the_list_survives_a_save_and_is_removed_by_name() {

@@ -83,7 +83,9 @@ from `config/chat_guard.toml` as the server starts: change it and restart (a rel
 - `logs/chat-guard.log`: one line per refused text (and per `alert` match), with its wording, for operators:
   `2026-12-02T18:05:39Z <name> <uuid> chat slur hit 2 muted: <text>`. An anvil name typed over writes one line. At 8 MiB the log moves to `chat-guard.log.1` (replacing the older one) and a new one starts.
   The console names who was muted, kicked or banned, never the text.
-- `horizon-mod-data/chat_guard/ignores.json`: the ignore lists.
+- `horizon-mod-data/chat_guard/ignores.json`: the ignore lists. One that doesn't read (a UUID that isn't one
+  included) is left as it is and logged; until it is fixed and the server restarted nobody's ignores apply and
+  `/ignore` changes nothing, so it is never written over.
 - Mutes and bans are the punishments mod's (its ID, history and `/mutelist`), reasoned "... (Chat Guard)". Without it
   a ban is in `banned-players.json` with `chat_guard` as who. A ban counts once `banned-players.json` holds it (else
   the server's own ban is made), and a mute once the punishments mod saved it in

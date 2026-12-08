@@ -25,8 +25,43 @@ pub struct Freeze {
 impl Freeze {
     pub fn open(dir: &Path) -> Result<Self, String> {
         let path = dir.join("frozen.json");
-        let data = store::read_json(&path)?;
+        // A damaged file keeps everyone in it frozen: the UUIDs that can still be read.
+        let data = store::read_json_or_salvage(&path, |text| {
+            store::uuids_in(text)
+                .into_iter()
+                .map(|u| {
+                    let entry = Frozen {
+                        name: "?".to_owned(),
+                        by_name: "?".to_owned(),
+                        at: store::now_ms(),
+                    };
+                    (store::uuid_string(u), entry)
+                })
+                .collect()
+        })?;
         Ok(Self { path, data })
+    }
+
+    /// Everyone frozen: UUID and the entry.
+    pub fn all(&self) -> Vec<(u128, &Frozen)> {
+        self.data
+            .iter()
+            .filter_map(|(k, v)| Some((store::parse_uuid(k)?, v)))
+            .collect()
+    }
+
+    /// Who a frozen player is by what an operator typed: their UUID, or the name they were
+    /// frozen under (any case), so a player who has renamed since can still be let go.
+    pub fn find(&self, word: &str) -> Option<(u128, String)> {
+        let by_uuid = store::parse_uuid(word).filter(|u| self.is(*u));
+        let found = by_uuid.or_else(|| {
+            self.all()
+                .into_iter()
+                .find(|(_, f)| f.name.eq_ignore_ascii_case(word))
+                .map(|(u, _)| u)
+        })?;
+        let name = self.data.get(&store::uuid_string(found))?.name.clone();
+        Some((found, name))
     }
 
     pub fn is(&self, uuid: u128) -> bool {
@@ -76,6 +111,46 @@ pub fn command_allowed(line: &str, allowed: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_file_keeps_its_players_frozen_and_is_kept_aside() {
+        let dir = store::scratch("freeze-damaged");
+        let path = dir.join("frozen.json");
+        let damaged = r#"{"00000000-0000-0000-0000-000000000002": {"name": "Ste"#;
+        std::fs::write(&path, damaged).unwrap();
+        let freeze = Freeze::open(&dir).unwrap();
+        assert!(freeze.is(2), "still frozen");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("frozen.json.broken")).unwrap(),
+            damaged
+        );
+        // A second damage doesn't replace the first copy.
+        std::fs::write(&path, "{").unwrap();
+        assert!(!Freeze::open(&dir).unwrap().is(2));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("frozen.json.broken")).unwrap(),
+            damaged
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("frozen.json.broken.2")).unwrap(),
+            "{"
+        );
+    }
+
+    #[test]
+    fn a_player_is_found_by_uuid_or_the_name_they_were_frozen_under() {
+        let dir = store::scratch("freeze-find");
+        let mut freeze = Freeze::open(&dir).unwrap();
+        let entry = Frozen {
+            name: "OldName".into(),
+            ..Frozen::default()
+        };
+        freeze.freeze(7, entry).unwrap();
+        let found = Some((7, "OldName".to_owned()));
+        assert_eq!(freeze.find("oldname"), found);
+        assert_eq!(freeze.find(&store::uuid_string(7)), found);
+        assert_eq!(freeze.find("NewName"), None);
+    }
 
     #[test]
     fn only_falling_and_looking_are_left() {

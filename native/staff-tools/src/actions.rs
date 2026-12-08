@@ -88,6 +88,28 @@ pub fn hold(host: &mut dyn ServerHost, uuid: u128) {
     }
 }
 
+/// `/freeze list`: who is frozen, by the name they were frozen under.
+pub fn freeze_list(host: &mut dyn ServerHost, actor: &Actor) {
+    let names = state::with(|s| {
+        s.freeze
+            .as_ref()
+            .map(|f| {
+                f.all()
+                    .iter()
+                    .map(|(_, e)| e.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .ok()
+    })
+    .flatten();
+    match names {
+        Some(names) if names.is_empty() => actor.answer(host, "freeze-none", &[]),
+        Some(names) => actor.answer(host, "freeze-list", &[("players", &names)]),
+        None => actor.answer(host, "freeze-broken", &[]),
+    }
+}
+
 pub fn set_frozen(host: &mut dyn ServerHost, actor: &Actor, uuid: u128, name: &str, freeze: bool) {
     if actor.uuid == Some(uuid) {
         return actor.answer(host, "not-self", &[]);
@@ -357,6 +379,7 @@ pub fn toggle_spy(host: &mut dyn ServerHost, actor: &Actor) {
 /// The recipient and text of a private message command (`/msg`, `/tell`, `/w`).
 pub fn private_message(command: &str) -> Option<(&str, &str)> {
     let (root, rest) = command.split_once(' ')?;
+    let root = root.strip_prefix("minecraft:").unwrap_or(root);
     if !matches!(root, "msg" | "tell" | "w") {
         return None;
     }
@@ -426,6 +449,11 @@ mod tests {
             Some(("Bob", "hi there"))
         );
         assert_eq!(private_message("w Bob x"), Some(("Bob", "x")));
+        assert_eq!(
+            private_message("minecraft:msg Bob hi"),
+            Some(("Bob", "hi")),
+            "the namespaced command is a message too"
+        );
         assert_eq!(private_message("tell Bob"), None);
         assert_eq!(private_message("me waves at Bob"), None);
     }

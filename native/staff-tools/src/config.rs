@@ -52,6 +52,9 @@ pub struct Reports {
     pub cooldown_seconds: i64,
     /// Longer reasons are cut to this many characters.
     pub max_reason: usize,
+    /// Reports the whole server takes in an hour, from all players together (0: no limit), so
+    /// many accounts can't flood `reports.log` and the staff's chat.
+    pub max_per_hour: usize,
 }
 
 impl Default for Reports {
@@ -60,6 +63,7 @@ impl Default for Reports {
             enabled: true,
             cooldown_seconds: 120,
             max_reason: 200,
+            max_per_hour: 60,
         }
     }
 }

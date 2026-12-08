@@ -91,28 +91,35 @@ fn rank(host: &mut dyn ServerHost, uuid: u128) -> Option<i64> {
 /// Whether the player `actor` may act on `target`: their rank is above it. Level-4 operators
 /// pass; a rank that can't be read refuses.
 pub fn outranks(host: &mut dyn ServerHost, actor: u128, target: u128) -> bool {
-    if host.operator_level(actor).unwrap_or(0) >= 4 {
+    let level = host.operator_level(actor).unwrap_or(0);
+    if level >= 4 {
         return true;
     }
-    match (rank(host, actor), rank(host, target)) {
-        (Some(actor), Some(target)) => above(actor, target),
-        _ => false,
-    }
+    let ranks = (rank(host, actor), rank(host, target));
+    allowed(level, ranks.0, ranks.1)
 }
 
-fn above(actor: i64, target: i64) -> bool {
-    actor > target
+/// The rule: a level-4 operator passes, otherwise the actor's rank must be known, the target's
+/// too, and the actor's strictly above.
+fn allowed(level: u8, actor: Option<i64>, target: Option<i64>) -> bool {
+    level >= 4 || matches!((actor, target), (Some(a), Some(t)) if a > t)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::allowed;
+
     #[test]
     fn rank_protection_needs_a_rank_strictly_above_the_targets() {
         // Weights from `permissions`: a roleless level-3 operator (30) on a plain player (0).
-        assert!(super::above(30, 0));
+        assert!(allowed(3, Some(30), Some(0)));
         // A Mod (20) on a roleless level-4 operator (40).
-        assert!(!super::above(20, 40));
+        assert!(!allowed(3, Some(20), Some(40)));
         // Equal weights, two plain players included.
-        assert!(!super::above(20, 20) && !super::above(0, 0));
+        assert!(!allowed(3, Some(20), Some(20)) && !allowed(0, Some(0), Some(0)));
+        // A rank that can't be read refuses, on either side.
+        assert!(!allowed(3, None, Some(0)) && !allowed(3, Some(30), None));
+        // A level-4 operator passes whatever the ranks say.
+        assert!(allowed(4, Some(0), Some(100)) && allowed(4, None, None));
     }
 }

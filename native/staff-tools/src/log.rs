@@ -49,13 +49,14 @@ impl StaffLog {
     }
 
     pub fn append(&self, entry: &Entry) -> Result<(), String> {
-        store::append_line(&self.path, entry)
+        store::append_capped(&self.path, entry, store::LOG_MAX_BYTES)
     }
 
     /// Page `page` (from 1) of everything, or of what `player` did or had done to them.
     pub fn page(&self, player: Option<u128>, page: usize) -> Page {
         let uuid = player.map(store::uuid_string);
-        let mut all: Vec<Entry> = store::read_lines(&self.path);
+        // The newest part of the log: memory stays bounded however long it has run.
+        let mut all: Vec<Entry> = store::read_recent(&self.path, store::READ_TAIL_BYTES);
         if let Some(uuid) = &uuid {
             all.retain(|e| e.about(uuid));
         }
@@ -73,7 +74,9 @@ impl StaffLog {
     /// Removes every line naming `uuid`, as staff or as target.
     pub fn purge(&self, uuid: u128) -> Result<usize, String> {
         let uuid = store::uuid_string(uuid);
-        store::purge_lines(&self.path, |e: &Entry| e.about(&uuid))
+        let about = |e: &Entry| e.about(&uuid);
+        Ok(store::purge_lines(&self.path, about)?
+            + store::purge_lines(&store::rotated(&self.path), about)?)
     }
 }
 

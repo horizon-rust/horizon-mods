@@ -288,6 +288,11 @@ pub fn clicked(host: &mut dyn ServerHost, viewer: u128, window: i32, slot: i32, 
     let Some((target, name)) = target else {
         return true;
     };
+    // Nor may their rank have fallen to the target's or below since it opened.
+    if viewer != target && !actor.may_act_on(host, target) {
+        host.close_menu(viewer);
+        return true;
+    }
     // Each move is in the log before it is made; one the log refuses isn't made.
     let mut record = |m: &Move| {
         let action = if m.take { "invsee-take" } else { "invsee-put" };

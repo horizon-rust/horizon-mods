@@ -24,7 +24,13 @@ impl Vanish {
     /// `vanish.json` in `dir`; an error when it exists but can't be read.
     pub fn open(dir: &Path) -> Result<Self, String> {
         let path = dir.join("vanish.json");
-        let data = store::read_json(&path)?;
+        // A damaged file keeps everyone in it vanished: the UUIDs that can still be read.
+        let data = store::read_json_or_salvage(&path, |text| Data {
+            vanished: store::uuids_in(text)
+                .into_iter()
+                .map(|u| (store::uuid_string(u), "?".to_owned()))
+                .collect(),
+        })?;
         Ok(Self { path, data })
     }
 

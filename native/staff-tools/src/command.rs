@@ -20,6 +20,7 @@ const USAGES: &[(&str, &str)] = &[
     ("reports <page:integer>", perm::REPORTS),
     ("freeze <player:word>", perm::FREEZE),
     ("unfreeze <player:word>", perm::FREEZE),
+    ("freeze list", perm::FREEZE),
     ("sc", perm::CHAT),
     ("sc <message:text>", perm::CHAT),
     ("socialspy", perm::SOCIALSPY),
@@ -110,9 +111,19 @@ pub fn run(
             }
             None => actor.answer(host, "needs-player", &[]),
         },
-        [root @ ("freeze" | "unfreeze")] => {
+        ["freeze", "list"] => actions::freeze_list(host, actor),
+        ["freeze"] => {
             if let Some((uuid, name)) = target(host, actor, invocation) {
-                actions::set_frozen(host, actor, uuid, &name, *root == "freeze");
+                actions::set_frozen(host, actor, uuid, &name, true);
+            }
+        }
+        ["unfreeze"] => {
+            // A frozen player who has renamed since is found by UUID or the name they had.
+            let word = word(invocation, "player").unwrap_or_default();
+            let frozen =
+                state::with(|s| s.freeze.as_ref().ok().and_then(|f| f.find(word))).flatten();
+            if let Some((uuid, name)) = frozen.or_else(|| target(host, actor, invocation)) {
+                actions::set_frozen(host, actor, uuid, &name, false);
             }
         }
         ["sc"] => match word(invocation, "message") {

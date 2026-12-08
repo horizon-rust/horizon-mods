@@ -1,9 +1,12 @@
 //! The SMP's staff files, copied at the mod's first start: `vanish.json`, `reports.log` and
-//! `last_positions.json` from `<world>/horizon-smp/`. The formats are the same; the SMP's files
-//! stay where they are.
+//! `last_positions.json` from `<world>/horizon-smp/`, whose formats are the same, and the SMP's
+//! `staff.log`, whose lines (`<time stamp> <text>`) are written into this mod's `staff.log` ahead
+//! of what it holds, so the `/invsee` and `/endersee` history stays. The SMP's files stay where
+//! they are.
 
 use std::path::Path;
 
+use crate::log::Entry;
 use crate::store;
 
 /// The folder of the SMP's files in the world's folder.
@@ -11,6 +14,45 @@ pub const SMP_DIR: &str = "horizon-smp";
 const FILES: [&str; 3] = ["vanish.json", "reports.log", "last_positions.json"];
 /// Written once the import has run, so it never runs again.
 const MARKER: &str = "smp-imported";
+
+const STAFF_LOG: &str = "staff.log";
+
+/// The SMP's `staff.log` lines as this mod's entries, written in front of this mod's own log.
+/// How many lines, or None when the SMP has none.
+fn smp_staff_log(smp: &Path, dir: &Path) -> Result<Option<usize>, String> {
+    let text = match std::fs::read(smp.join(STAFF_LOG)) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", smp.join(STAFF_LOG).display())),
+    };
+    let mut out = String::new();
+    let mut count = 0;
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let (stamp, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let (time, detail) = match store::parse_iso_ms(stamp) {
+            Some(time) => (time, rest),
+            None => (0, line),
+        };
+        let entry = Entry {
+            time,
+            by_name: "SMP".to_owned(),
+            action: "smp-staff".to_owned(),
+            detail: detail.to_owned(),
+            ..Entry::default()
+        };
+        out.push_str(&serde_json::to_string(&entry).map_err(|e| e.to_string())?);
+        out.push('\n');
+        count += 1;
+    }
+    let to = dir.join(STAFF_LOG);
+    match std::fs::read(&to) {
+        Ok(own) => out.push_str(&String::from_utf8_lossy(&own)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", to.display())),
+    }
+    store::write_atomic(&to, out.as_bytes()).map_err(|e| format!("{}: {e}", to.display()))?;
+    Ok(Some(count))
+}
 
 /// Copies what the SMP has into `dir`, once. Never replaces a file of this mod's. Returns what
 /// it copied; on a failure the marker isn't written, so the next start tries again.
@@ -33,6 +75,9 @@ pub fn from_smp(smp: &Path, dir: &Path) -> Result<Vec<&'static str>, String> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("{}: {e}", from.display())),
         }
+    }
+    if smp_staff_log(smp, dir)?.is_some() {
+        copied.push(STAFF_LOG);
     }
     store::write_atomic(&dir.join(MARKER), b"").map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(copied)
@@ -64,6 +109,8 @@ mod tests {
 }
 "#;
 
+    const STAFF: &str = "2026-12-01T10:30:15Z Alex edited Steve's inventory: took 5 torch\n";
+
     #[test]
     fn smp_files_are_read_after_the_first_start_and_left_in_place() {
         let world = store::scratch("migrate");
@@ -73,10 +120,36 @@ mod tests {
             ("vanish.json", VANISH),
             ("reports.log", REPORT),
             ("last_positions.json", LAST),
+            ("staff.log", STAFF),
         ] {
             store::write_atomic(&smp.join(name), text.as_bytes()).unwrap();
         }
-        assert_eq!(from_smp(&smp, &dir).unwrap(), FILES);
+        // This mod's own log already has a line: the SMP's go in front of it.
+        crate::log::StaffLog::new(&dir)
+            .append(&Entry {
+                time: 1_800_000_000_000,
+                action: "freeze".into(),
+                ..Entry::default()
+            })
+            .unwrap();
+        assert_eq!(
+            from_smp(&smp, &dir).unwrap(),
+            [
+                "vanish.json",
+                "reports.log",
+                "last_positions.json",
+                "staff.log"
+            ]
+        );
+        let log = crate::log::StaffLog::new(&dir).page(None, 1);
+        let actions: Vec<_> = log.rows.iter().map(|e| e.action.as_str()).collect();
+        assert_eq!(actions, ["freeze", "smp-staff"], "newest first");
+        // 2026-12-01 10:30:15 UTC, and the text after the stamp.
+        assert_eq!(log.rows[1].time, 1_796_121_015_000);
+        assert_eq!(
+            log.rows[1].detail,
+            "Alex edited Steve's inventory: took 5 torch"
+        );
         assert!(Vanish::open(&dir).unwrap().is(1));
         let reports = Reports::open(&dir);
         let newest = reports.newest().next().expect("the SMP's report");

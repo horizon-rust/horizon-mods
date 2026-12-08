@@ -57,13 +57,124 @@ pub fn append_line<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), St
     file.sync_data().map_err(error)
 }
 
-/// The entries of a line log, oldest first; lines that don't read are left out.
-pub fn read_lines<T: serde::de::DeserializeOwned>(path: &Path) -> Vec<T> {
-    let bytes = fs::read(path).unwrap_or_default();
+/// A line log grows to this size, then moves to `<name>.1` (replacing the older one) and starts
+/// again: the two files hold the newest lines, and nothing grows without end.
+pub const LOG_MAX_BYTES: u64 = 8 * 1024 * 1024;
+/// How much of the end of a log is read to show it: memory stays bounded however large it is.
+pub const READ_TAIL_BYTES: u64 = 2 * 1024 * 1024;
+
+/// `<name>.1`, where a full log goes.
+pub fn rotated(path: &Path) -> std::path::PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".1");
+    path.with_file_name(name)
+}
+
+/// The entries in the last `max_bytes` of a line log, oldest first; lines that don't read are
+/// left out, and so is a line the cut went through.
+pub fn read_tail<T: serde::de::DeserializeOwned>(path: &Path, max_bytes: u64) -> Vec<T> {
+    use std::io::{Read, Seek, SeekFrom};
+    let read = || -> io::Result<Vec<u8>> {
+        let mut file = File::open(path)?;
+        let from = file.metadata()?.len().saturating_sub(max_bytes);
+        file.seek(SeekFrom::Start(from))?;
+        let mut bytes = Vec::new();
+        file.take(max_bytes).read_to_end(&mut bytes)?;
+        if from > 0 {
+            let cut = bytes
+                .iter()
+                .position(|b| *b == b'\n')
+                .map_or(bytes.len(), |i| i + 1);
+            bytes.drain(..cut);
+        }
+        Ok(bytes)
+    };
+    let bytes = read().unwrap_or_default();
     String::from_utf8_lossy(&bytes)
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect()
+}
+
+/// The newest entries of a line log, oldest first: the end of the live file and, if that is
+/// short, of the rotated one, at most about `max_bytes` in all.
+pub fn read_recent<T: serde::de::DeserializeOwned>(path: &Path, max_bytes: u64) -> Vec<T> {
+    let live = fs::metadata(path).map_or(0, |m| m.len());
+    let mut all: Vec<T> = if live < max_bytes {
+        read_tail(&rotated(path), max_bytes - live)
+    } else {
+        Vec::new()
+    };
+    all.extend(read_tail::<T>(path, max_bytes));
+    all
+}
+
+/// Appends one JSON line like [`append_line`], first moving a log that reached `max_bytes` to
+/// `<name>.1`.
+pub fn append_capped<T: serde::Serialize>(
+    path: &Path,
+    value: &T,
+    max_bytes: u64,
+) -> Result<(), String> {
+    if fs::metadata(path).is_ok_and(|m| m.len() >= max_bytes) {
+        fs::rename(path, rotated(path)).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    append_line(path, value)
+}
+
+/// A JSON document that may be damaged. Read as [`read_json`] does, except that a file that
+/// doesn't parse is moved to `<name>.broken` (`.broken.2`... when that exists: a damaged copy
+/// is never overwritten), what `salvage` makes of its text is written in its place, and the
+/// server log says so. An error only when the damaged file can't be moved.
+pub fn read_json_or_salvage<T: serde::de::DeserializeOwned + serde::Serialize + Default>(
+    path: &Path,
+    salvage: impl Fn(&str) -> T,
+) -> Result<T, String> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let parse_error = match serde_json::from_slice::<T>(&bytes) {
+        Ok(value) => return Ok(value),
+        Err(e) => e,
+    };
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let aside = (1u32..)
+        .map(|n| match n {
+            1 => path.with_file_name(format!("{name}.broken")),
+            n => path.with_file_name(format!("{name}.broken.{n}")),
+        })
+        .find(|p| !p.exists())
+        .expect("an unused name");
+    fs::rename(path, &aside).map_err(|e| {
+        format!(
+            "{} can't be read ({parse_error}) and can't be moved aside: {e}",
+            path.display()
+        )
+    })?;
+    let salvaged = salvage(&String::from_utf8_lossy(&bytes));
+    eprintln!(
+        "[staff-tools] !! {} is damaged ({parse_error}). The damaged copy is kept as {}; what \
+         could be read from it was written to {}. Check it.",
+        path.display(),
+        aside.display(),
+        path.display()
+    );
+    write_json(path, &salvaged)?;
+    Ok(salvaged)
+}
+
+/// Every UUID written in `text`, for a damaged file whose keys are UUIDs.
+pub fn uuids_in(text: &str) -> Vec<u128> {
+    let mut found: Vec<u128> = (0..text.len().saturating_sub(35))
+        .filter_map(|i| text.get(i..i + 36))
+        .filter(|w| w.matches('-').count() == 4)
+        .filter_map(parse_uuid)
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 /// Rewrites a line log without the lines `drop` picks; a line that doesn't read stays.
@@ -116,6 +227,25 @@ pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Ms since the epoch from `2026-11-02T14:05:09Z`, the SMP's time stamp.
+pub fn parse_iso_ms(stamp: &str) -> Option<i64> {
+    let num = |range: std::ops::Range<usize>| stamp.get(range)?.parse::<i64>().ok();
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, min, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    let sep = |i: usize, c: u8| stamp.as_bytes().get(i) == Some(&c);
+    if !(sep(4, b'-') && sep(7, b'-') && sep(10, b'T') && sep(13, b':') && sep(16, b':')) {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil.
+    let y = y - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(((days * 24 + h) * 60 + min) * 60_000 + sec * 1000)
 }
 
 /// `2026-11-02 14:05` from ms since the epoch (UTC).

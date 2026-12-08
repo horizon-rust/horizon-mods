@@ -13,7 +13,7 @@ with operator levels, and with a permission handler such as `permissions` when o
 | `/report <player> <reason>` | `staff-tools.report` | everyone | tells the staff |
 | `/reports [page]`, `/reports menu` | `staff-tools.reports` | op 3 | the reports, newest first; holders are told of new ones |
 | `/staff lastpos <player>` | `staff-tools.lastpos` | op 3 | where they left; click to go there |
-| `/freeze <player>`, `/unfreeze <player>` | `staff-tools.freeze` | op 3 | see below |
+| `/freeze <player>`, `/freeze list`, `/unfreeze <player>` | `staff-tools.freeze` | op 3 | see below |
 | `/sc <message>`, `/sc` | `staff-tools.chat` | op 3 | staff chat: one line, or everything you say until `/sc` again |
 | `/socialspy` | `staff-tools.socialspy` | op 3 | shows you others' `/msg`, `/tell` and `/w` |
 | `/staffmode` | `staff-tools.mode` | op 3 | see below |
@@ -53,6 +53,9 @@ Leaving the server doesn't end a vanish: only `/vanish` and `/staffmode` do.
 A vanish is applied to a player once they have joined, so after a **server restart** a vanished player's first join
 is announced. Rejoins while the server runs stay quiet.
 
+`/unfreeze` takes the player's name, their UUID, or the name they were frozen under, so a player who renamed while
+frozen can still be let go. `/freeze list` shows who is frozen.
+
 ## Purge
 
 `/staff purge <player>` removes this mod's `staff.log` lines, reports and last position about them (the purge
@@ -66,10 +69,21 @@ and says so.
 In `horizon-mod-data/staff_tools/`: `staff.log` and `reports.log` (a JSON object a line), `vanish.json`,
 `frozen.json`, `last_positions.json`, `toggles.json` (social spy and staff chat) and `staffmode/`.
 
+**A damaged `frozen.json` or `vanish.json`** is never replaced by an empty file and nobody is freed or revealed by
+it: the mod moves it to `frozen.json.broken` (`.broken.2`, ... if that exists; a damaged copy is never overwritten),
+writes a new file with every UUID it could still read from the damaged one (named `?` until they act again), and
+prints a `[staff-tools] !!` line to the server log. Check the two files and fix the new one by hand if the
+salvage is wrong. A file that can't be read at all (permissions) turns the feature off and is left alone.
+
+**Log size.** `staff.log` and `reports.log` move to `staff.log.1` and `reports.log.1` (replacing the older one) at
+8 MiB, so each is at most about 16 MiB with its rotated file. `/staff log` reads the newest 2 MiB and `/reports`
+the newest 100 reports, whatever the file size. `/staff purge` cleans both files.
+
 ## Coming from the SMP
 
 At its first start the mod copies `vanish.json`, `reports.log` and `last_positions.json` from
-`<world>/horizon-smp/`, and leaves the SMP's files where they are. `/smpadmin lastpos` is `/staff lastpos` here.
+`<world>/horizon-smp/`, and adds the SMP's `staff.log` (the `/invsee` and `/endersee` summaries) to its own `staff.log`
+as `smp-staff` entries ahead of its own lines, with the SMP's time stamp. It leaves the SMP's files where they are. `/smpadmin lastpos` is `/staff lastpos` here.
 SMP's `reports` settings in its `config.json` are not read: set them below.
 
 SMP versions that still have `/vanish`, `/invsee`, `/endersee`, `/report` and `/reports` register the same names.
@@ -91,6 +105,7 @@ vanish = true
 enabled = true
 cooldown_seconds = 120
 max_reason = 200
+max_per_hour = 60          # reports the whole server takes an hour, all players together; 0 is no limit
 
 [purge]
 commands = ["punishments purge {player}", "co purge user:{player}", "alts purge {player}"]

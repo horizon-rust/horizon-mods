@@ -66,6 +66,10 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("report-self", "&cYou can't report yourself."),
     ("report-wait", "&cWait {time} before your next report."),
     (
+        "report-busy",
+        "&cThe server has had many reports lately: try again in {time}.",
+    ),
+    (
         "report-sent",
         "&aThanks, your report on {player} was sent to the staff.",
     ),
@@ -115,6 +119,8 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("freeze-done", "&b{player} is frozen."),
     ("freeze-already", "&c{player} is already frozen."),
     ("freeze-not", "&c{player} isn't frozen."),
+    ("freeze-list", "&7Frozen: &f{players}"),
+    ("freeze-none", "&7Nobody is frozen."),
     ("unfreeze-done", "&b{player} is no longer frozen."),
     ("freeze-failed", "&cThe freeze couldn't be saved: {error}"),
     (

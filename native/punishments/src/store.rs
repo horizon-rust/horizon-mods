@@ -52,8 +52,18 @@ pub fn set(state: Option<State>) {
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = state;
 }
 
+/// Whether nothing at all is at `path`: only a confirmed `NotFound`. A link counts as there,
+/// even one whose target is gone; an error looking it up is no answer.
+fn absent(path: &Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e),
+    }
+}
+
 impl State {
-    /// Reads the data file in `dir`; a missing one is an empty history.
+    /// Reads the data file in `dir`; a missing one is an empty history only on a first start.
     pub fn open(dir: &Path, config: Config, messages: Messages) -> Self {
         let mut text = None;
         let (mut data, broken) = match std::fs::read_to_string(dir.join(FILE)) {
@@ -69,15 +79,26 @@ impl State {
                     (Data::default(), Some(e))
                 }
             },
-            // A first start has neither file. A missing file beside a last-good copy was there
-            // before: what it knew (mutes, and the players on each address) is missing.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !dir.join(LAST_GOOD).exists() => {
-                (Data::default(), None)
+            // A first start has neither file, both confirmed absent. A missing file beside a
+            // last-good copy was there before, and one whose entries can't be looked up may have
+            // been: what it knew (mutes, and the players on each address) is missing.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                match (absent(&dir.join(FILE)), absent(&dir.join(LAST_GOOD))) {
+                    (Ok(true), Ok(true)) => (Data::default(), None),
+                    (Ok(true), Ok(false)) => (
+                        Data::default(),
+                        Some(format!("{FILE} is missing, but {LAST_GOOD} shows there was one")),
+                    ),
+                    (Ok(false), _) => (
+                        Data::default(),
+                        Some(format!("{FILE} is there but can't be read (a broken link?)")),
+                    ),
+                    (_, Err(e)) | (Err(e), _) => (
+                        Data::default(),
+                        Some(format!("{FILE} is missing, and whether there was one can't be told: {e}")),
+                    ),
+                }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
-                Data::default(),
-                Some(format!("{FILE} is missing, but {LAST_GOOD} shows there was one")),
-            ),
             Err(e) => (Data::default(), Some(e.to_string())),
         };
         let mut last_good = false;
@@ -347,6 +368,25 @@ mod tests {
         assert!(state.last_good);
         assert!(state.data.mute(7, 1).is_some(), "the last good file's mute holds");
         assert!(state.save().is_err(), "nothing is written in its place");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_last_good_copy_that_cannot_be_looked_up_is_no_first_start() {
+        // A link to nowhere: the path is there, its target isn't.
+        let dir = scratch("unresolved");
+        std::os::unix::fs::symlink(dir.join("gone"), dir.join(LAST_GOOD)).unwrap();
+        let state = State::open(&dir, Config::default(), Messages::default());
+        assert!(state.broken.is_some(), "a backup that can't be read may hold what was lost");
+        assert!(state.save().is_err());
+        // The same for the file itself.
+        let dir = scratch("unresolved-file");
+        std::os::unix::fs::symlink(dir.join("gone"), dir.join(FILE)).unwrap();
+        assert!(State::open(&dir, Config::default(), Messages::default()).broken.is_some());
+        // A folder where the copy should be is no copy either.
+        let dir = scratch("folder");
+        std::fs::create_dir_all(dir.join(LAST_GOOD)).unwrap();
+        assert!(State::open(&dir, Config::default(), Messages::default()).broken.is_some());
     }
 
     #[test]

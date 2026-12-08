@@ -733,6 +733,12 @@ pub fn meta_allowed(host: &mut dyn ServerHost, source: &CommandSource, what: &st
     allowed
 }
 
+/// The typed values `clear` would remove from a player: their own, not their roles'. A prefix or
+/// suffix isn't one.
+fn typed_cleared(user: &User) -> Vec<String> {
+    user.meta.keys().cloned().collect()
+}
+
 /// Whether a holder change sets or removes a typed value (`meta set`, `meta unset`): a value
 /// removed falls back to the node's default, which can be looser (no cap at all).
 fn sets_meta(tail: &[&str]) -> bool {
@@ -991,6 +997,10 @@ fn user(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvocati
             });
         }
         ["clear"] => {
+            let typed = store::with(|s| typed_cleared(s.view(uuid).1)).unwrap_or_default();
+            if !typed.is_empty() && !meta_allowed(host, source, &typed.join(", ")) {
+                return;
+            }
             change_user(host, source, uuid, &name, |_, u, _, _| {
                 *u = User {
                     name: u.name.clone(),
@@ -1383,6 +1393,20 @@ mod tests {
             permission: PermissionLevel::Owners,
         };
         assert!(meta_allowed(&mut host, &console, "punishments.max-ban"));
+    }
+
+    #[test]
+    fn clearing_a_player_removes_their_typed_values_under_the_meta_node() {
+        let mut user = User {
+            prefix: Some("[VIP] ".into()),
+            ..User::default()
+        };
+        assert!(typed_cleared(&user).is_empty(), "a prefix needs only the rank");
+        user.meta.insert(
+            "punishments.max-ban".into(),
+            crate::model::MetaValue::Integer(3600),
+        );
+        assert_eq!(typed_cleared(&user), ["punishments.max-ban"]);
     }
 
     #[test]

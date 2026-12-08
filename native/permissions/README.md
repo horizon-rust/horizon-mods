@@ -66,9 +66,11 @@ Typed values (`meta`, such as `punishments.max-ban`) are authority too, with no 
 player or a role, and to give a role on (to a player, as a parent, or by promoting or demoting onto it) when it or a
 role it inherits sets any value, whether or not that value would change what the player ends up with. The console,
 command blocks and level-4 operators have it; a function never does; grant it to a role to let its players do this.
-Prefixes and suffixes are not typed values here: they need only the rank. Taking a role away (`parent remove`,
-`clear`, a demotion off a role) needs only the rank too, even when it loosens a value such as a cap; `meta unset` needs
-the node.
+Prefixes and suffixes are not typed values here: they need only the rank. Taking a role away (`parent remove`, a
+demotion off a role) needs only the rank too, even when it loosens a value such as a cap. `meta unset` needs the node,
+and so does `clear` when the player has a typed value of their own, which it removes with everything else. Every
+shipped staff role carries or inherits a typed value (a `punishments` cap), so letting a player give roles takes both
+`permissions.edit` and `permissions.meta`; the shipped `admin` role has neither, on purpose.
 
 ## Commands
 

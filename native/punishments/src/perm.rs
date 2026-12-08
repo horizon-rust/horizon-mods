@@ -61,13 +61,13 @@ pub fn declare(nodes: &mut dyn PermissionNodes) {
     for (name, level) in NODES {
         let default = NodeDefault::Level(PermissionLevel::from_level(level.into()));
         if let Err(e) = nodes.add(node(name), default) {
-            eprintln!("[punishments] could not declare {name}: {e}");
+            log::warn!("[punishments] could not declare {name}: {e}");
         }
     }
     for name in [MAX_BAN, MAX_MUTE] {
         let default = NodeDefault::Value(PermissionValue::Integer(-1));
         if let Err(e) = nodes.add(integer(name), default) {
-            eprintln!("[punishments] could not declare {name}: {e}");
+            log::warn!("[punishments] could not declare {name}: {e}");
         }
     }
 }
@@ -143,4 +143,29 @@ pub fn may_punish(host: &mut dyn ServerHost, source: &CommandSource, target: u12
         (Some(a), Some(t)) => crate::model::may_punish(a, t),
         _ => false,
     }
+}
+
+/// Rank protection over several players at once (everyone on an address): the name of the first
+/// whose rank isn't below the actor's, None when the actor may punish them all. Bypassing actors
+/// (the console, level-4 operators) always may; a rank that can't be read counts as protected.
+pub fn protected_among(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    targets: &[(u128, String)],
+) -> Option<String> {
+    let CommandSource::Player { player, permission } = source else {
+        return None;
+    };
+    let actor = player.uuid();
+    if permission.level() >= 4 || host.operator_level(actor).unwrap_or(0) >= 4 {
+        return None;
+    }
+    let Some(mine) = rank(host, actor) else {
+        return targets.first().map(|(_, name)| name.clone());
+    };
+    let ranked: Vec<(String, Option<i64>)> = targets
+        .iter()
+        .map(|(uuid, name)| (name.clone(), rank(host, *uuid)))
+        .collect();
+    crate::model::first_protected(mine, &ranked).map(str::to_owned)
 }

@@ -43,15 +43,20 @@ fn read_config(host: &dyn ServerHost) -> config::Config {
         {
             Ok(c) => c,
             Err(e) => {
-                eprintln!("[punishments] config/{CONFIG}: {e}; using the defaults");
+                log::error!("[punishments] config/{CONFIG}: {e}; using the defaults");
                 config::Config::default()
             }
         },
-        Err(_) => {
+        Err(mod_api::ConfigFileError::NotFound) => {
             // The first start: write the defaults for the owner to edit.
             if let Err(e) = host.config_files().write(&path, config::DEFAULT.as_bytes()) {
-                eprintln!("[punishments] couldn't write config/{CONFIG}: {e:?}");
+                log::error!("[punishments] couldn't write config/{CONFIG}: {e:?}");
             }
+            config::Config::default()
+        }
+        // Any other failure may be passing: the file is there, so it is never written over.
+        Err(e) => {
+            log::error!("[punishments] couldn't read config/{CONFIG}: {e}; using the defaults");
             config::Config::default()
         }
     }
@@ -68,7 +73,7 @@ fn read_messages(host: &dyn ServerHost) -> messages::Messages {
         {
             Ok(m) => m,
             Err(e) => {
-                eprintln!("[punishments] config/{MESSAGES}: {e}; using the default lines");
+                log::error!("[punishments] config/{MESSAGES}: {e}; using the default lines");
                 messages::Messages::default()
             }
         },
@@ -86,7 +91,7 @@ fn import(host: &mut dyn ServerHost) {
     let file = host.instance_dir().join(OLD_MUTES);
     let mutes = match std::fs::read_to_string(&file) {
         Ok(json) => model::import_mutes(&json, now).unwrap_or_else(|e| {
-            eprintln!("[punishments] {}: {e}; no mutes imported", file.display());
+            log::error!("[punishments] {}: {e}; no mutes imported", file.display());
             Vec::new()
         }),
         Err(_) => Vec::new(),
@@ -99,7 +104,7 @@ fn import(host: &mut dyn ServerHost) {
         }
         s.data.imported = true;
         if let Err(e) = s.save() {
-            eprintln!("[punishments] couldn't save the import: {e}");
+            log::error!("[punishments] couldn't save the import: {e}");
         }
         s.say(
             "imported",
@@ -109,7 +114,7 @@ fn import(host: &mut dyn ServerHost) {
     if m + b > 0
         && let Some(line) = line
     {
-        eprintln!("[punishments] {line}");
+        log::info!("[punishments] {line}");
     }
 }
 
@@ -124,8 +129,8 @@ fn muted_line(player: u128) -> Option<Text> {
         };
         let reason = mute
             .reason
-            .clone()
-            .unwrap_or_else(|| s.say("default-reason", &[]));
+            .as_deref()
+            .map_or_else(|| s.say("default-reason", &[]), text::escape);
         Some(text::line(&s.say(
             "chat-muted",
             &[
@@ -205,17 +210,22 @@ impl Hooks for Mod {
         let seen = model::Seen {
             name: event.name.to_owned(),
             address,
+            last_login: duration::now(),
         };
-        let changed = store::with(|s| {
-            let key = model::uuid_key(event.player);
-            let changed = s.data.players.get(&key) != Some(&seen);
-            s.data.players.insert(key, seen);
-            changed
-        });
-        if changed == Some(true)
-            && let Some(Err(e)) = store::with(|s| s.save())
-        {
-            eprintln!("[punishments] couldn't save: {e}");
+        // A file that didn't load is left alone: nothing is recorded or saved over it. Staff are
+        // told when they join.
+        if let Some(error) = store::with(|s| s.broken.clone()).flatten() {
+            if perm::has(host, event.player, perm::NOTIFY)
+                && let Some(player) = host.player(event.player)
+            {
+                let line = command::message("broken-notice", &[("error", &error)]);
+                let _ = player.tell(host, text::line(&line));
+            }
+            return;
+        }
+        store::with(|s| s.data.players.insert(model::uuid_key(event.player), seen));
+        if let Some(Err(e)) = store::with(|s| s.save()) {
+            log::error!("[punishments] couldn't save: {e}");
         }
     }
 

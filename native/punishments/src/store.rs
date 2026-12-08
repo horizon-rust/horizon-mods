@@ -49,18 +49,25 @@ pub fn set(state: Option<State>) {
 impl State {
     /// Reads the data file in `dir`; a missing one is an empty history.
     pub fn open(dir: &Path, config: Config, messages: Messages) -> Self {
+        let mut text = None;
         let (data, broken) = match std::fs::read_to_string(dir.join(FILE)) {
-            Ok(text) => match serde_json::from_str(&text) {
+            Ok(read) => match serde_json::from_str(&read) {
                 Ok(data) => (data, None),
-                Err(e) => (Data::default(), Some(e.to_string())),
+                Err(e) => {
+                    text = Some(read);
+                    (Data::default(), Some(e.to_string()))
+                }
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Data::default(), None),
             Err(e) => (Data::default(), Some(e.to_string())),
         };
         if let Some(e) = &broken {
-            eprintln!(
-                "[punishments] {}: {e}; it is left as it is and nothing is saved until it loads",
-                dir.join(FILE).display()
+            let kept = text.and_then(|t| keep_aside(dir, &t));
+            log::error!(
+                "[punishments] {}: {e}. It is left as it is{}; mutes aren't enforced, and no \
+                 punishment is made or lifted until it loads again",
+                dir.join(FILE).display(),
+                kept.map_or_else(String::new, |k| format!(" and copied to {}", k.display())),
             );
         }
         Self {
@@ -88,6 +95,36 @@ impl State {
     }
 }
 
+/// Copies a file that didn't parse to `punishments.json.broken-<n>` (once per distinct content),
+/// so a hand repair or a later write can't lose it; where the copy is.
+fn keep_aside(dir: &Path, text: &str) -> Option<PathBuf> {
+    let prefix = format!("{FILE}.broken-");
+    let mut n = 0;
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(i) = name
+            .strip_prefix(&prefix)
+            .and_then(|i| i.parse::<u32>().ok())
+        {
+            if std::fs::read_to_string(entry.path()).is_ok_and(|old| old == text) {
+                return Some(entry.path());
+            }
+            n = n.max(i);
+        }
+    }
+    let copy = dir.join(format!("{prefix}{}", n + 1));
+    match std::fs::write(&copy, text) {
+        Ok(()) => Some(copy),
+        Err(e) => {
+            log::error!(
+                "[punishments] couldn't copy the broken file to {}: {e}",
+                copy.display()
+            );
+            None
+        }
+    }
+}
+
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -106,4 +143,31 @@ pub fn scratch(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_does_not_parse_is_kept_aside_and_never_written_over() {
+        let dir = scratch("broken");
+        std::fs::write(dir.join(FILE), "{ not json").unwrap();
+        for _ in 0..2 {
+            let state = State::open(&dir, Config::default(), Messages::default());
+            assert!(state.broken.is_some());
+            assert!(state.save().is_err());
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.join(FILE)).unwrap(),
+            "{ not json"
+        );
+        // One copy for the one content, however many starts saw it.
+        let copies = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".broken-"))
+            .count();
+        assert_eq!(copies, 1);
+    }
 }

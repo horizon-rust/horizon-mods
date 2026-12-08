@@ -108,6 +108,18 @@ pub struct Seen {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// When they last logged in (epoch milliseconds); 0 in a file from before it was kept.
+    #[serde(default)]
+    pub last_login: i64,
+}
+
+/// Whether two texts name the same address: `::1` and `0:0:0:0:0:0:0:1` do, and so do `1.2.3.4`
+/// and `::ffff:1.2.3.4`. Texts that aren't addresses compare as written.
+pub fn same_address(a: &str, b: &str) -> bool {
+    match (a.parse::<std::net::IpAddr>(), b.parse::<std::net::IpAddr>()) {
+        (Ok(x), Ok(y)) => x.to_canonical() == y.to_canonical(),
+        _ => a == b,
+    }
 }
 
 pub fn uuid_key(uuid: u128) -> String {
@@ -226,10 +238,12 @@ impl Data {
 
     /// A player the mod has seen, by name (case-insensitive): the newest login or record.
     pub fn find_name(&self, name: &str) -> Option<(u128, String)> {
+        // A name can have belonged to several accounts: the newest login has it now.
         if let Some((key, seen)) = self
             .players
             .iter()
-            .find(|(_, s)| s.name.eq_ignore_ascii_case(name))
+            .filter(|(_, s)| s.name.eq_ignore_ascii_case(name))
+            .max_by_key(|(_, s)| s.last_login)
         {
             return parse_uuid(key).map(|u| (u, seen.name.clone()));
         }
@@ -238,6 +252,37 @@ impl Data {
             .rev()
             .find(|r| r.name.eq_ignore_ascii_case(name))
             .and_then(|r| Some((r.uuid?, r.name.clone())))
+    }
+
+    /// Every player this mod links to `address`: who last logged in from it, and who a
+    /// punishment recorded on it. Each once, with their last name.
+    pub fn known_on(&self, address: &str) -> Vec<(u128, String)> {
+        let mut out: Vec<(u128, String)> = Vec::new();
+        let mut add = |uuid: u128, name: &str| {
+            if !out.iter().any(|(u, _)| *u == uuid) {
+                out.push((uuid, name.to_owned()));
+            }
+        };
+        for (key, seen) in &self.players {
+            if seen
+                .address
+                .as_deref()
+                .is_some_and(|a| same_address(a, address))
+                && let Some(uuid) = parse_uuid(key)
+            {
+                add(uuid, &seen.name);
+            }
+        }
+        for r in &self.records {
+            if let Some(uuid) = r.uuid
+                && r.address
+                    .as_deref()
+                    .is_some_and(|a| same_address(a, address))
+            {
+                add(uuid, &r.name);
+            }
+        }
+        out
     }
 
     pub fn seen(&self, uuid: u128) -> Option<&Seen> {
@@ -315,6 +360,15 @@ pub fn check_cap(cap_seconds: i64, millis: Option<i64>) -> Result<(), CapRefusal
 /// ask.)
 pub fn may_punish(actor: i64, target: i64) -> bool {
     actor > target
+}
+
+/// The first of `targets` (name and rank, None when it can't be read) that `actor` may not
+/// punish: the one who outranks them, equals them or has an unreadable rank.
+pub fn first_protected(actor: i64, targets: &[(String, Option<i64>)]) -> Option<&str> {
+    targets
+        .iter()
+        .find(|(_, rank)| !rank.is_some_and(|r| may_punish(actor, r)))
+        .map(|(name, _)| name.as_str())
 }
 
 /// `chat-filter-mutes.json`, as the engine's mutes wrote it before they moved here.
@@ -412,6 +466,67 @@ mod tests {
             kind,
             duration: Some(duration.into()),
         }
+    }
+
+    fn seen(name: &str, address: &str, last_login: i64) -> Seen {
+        Seen {
+            name: name.into(),
+            address: Some(address.into()),
+            last_login,
+        }
+    }
+
+    #[test]
+    fn a_name_finds_the_account_that_logged_in_last() {
+        let mut data = Data::default();
+        // The lowest UUID is the old account the name was renamed away from.
+        data.players
+            .insert(uuid_key(1), seen("Bob", "10.0.0.1", 1_000));
+        data.players
+            .insert(uuid_key(9), seen("bob", "10.0.0.2", 5_000));
+        data.players
+            .insert(uuid_key(5), seen("Bob", "10.0.0.3", 3_000));
+        assert_eq!(data.find_name("BOB"), Some((9, "bob".to_owned())));
+    }
+
+    #[test]
+    fn an_address_links_the_players_who_logged_in_from_it_or_were_punished_on_it() {
+        let mut data = Data::default();
+        data.players.insert(uuid_key(1), seen("Owner", "::1", 1));
+        data.players
+            .insert(uuid_key(2), seen("Other", "10.0.0.9", 1));
+        let mut r = record(Kind::Mute, 3, None);
+        r.name = "Gone".into();
+        r.address = Some("0:0:0:0:0:0:0:1".into());
+        data.add(r);
+        // Another spelling of the address; each player once.
+        let mut known = data.known_on("0:0:0:0:0:0:0:1");
+        known.sort();
+        assert_eq!(known, [(1, "Owner".to_owned()), (3, "Gone".to_owned())]);
+        assert!(same_address("::ffff:1.2.3.4", "1.2.3.4"));
+        assert!(!same_address("1.2.3.4", "1.2.3.5"));
+    }
+
+    #[test]
+    fn an_address_is_protected_when_any_player_on_it_ranks_equal_or_above() {
+        let on = |ranks: &[(&str, Option<i64>)]| -> Vec<(String, Option<i64>)> {
+            ranks.iter().map(|(n, r)| ((*n).to_owned(), *r)).collect()
+        };
+        let helper = 20;
+        assert_eq!(
+            first_protected(helper, &on(&[("Kid", Some(0)), ("Owner", Some(100))])),
+            Some("Owner")
+        );
+        assert_eq!(
+            first_protected(helper, &on(&[("Peer", Some(20))])),
+            Some("Peer")
+        );
+        assert_eq!(first_protected(helper, &on(&[("Odd", None)])), Some("Odd"));
+        assert_eq!(
+            first_protected(helper, &on(&[("Kid", Some(0)), ("Guest", Some(10))])),
+            None
+        );
+        assert_eq!(first_protected(helper, &[]), None);
     }
 
     #[test]

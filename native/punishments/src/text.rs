@@ -25,6 +25,11 @@ fn colour(code: char) -> Option<&'static str> {
     })
 }
 
+/// Text a player wrote, made safe to put in a line: its `&`s show as they are, not as colours.
+pub fn escape(text: &str) -> String {
+    text.replace('&', "&&")
+}
+
 /// The runs of one line: each piece of text and the colour before it (`r` resets to none).
 pub fn runs(line: &str) -> Vec<(Option<&'static str>, String)> {
     let mut out: Vec<(Option<&'static str>, String)> = Vec::new();
@@ -32,6 +37,12 @@ pub fn runs(line: &str) -> Vec<(Option<&'static str>, String)> {
     let mut text = String::new();
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
+        if c == '&' && chars.peek() == Some(&'&') {
+            // `&&` is a literal `&`, which `escape` writes for text that isn't the author's.
+            chars.next();
+            text.push('&');
+            continue;
+        }
         if c == '&'
             && let Some(&next) = chars.peek()
             && (colour(next).is_some() || next.eq_ignore_ascii_case(&'r'))
@@ -82,5 +93,18 @@ mod tests {
             ]
         );
         assert_eq!(plain("&cNo &rway"), "No way");
+    }
+
+    #[test]
+    fn escaped_text_shows_its_ampersands_and_never_colours() {
+        let reason = "&4red &&c& &r";
+        assert_eq!(
+            plain(&format!("&7Reason: &f{}", escape(reason))),
+            "Reason: &4red &&c& &r"
+        );
+        assert_eq!(
+            runs(&format!("&7{}", escape("&4x"))),
+            [(Some("gray"), "&4x".to_owned())]
+        );
     }
 }

@@ -2,7 +2,7 @@
 //! `/pardon-ip`, `/banlist`, `/mute`, `/tempmute`, `/unmute`, `/mutelist`, `/warn`, `/kick`,
 //! `/history`, `/punish` and `/punishments purge`. Vanilla's `kick`, `ban`, `ban-ip`, `pardon`,
 //! `pardon-ip` and `banlist` are taken over and keep vanilla's argument order; bans are written
-//! to vanilla's lists. `-s` anywhere in a line keeps the punishment among staff.
+//! to vanilla's lists. A standalone `-s` anywhere in a line keeps the punishment among staff.
 
 use std::sync::Mutex;
 
@@ -105,7 +105,8 @@ fn say(host: &mut dyn ServerHost, key: &str, args: &[(&str, &str)]) {
     reply(host, &message(key, args));
 }
 
-/// The words of the arguments, in order, a greedy text split at spaces; `-s` taken out.
+/// The words of the arguments, in order, a greedy text split at spaces; each standalone `-s`
+/// (lower case: `-S` or `-sx` are reason words) taken out.
 fn words(inv: &CommandInvocation) -> (Vec<String>, bool) {
     let mut out = Vec::new();
     for arg in &inv.arguments {
@@ -118,7 +119,7 @@ fn words(inv: &CommandInvocation) -> (Vec<String>, bool) {
         }
     }
     let before = out.len();
-    out.retain(|w| !w.eq_ignore_ascii_case("-s"));
+    out.retain(|w| w != "-s");
     let silent = out.len() != before;
     (out, silent)
 }
@@ -190,8 +191,9 @@ fn time_text(millis: Option<i64>) -> String {
     }
 }
 
+/// A reason as a line shows it. It is player-written text, so its `&` codes stay as typed.
 fn reason_text(reason: Option<&str>) -> String {
-    reason.map_or_else(|| message("default-reason", &[]), str::to_owned)
+    reason.map_or_else(|| message("default-reason", &[]), text::escape)
 }
 
 /// The ban screen a refused or kicked player sees: ID, reason, time left, the appeal text.
@@ -275,7 +277,7 @@ fn announce(
         let _ = player.tell(host, text::line(line));
     }
     if !matches!(source, CommandSource::Console { .. }) {
-        eprintln!("[punishments] {}", text::plain(&staff));
+        log::info!("[punishments] {}", text::plain(&staff));
     }
     reply(host, &staff);
 }
@@ -291,6 +293,23 @@ pub struct Request {
     pub template: Option<String>,
 }
 
+/// When the data file didn't load: tells the other holders of `punishments.notify` that someone
+/// tried, and gives the line that refuses the actor. None when the file is fine.
+fn broken_refusal(host: &mut dyn ServerHost, source: &CommandSource) -> Option<String> {
+    let error = store::with(|s| s.broken.clone()).flatten()?;
+    let notice = message("broken-notice", &[("error", &error)]);
+    let actor = source_uuid(source);
+    for uuid in perm::holders(host, perm::NOTIFY) {
+        if Some(uuid) != actor
+            && let Some(player) = host.player(uuid)
+        {
+            let _ = player.tell(host, text::line(&notice));
+        }
+    }
+    log::error!("[punishments] refused a command: the data file didn't load ({error})");
+    Some(message("broken", &[("error", &error)]))
+}
+
 /// Checks and applies a punishment of a player; the line to answer when refused.
 pub fn punish(
     host: &mut dyn ServerHost,
@@ -298,6 +317,9 @@ pub fn punish(
     req: Request,
 ) -> Result<(), String> {
     let who = &req.who;
+    if let Some(line) = broken_refusal(host, source) {
+        return Err(line);
+    }
     if req.silent && !perm::allowed(host, source, perm::SILENT) {
         return Err(message("no-silent", &[]));
     }
@@ -444,6 +466,14 @@ pub fn run(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvoc
         say(host, "not-dedicated", &[]);
         return true;
     }
+    // Without its file the history is empty, and a punishment made now would be lost: only vanilla's
+    // own list still tells the truth.
+    if node != perm::BANLIST
+        && let Some(line) = broken_refusal(host, source)
+    {
+        reply(host, &line);
+        return true;
+    }
     let (words, silent) = words(inv);
     let outcome = match lits.as_slice() {
         ["ban", ..] => punish_words(host, source, Kind::Ban, false, &words, silent),
@@ -564,13 +594,13 @@ fn ban_ip(
     if silent && !perm::allowed(host, source, perm::SILENT) {
         return Err(message("no-silent", &[]));
     }
-    if let Some(who) = &who {
-        if source_uuid(source) == Some(who.uuid) {
-            return Err(message("self", &[]));
-        }
-        if !perm::may_punish(host, source, who.uuid) {
-            return Err(message("rank", &[("player", &who.name)]));
-        }
+    if let Some(who) = &who
+        && source_uuid(source) == Some(who.uuid)
+    {
+        return Err(message("self", &[]));
+    }
+    if let Some(line) = address_protected(host, source, &address, who.as_ref()) {
+        return Err(line);
     }
     match model::check_cap(perm::cap(host, source, perm::MAX_BAN), millis) {
         Ok(()) => {}
@@ -636,6 +666,52 @@ fn ban_ip(
     Ok(())
 }
 
+/// Every player an address is known for, who may be hit by an action on it: those online from
+/// it now, those this mod saw log in from it or punished on it, and `named`.
+fn players_on(host: &dyn ServerHost, address: &str, named: Option<&Who>) -> Vec<(u128, String)> {
+    let mut out: Vec<(u128, String)> = Vec::new();
+    let mut add = |uuid: u128, name: String| {
+        if !out.iter().any(|(u, _)| *u == uuid) {
+            out.push((uuid, name));
+        }
+    };
+    if let Some(who) = named {
+        add(who.uuid, who.name.clone());
+    }
+    for player in host.players().server_players() {
+        if player
+            .address(host)
+            .is_some_and(|a| model::same_address(&a, address))
+            && let Some(name) = player.name(host)
+        {
+            add(player.uuid(), name);
+        }
+    }
+    for (uuid, name) in store::with(|s| s.data.known_on(address)).unwrap_or_default() {
+        add(uuid, name);
+    }
+    out
+}
+
+/// Rank protection for an action on an address (a ban or its lifting): the line refusing it when
+/// the actor is among the players on it, or any of them has a rank that isn't below theirs.
+fn address_protected(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    address: &str,
+    named: Option<&Who>,
+) -> Option<String> {
+    let players = players_on(host, address, named);
+    if let Some(actor) = source_uuid(source)
+        && players.iter().any(|(u, _)| *u == actor)
+        && !matches!(source, CommandSource::Player { permission, .. } if permission.level() >= 4)
+    {
+        return Some(message("self", &[]));
+    }
+    perm::protected_among(host, source, &players)
+        .map(|player| message("rank-address", &[("address", address), ("player", &player)]))
+}
+
 fn lifted(host: &dyn ServerHost, source: &CommandSource, reason: &[String]) -> Lifted {
     Lifted {
         by: actor_name(host, source),
@@ -670,6 +746,12 @@ fn unban(
             (who.uuid, who.name)
         }
     };
+    if host.ban_entry(uuid).is_none() {
+        return Err(message("not-banned", &[("player", &shown)]));
+    }
+    if !perm::may_punish(host, source, uuid) {
+        return Err(message("rank-lift", &[("player", &shown)]));
+    }
     if !host.unban_player(uuid) {
         return Err(message("not-banned", &[("player", &shown)]));
     }
@@ -696,6 +778,16 @@ fn unban_ip(
     };
     if silent && !perm::allowed(host, source, perm::SILENT) {
         return Err(message("no-silent", &[]));
+    }
+    if host.ip_ban_entry(address).is_none() {
+        return Err(message("not-ip-banned", &[("address", address)]));
+    }
+    let on_it = players_on(host, address, None);
+    if let Some(player) = perm::protected_among(host, source, &on_it) {
+        return Err(message(
+            "rank-address",
+            &[("address", address), ("player", &player)],
+        ));
     }
     if !host.unban_ip(address) {
         return Err(message("not-ip-banned", &[("address", address)]));
@@ -731,6 +823,13 @@ fn unmute(
         return Err(message("no-silent", &[]));
     }
     let who = find(host, name).ok_or_else(|| message("unknown-player", &[("player", name)]))?;
+    let now = duration::now();
+    if store::with(|s| s.data.mute(who.uuid, now).is_none()) == Some(true) {
+        return Err(message("not-muted", &[("player", &who.name)]));
+    }
+    if !perm::may_punish(host, source, who.uuid) {
+        return Err(message("rank-lift", &[("player", &who.name)]));
+    }
     let lift = lifted(host, source, rest);
     let count = store::with(|s| {
         s.data
@@ -1046,4 +1145,37 @@ fn purge(host: &mut dyn ServerHost, words: &[String]) -> Result<(), String> {
         &[("count", &count.to_string()), ("player", &who.name)],
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mod_api::{CommandArgument, DimensionKey};
+
+    #[test]
+    fn only_a_lower_case_standalone_dash_s_makes_a_punishment_silent() {
+        let line = |text: &str| {
+            let inv = CommandInvocation::new(
+                vec!["ban".into()],
+                vec![CommandArgument::new(
+                    "player".into(),
+                    CommandArgumentValue::String(text.into()),
+                )],
+                DimensionKey::OVERWORLD,
+                [0.0; 3],
+            );
+            words(&inv)
+        };
+        assert_eq!(
+            line("Bob spam -s"),
+            (vec!["Bob".into(), "spam".into()], true)
+        );
+        assert_eq!(
+            line("Bob -S -sx a-s"),
+            (
+                vec!["Bob".into(), "-S".into(), "-sx".into(), "a-s".into()],
+                false
+            )
+        );
+    }
 }

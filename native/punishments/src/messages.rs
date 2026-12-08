@@ -33,6 +33,22 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
         "rank",
         "&cYou can't punish {player}: their rank isn't below yours.",
     ),
+    (
+        "rank-lift",
+        "&cYou can't lift a punishment of {player}: their rank isn't below yours.",
+    ),
+    (
+        "rank-address",
+        "&cYou can't act on {address}: {player} plays from it, and their rank isn't below yours.",
+    ),
+    (
+        "broken",
+        "&cThe punishments file didn't load ({error}), so nothing can be punished or lifted until it is fixed and the server restarted. A copy of it was kept beside it.",
+    ),
+    (
+        "broken-notice",
+        "&c[Punishments] punishments.json didn't load ({error}): mutes aren't enforced and nothing can be punished or lifted until it is fixed and the server restarted. A copy of it was kept beside it.",
+    ),
     ("cap-too-long", "&cYou can {kind} for at most {max}."),
     (
         "cap-permanent",
@@ -196,14 +212,46 @@ impl Messages {
 
     /// The line `key` with its `{name}`s filled in. `&` colour codes stay for `text.rs`.
     pub fn get(&self, key: &str, args: &[(&str, &str)]) -> String {
-        let mut line = self
-            .lines
-            .get(key)
-            .cloned()
-            .unwrap_or_else(|| key.to_owned());
-        for (name, value) in args {
-            line = line.replace(&format!("{{{name}}}"), value);
+        let template = self.lines.get(key).map_or(key, String::as_str);
+        // One pass over the template, so a value that itself reads `{id}` is never filled in.
+        let mut out = String::with_capacity(template.len());
+        let mut rest = template;
+        while let Some(open) = rest.find('{') {
+            out.push_str(&rest[..open]);
+            let tail = &rest[open..];
+            let filled = tail.find('}').and_then(|close| {
+                let name = &tail[1..close];
+                args.iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, value)| (close, *value))
+            });
+            match filled {
+                Some((close, value)) => {
+                    out.push_str(value);
+                    rest = &tail[close + 1..];
+                }
+                None => {
+                    out.push('{');
+                    rest = &tail[1..];
+                }
+            }
         }
-        line
+        out.push_str(rest);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_is_filled_in_once_and_never_read_as_a_placeholder() {
+        let messages = Messages::parse("ban-screen = \"{reason} / {id}\"").unwrap();
+        // A reason that reads `{id}` stays as written; an unknown `{x}` stays too.
+        assert_eq!(
+            messages.get("ban-screen", &[("reason", "{id} {x}"), ("id", "#5")]),
+            "{id} {x} / #5"
+        );
     }
 }

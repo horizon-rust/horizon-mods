@@ -10,7 +10,8 @@ Dedicated servers only. On a LAN or in single player the mod does nothing (vanil
 ## Commands
 
 Every command has its own permission node (see below); each defaults to operator level 3, `/punishments purge` to 4.
-`-s` anywhere in a line keeps the punishment among staff (it needs `punishments.silent`). A duration is written like
+A standalone `-s` word anywhere in a line keeps the punishment among staff (it needs `punishments.silent`; `-S` is
+an ordinary reason word). Reasons are shown as typed: `&` colour codes and `{...}` in them are not interpreted. A duration is written like
 `30s`, `10m`, `2h`, `7d`, `2w`, `1mo`, `1y` or `1d12h`.
 
 | Command | What it does |
@@ -45,6 +46,12 @@ online is disconnected with the same screen.
 
 A muted player's chat lines are not sent, and the commands in `muted-commands` (default `msg`, `tell`, `w`, `me`,
 `teammsg`, `tm`, `say`) are refused; they are told how long the mute has left. A mute ends on time by itself.
+
+Limits: a mute stops chat and the commands listed, by the command's first word. It does not reach a command run
+through another (`/execute run say ...`, `/execute run msg ...`), commands that talk without being on the list
+(`/tellraw`, aliases such as `/r` or `/reply`), or anything a datapack function or another mod sends in a player's
+name. Add the first words you want stopped to `muted-commands`; wrappers such as `execute` are best kept for staff
+only with permissions.
 
 ## Templates and ladders
 
@@ -85,6 +92,11 @@ A player can punish only someone whose rank is strictly below their own. With th
 Without it, the rank is the operator level. Equal ranks are refused, two players of rank 0 included. The console,
 command blocks and level-4 operators are never limited. Nobody punishes themselves.
 
+Lifting a ban or mute (`/unban`, `/unmute`) has the same rule, against the rank of the player it was made on. An
+address ban or its lifting (`/ban-ip`, `/pardon-ip`) is checked against every player the mod knows on that address:
+those online from it, those who last logged in from it and those punished on it. If any of them ranks equal to or
+above you, it is refused.
+
 ## Announcements
 
 Without `-s`, every player hears "Bob was banned for 1d by Alice: griefing" (turn it off with `broadcast = false`).
@@ -93,7 +105,10 @@ Holders of `punishments.notify` hear it with the ID instead, and also hear silen
 ## Files
 
 - `horizon-mod-data/punishments/punishments.json`: every punishment, the next ID, and each player's last name and
-  address (for `/ban-ip <player>` and offline lookups). A file that fails to load is never written over.
+  address (for `/ban-ip <player>` and offline lookups). A file that fails to load is never written over: a copy is kept
+  beside it as `punishments.json.broken-<n>`, it is logged, and until it is fixed and the server restarted no
+  punishment is made or lifted (the actor is told why, and holders of `punishments.notify` are warned when they join
+  and when someone tries). Mutes aren't enforced meanwhile, because the history can't be read.
 - `config/punishments/punishments.toml`: the settings and templates.
 - `config/punishments/messages.toml`: any line, by key, overrides the English default (see `src/messages.rs`).
 

@@ -247,6 +247,7 @@ name = "horizon-punishments"
 version = "0.1.0"
 dependencies = [
  "horizon-mod-api",
+ "log",
  "serde",
  "serde_json",
  "toml",

@@ -557,6 +557,49 @@ mod tests {
     }
 
     #[test]
+    fn a_function_cannot_purge_a_running_mute() {
+        let _serial = store::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = store::scratch("purge-mute");
+        let mut state = store::State::open(&dir, Default::default(), Default::default());
+        state.dedicated = true;
+        store::set(Some(state));
+        let mut host = FakeHost::new();
+        let mut login = mod_api::PlayerLoggedInEvent {
+            player: 7,
+            name: "Steve",
+        };
+        Mod.player_logged_in(&mut host, &mut login);
+        let line = |root: &str, rest: &[(&str, &str)]| {
+            CommandInvocation::new(
+                vec![root.into()],
+                rest.iter().map(|(n, v)| word(n, v)).collect(),
+                DimensionKey::OVERWORLD,
+                [0.0; 3],
+            )
+        };
+        let console = CommandSource::Console {
+            permission: PermissionLevel::Owners,
+        };
+        assert!(command::run(&mut host, &console, &line("mute", &[("player", "Steve")])));
+        assert_eq!(lets(&mut host, 7, "msg Alex hi"), [false, false]);
+        let function = CommandSource::Function {
+            id: mod_api::Identifier::parse("smp:clean").unwrap(),
+            permission: PermissionLevel::Owners,
+        };
+        let purge = CommandInvocation::new(
+            vec!["punishments".into(), "purge".into()],
+            vec![word("player", "Steve")],
+            DimensionKey::OVERWORLD,
+            [0.0; 3],
+        );
+        assert!(command::run(&mut host, &function, &purge));
+        assert_eq!(lets(&mut host, 7, "msg Alex hi"), [false, false], "still muted");
+        assert!(command::run(&mut host, &console, &purge));
+        assert_eq!(lets(&mut host, 7, "msg Alex hi"), [true, true], "the console may");
+        store::set(None);
+    }
+
+    #[test]
     fn the_consoles_tempmute_blocks_chat_and_private_messages_after_a_restart() {
         let _serial = store::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = store::scratch("tempmute");

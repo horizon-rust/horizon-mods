@@ -538,7 +538,7 @@ pub fn run(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvoc
         }
         ["history", ..] => history(host, &words),
         ["punish", ..] => punish_menu(host, source, &words, silent),
-        ["punishments", "purge", ..] => purge(host, &words),
+        ["punishments", "purge", ..] => purge(host, source, &words),
         _ => return false,
     };
     if let Err(line) = outcome {
@@ -1184,11 +1184,17 @@ fn punish_menu(
     Ok(())
 }
 
-fn purge(host: &mut dyn ServerHost, words: &[String]) -> Result<(), String> {
+fn purge(host: &mut dyn ServerHost, source: &CommandSource, words: &[String]) -> Result<(), String> {
     let Some(name) = words.first() else {
         return Err(message("usage", &[("usage", &usage_of("punishments"))]));
     };
     let who = find(host, name).ok_or_else(|| message("unknown-player", &[("player", name)]))?;
+    // Removing the history removes a running mute with it: that is lifting it, which needs the
+    // rank `/unmute` needs (a function has none).
+    let muted = store::with(|s| s.data.mute(who.uuid, duration::now()).is_some()) == Some(true);
+    if muted && !perm::may_punish(host, source, who.uuid) {
+        return Err(message("rank-lift", &[("player", &who.name)]));
+    }
     let count = commit(|data| data.purge(who.uuid))?;
     say(
         host,

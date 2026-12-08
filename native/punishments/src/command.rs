@@ -444,7 +444,10 @@ pub fn punish(
         Kind::Kick => {
             if let Some(player) = who.online {
                 let screen = message("kick-screen", &[("reason", &reason_text(reason))]);
-                let _ = player.disconnect(host, text::line(&screen));
+                if !player.disconnect(host, text::line(&screen)).unwrap_or(false) {
+                    log::warn!("[punishments] the server didn't kick {}", who.name);
+                    return Err(message("kick-failed", &[("player", &who.name)]));
+                }
             }
         }
         Kind::Mute | Kind::Warn => {
@@ -696,6 +699,7 @@ fn ban_ip(
     let id = match store::with(|s| s.try_commit(|data| data.add(record))) {
         Some(Ok(id)) => id,
         Some(Err(e)) => {
+            log::warn!("[punishments] {address} is banned, unrecorded: {e}");
             return Err(message("ban-unrecorded", &[("player", &address), ("error", &e)]));
         }
         None => return Err(message("not-dedicated", &[])),
@@ -749,6 +753,9 @@ fn address_protected(
     address: &str,
     named: Option<&Who>,
 ) -> Option<String> {
+    if let Some(line) = inventory_refusal(host, source, address) {
+        return Some(line);
+    }
     let players = players_on(host, address, named);
     if let Some(actor) = source_uuid(source)
         && players.iter().any(|(u, _)| *u == actor)
@@ -757,6 +764,20 @@ fn address_protected(
         return Some(message("self", &[]));
     }
     perm::protected_among(host, source, &players).map(|why| refusal_of(&why, address))
+}
+
+/// While the file didn't load, the players known on an address are those of the last copy that
+/// did (or none), so rank protection can't be proven for an offline player on it: an address ban
+/// or its lifting is left to the console, command blocks and level-4 operators. A file that loaded
+/// but can't be written keeps the full inventory and the ordinary check.
+fn inventory_refusal(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    address: &str,
+) -> Option<String> {
+    let lost = store::with(|s| s.broken.is_some()) == Some(true);
+    (lost && !perm::bypasses_rank(host, source))
+        .then(|| message("address-unknown", &[("address", address)]))
 }
 
 /// The line refusing an action on `address` for rank protection.
@@ -815,6 +836,7 @@ fn unban(
     let lift = lifted(host, source, rest);
     // The engine's list is lifted already: a history that can't be saved is told, not hidden.
     if let Err(e) = commit(|data| data.lift(Kind::Ban, Target::Player(uuid), &lift, duration::now())) {
+        log::warn!("[punishments] the ban of {shown} is lifted, unrecorded: {e}");
         say(host, "lift-unrecorded", &[("player", &shown), ("error", &e)]);
     }
     let public = message("public-unban", &[("player", &shown), ("staff", &lift.by)]);
@@ -838,6 +860,9 @@ fn unban_ip(
     if host.ip_ban_entry(address).is_none() {
         return Err(message("not-ip-banned", &[("address", address)]));
     }
+    if let Some(line) = inventory_refusal(host, source, address) {
+        return Err(line);
+    }
     let on_it = players_on(host, address, None);
     if let Some(why) = perm::protected_among(host, source, &on_it) {
         return Err(refusal_of(&why, address));
@@ -854,6 +879,7 @@ fn unban_ip(
             duration::now(),
         )
     }) {
+        log::warn!("[punishments] the ban of {address} is lifted, unrecorded: {e}");
         say(host, "lift-unrecorded", &[("player", address), ("error", &e)]);
     }
     let public = message(
@@ -1208,6 +1234,44 @@ fn purge(host: &mut dyn ServerHost, source: &CommandSource, words: &[String]) ->
 mod tests {
     use super::*;
     use mod_api::{CommandArgument, DimensionKey};
+
+    #[test]
+    fn a_delegated_address_action_is_refused_while_the_players_on_it_are_unknown() {
+        use mod_api::PermissionLevel;
+        use mod_api::testing::FakeHost;
+        let _serial = store::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = store::scratch("inventory");
+        std::fs::write(dir.join(store::FILE), "not json").unwrap();
+        let state = store::State::open(&dir, Default::default(), Default::default());
+        assert!(state.broken.is_some());
+        store::set(Some(state));
+        let mut host = FakeHost::new();
+        host.join(8, 8);
+        let as_player = |host: &mut FakeHost, level: PermissionLevel| {
+            let host: &mut dyn ServerHost = host;
+            CommandSource::Player {
+                player: host.player(8).unwrap(),
+                permission: level,
+            }
+        };
+        // A source that doesn't bypass rank. (A level-3 player takes the same path, but its
+        // operator level is a host read the test host doesn't provide.)
+        let delegated = CommandSource::Function {
+            id: mod_api::Identifier::parse("smp:bans").unwrap(),
+            permission: PermissionLevel::Owners,
+        };
+        let owner = as_player(&mut host, PermissionLevel::Owners);
+        let console = CommandSource::Console {
+            permission: PermissionLevel::Owners,
+        };
+        assert!(inventory_refusal(&mut host, &delegated, "1.2.3.4").is_some());
+        assert!(inventory_refusal(&mut host, &owner, "1.2.3.4").is_none());
+        assert!(inventory_refusal(&mut host, &console, "1.2.3.4").is_none());
+        // A file that loaded keeps every player it knows: the ordinary rank check decides.
+        store::with(|s| s.broken = None);
+        assert!(inventory_refusal(&mut host, &delegated, "1.2.3.4").is_none());
+        store::set(None);
+    }
 
     #[test]
     fn the_engines_own_actions_run_while_the_history_is_broken() {

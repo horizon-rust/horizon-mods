@@ -62,6 +62,11 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
         "kick-unrecorded",
         "&c{player} is kicked, but the kick couldn't be added to the history: {error}",
     ),
+    ("kick-failed", "&cThe server didn't kick {player}."),
+    (
+        "address-unknown",
+        "&cThe punishments file didn't load, so not every player on {address} is known: until it is fixed, only the console, command blocks and level-4 operators can ban or pardon an address.",
+    ),
     (
         "lift-unrecorded",
         "&cThe ban of {player} is lifted, but the history couldn't be saved: {error}",

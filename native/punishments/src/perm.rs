@@ -166,6 +166,16 @@ fn rank(host: &mut dyn ServerHost, uuid: u128) -> Option<i64> {
     }
 }
 
+/// Whether `source` is never limited by rank: the console, command blocks and level-4 operators.
+pub fn bypasses_rank(host: &mut dyn ServerHost, source: &CommandSource) -> bool {
+    match source {
+        CommandSource::Player { player, permission } => {
+            permission.level() >= 4 || host.operator_level(player.uuid()).unwrap_or(0) >= 4
+        }
+        _ => matches!(origin(source), Origin::Trusted { .. }),
+    }
+}
+
 /// Rank protection: whether `source` may punish the player `target`. The console, command blocks
 /// and level-4 operators always may; a player by `model::may_punish`; a function or unknown source
 /// never (its rank can't be known). A rank that can't be read refuses.

@@ -100,7 +100,9 @@ may run for, so it punishes and lifts nobody. Nobody punishes themselves.
 Lifting a ban or mute (`/unban`, `/unmute`) has the same rule, against the rank of the player it was made on. An
 address ban or its lifting (`/ban-ip`, `/pardon-ip`) is checked against every player the mod knows on that address:
 those online from it, those who last logged in from it and those punished on it. If any of them ranks equal to or
-above you, it is refused.
+above you, it is refused. While `punishments.json` doesn't load, the players known on an address are only those of the
+last copy that did (or none), so address bans and their lifting are refused to everyone but the console, command
+blocks and level-4 operators until it is fixed.
 
 ## Announcements
 

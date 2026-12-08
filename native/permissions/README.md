@@ -47,7 +47,11 @@ inherit a role only when its weight is strictly below yours; nobody sets a weigh
 can't change their own roles either. The console, command blocks and level-4 operators are not limited. Other mods
 compare `permissions.weight` the same way (they read it through the engine's permission query).
 
-Holding `permissions.edit` lets you give any node to players below you: give it with care.
+You may give a node (to a player or a role, by command or in a menu) only when you hold it yourself, and a wildcard
+only when you hold that very wildcard (`*` covers `smp.*`, but `smp.eco` doesn't give `smp.*`). A level-0 or level-3
+operator holds the nodes whose default level they meet, never a wildcard. The console, command blocks and level-4
+operators may give anything. Negating a node, and removing one, need only the rank. A temporary role or node lasts
+100 years at most.
 
 ## Commands
 

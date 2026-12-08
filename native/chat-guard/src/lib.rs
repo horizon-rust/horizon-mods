@@ -484,16 +484,17 @@ impl ChatGuard {
             // A command's success says it was handled, not that a ban was made: the ban list
             // says whether one holds.
             if punishments {
-                match escalate::run(host, &escalate::ban_line(name, at, until, reason_text)) {
-                    Ok(()) if escalate::ban_holds(host.ban_entry(player).as_ref(), until) => {
+                let command = escalate::run(host, &escalate::ban_line(name, at, until, reason_text));
+                let holds = escalate::ban_holds(host.ban_entry(player).as_ref(), until);
+                match escalate::ban_result(command, holds) {
+                    Ok(()) => {
                         done(host, "banned");
                         return None;
                     }
-                    Ok(()) => why = Some("its command made no ban".to_owned()),
-                    Err(error) => why = Some(error),
-                }
-                if let Some(why) = &why {
-                    failed(host, "ban through the punishments mod", why);
+                    Err(error) => {
+                        failed(host, "ban through the punishments mod", &error);
+                        why = Some(error);
+                    }
                 }
             }
             // Without the punishments mod (or when its ban didn't take) the server's own

@@ -46,6 +46,17 @@ pub fn ban_holds(entry: Option<&mod_api::BanEntry>, until: i64) -> bool {
     entry.is_some_and(|ban| ban.expires.is_none_or(|end| end >= until - 1000))
 }
 
+/// What a ban through the punishments mod came to: done when the ban list holds it, whatever the
+/// command said (it can ban and then report an error, such as a record it couldn't save);
+/// otherwise why not.
+pub fn ban_result(command: Result<(), String>, holds: bool) -> Result<(), String> {
+    match command {
+        _ if holds => Ok(()),
+        Ok(()) => Err("its command made no ban".to_owned()),
+        Err(error) => Err(error),
+    }
+}
+
 /// The punishments mod's saved records, beside the server: read only, to see a mute took effect.
 /// A stopgap until the SDK lets one mod ask another (or a command answer with a result): the mod
 /// saves a mute before it holds, so a mute in its file is one that holds.
@@ -119,6 +130,15 @@ mod tests {
         // A part of a second counts as the next whole one; the time is never 0.
         assert_eq!(mute_line("A", NOW, NOW + 1_001, "x"), "tempmute A 2s -s x");
         assert_eq!(mute_line("A", NOW, NOW, "x"), "tempmute A 1s -s x");
+    }
+
+    #[test]
+    fn a_ban_the_list_holds_counts_whatever_the_command_said() {
+        // Punishments bans first and can then fail to save its record: still a ban.
+        assert_eq!(ban_result(Err("unrecorded".into()), true), Ok(()));
+        assert_eq!(ban_result(Ok(()), true), Ok(()));
+        assert!(ban_result(Ok(()), false).is_err());
+        assert_eq!(ban_result(Err("refused".into()), false), Err("refused".into()));
     }
 
     #[test]

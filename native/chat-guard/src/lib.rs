@@ -624,19 +624,25 @@ impl ChatGuard {
         }
     }
 
-    fn save_ignores(host: &mut dyn ServerHost, bytes: &[u8]) {
+    /// Writes the ignore lists; whether they were written.
+    fn save_ignores(host: &mut dyn ServerHost, bytes: &[u8]) -> bool {
         let path = ConfigPath::new(IGNORES).expect("static data name");
-        if let Err(error) = host.data_files().write(&path, bytes) {
-            console(
-                host,
-                ConsoleLevel::Warn,
-                &format!("cannot save {IGNORES}: {error}"),
-            );
+        match host.data_files().write(&path, bytes) {
+            Ok(()) => true,
+            Err(error) => {
+                console(
+                    host,
+                    ConsoleLevel::Warn,
+                    &format!("cannot save {IGNORES}: {error}"),
+                );
+                false
+            }
         }
     }
 
-    /// `/ignore` and `/unignore` for the player who typed it; the line they read, and the list to
-    /// save when it changed.
+    /// `/ignore` and `/unignore` for the player who typed it; the line they read. A change is
+    /// staged on a copy and kept only once it is written, so what a restart reads back is what
+    /// applies.
     fn ignore_command(
         &self,
         host: &mut dyn ServerHost,
@@ -650,50 +656,68 @@ impl ChatGuard {
             }
             _ => None,
         };
-        let Some((line, save)) = self.with(|g| {
+        let unignored = match target {
+            Some(CommandArgumentValue::String(name)) => Some(name.as_str()),
+            _ => None,
+        };
+        let Some((line, staged)) = self.with(|g| {
             if g.ignores_broken.is_some() {
                 return (
                     "Ignore lists can't change right now: the server couldn't read them. Staff have been told in the log.".to_owned(),
                     None,
                 );
             }
-            if literal == "unignore" {
-                let Some(CommandArgumentValue::String(name)) = target else {
-                    return ("Usage: /unignore <player>".to_owned(), None);
-                };
-                return match g.ignores.remove(player, name) {
-                    Some(name) => (
-                        format!("You see {name}'s messages again."),
-                        Some(g.ignores.to_json()),
-                    ),
-                    None => (format!("You weren't ignoring {name}."), None),
-                };
-            }
-            let Some((uuid, name)) = &other else {
-                let names = g.ignores.names(player);
-                return if names.is_empty() {
-                    ("You aren't ignoring anyone.".to_owned(), None)
-                } else {
-                    (format!("You're ignoring: {}", names.join(", ")), None)
-                };
-            };
-            if *uuid == player {
-                ("You can't ignore yourself.".to_owned(), None)
-            } else if g.ignores.add(player, *uuid, name) {
-                (
-                    format!("You won't see {name}'s messages. /unignore {name} undoes it."),
-                    Some(g.ignores.to_json()),
-                )
-            } else {
-                ("Your ignore list is full.".to_owned(), None)
-            }
+            ignore_change(&g.ignores, player, literal, unignored, other.as_ref())
         }) else {
             return "Chat Guard is off.".into();
         };
-        if let Some(bytes) = save {
-            Self::save_ignores(host, &bytes);
+        if let Some(staged) = staged {
+            if !Self::save_ignores(host, &staged.to_json()) {
+                return "Your ignore list couldn't be saved, so it is unchanged.".to_owned();
+            }
+            self.with(|g| g.ignores = staged);
         }
         line
+    }
+}
+
+/// What `/ignore` or `/unignore` does to `ignores`: the line the player reads, and the changed
+/// lists when they change. The running lists are left as they are (the caller keeps the change
+/// once it is saved).
+fn ignore_change(
+    ignores: &Ignores,
+    player: u128,
+    literal: &str,
+    unignored: Option<&str>,
+    other: Option<&(u128, String)>,
+) -> (String, Option<Ignores>) {
+    let mut staged = ignores.clone();
+    if literal == "unignore" {
+        let Some(name) = unignored else {
+            return ("Usage: /unignore <player>".to_owned(), None);
+        };
+        return match staged.remove(player, name) {
+            Some(name) => (format!("You see {name}'s messages again."), Some(staged)),
+            None => (format!("You weren't ignoring {name}."), None),
+        };
+    }
+    let Some((uuid, name)) = other else {
+        let names = ignores.names(player);
+        return if names.is_empty() {
+            ("You aren't ignoring anyone.".to_owned(), None)
+        } else {
+            (format!("You're ignoring: {}", names.join(", ")), None)
+        };
+    };
+    if *uuid == player {
+        ("You can't ignore yourself.".to_owned(), None)
+    } else if staged.add(player, *uuid, name) {
+        (
+            format!("You won't see {name}'s messages. /unignore {name} undoes it."),
+            Some(staged),
+        )
+    } else {
+        ("Your ignore list is full.".to_owned(), None)
     }
 }
 
@@ -1120,6 +1144,19 @@ mod tests {
         std::fs::write(&path, "word\n").unwrap();
         assert_eq!(read_list(&path).unwrap(), "word\n");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_ignore_change_is_staged_not_applied() {
+        let live = Ignores::default();
+        let bob = (2_u128, "Bob".to_owned());
+        let (_, staged) = ignore_change(&live, 1, "ignore", None, Some(&bob));
+        let staged = staged.expect("a change to save");
+        assert!(staged.ignores(1, 2));
+        assert!(!live.ignores(1, 2), "nothing applies before it is saved");
+        let (_, undone) = ignore_change(&staged, 1, "unignore", Some("bob"), None);
+        assert!(!undone.expect("a change to save").ignores(1, 2));
+        assert!(staged.ignores(1, 2));
     }
 
     #[test]

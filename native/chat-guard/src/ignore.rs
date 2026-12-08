@@ -13,7 +13,7 @@ struct Saved {
     players: BTreeMap<String, BTreeMap<String, String>>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Ignores(HashMap<u128, BTreeMap<u128, String>>);
 
 impl Ignores {

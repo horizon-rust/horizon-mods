@@ -89,14 +89,15 @@ pub struct Penalty {
 }
 
 impl Penalty {
-    /// The strongest thing that follows, as the log names it.
+    /// The strongest thing that follows, as the log and alert name it before it is carried out
+    /// (what came of it is logged after, as an `escalate::Outcome`).
     pub fn name(&self) -> &'static str {
         if self.ban_until.is_some() {
-            "banned"
+            "ban attempted"
         } else if self.kick {
-            "kicked"
+            "kick attempted"
         } else if self.mute_until.is_some() {
-            "muted"
+            "mute attempted"
         } else if self.warn {
             "warned"
         } else {
@@ -260,7 +261,7 @@ mod tests {
         );
         assert_eq!(
             levels.strike(1, Category::Words, &ladder, NOW + 1).name(),
-            "kicked"
+            "kick attempted"
         );
     }
 }

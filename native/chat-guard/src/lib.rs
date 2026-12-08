@@ -29,6 +29,7 @@ use mod_api::{
 
 use mod_api::text::TextStyle;
 
+use escalate::Outcome;
 use ignore::Ignores;
 use rules::{
     Lists, Place, Reason, State, Verdict,
@@ -466,8 +467,8 @@ impl ChatGuard {
         })
     }
 
-    /// Carries out what a hit leads to. Returns the line to give the sender: none when a mute or a
-    /// ban already tells them.
+    /// Carries out what a hit leads to. Returns the line to give the sender: none when a ban or a
+    /// kick took them off the server.
     fn punish(
         &self,
         host: &mut dyn ServerHost,
@@ -498,6 +499,26 @@ impl ChatGuard {
                 &format!("could not {what} {name} ({}): {why}", reason.name()),
             );
         };
+        // What came of it, after the attempt the refusal line named: a log line and, for an
+        // alerting hit, a staff alert.
+        let outcome = |host: &mut dyn ServerHost, label: String| {
+            let failed = self
+                .with(|g| {
+                    if penalty.alert {
+                        g.alerts.push(format!(
+                            "{name}: {label} ({}, hit {})",
+                            reason.name(),
+                            penalty.level
+                        ));
+                    }
+                    g.record(player, name, place, reason, penalty.level, &label, "")
+                        .err()
+                })
+                .flatten();
+            if let Some(error) = failed {
+                console(host, ConsoleLevel::Warn, &format!("cannot write the log: {error}"));
+            }
+        };
         // Asked once a hit, and only when it leads to a mute or a ban.
         let punishments = (penalty.mute_until.is_some() || penalty.ban_until.is_some())
             && escalate::plain_name(name)
@@ -506,14 +527,15 @@ impl ChatGuard {
         if let Some(until) = penalty.ban_until {
             let reason_text = messages::ban(category);
             let mut why = None;
-            // A command's success says it was handled, not that a ban was made: the ban list
-            // says whether one holds.
+            // A command's success says it was handled, not that a ban was made: the live ban
+            // list says whether one holds.
             if punishments {
                 let command = escalate::run(host, &escalate::ban_line(name, at, until, reason_text));
                 let holds = escalate::ban_holds(host.ban_entry(player).as_ref(), until);
                 match escalate::ban_result(command, holds) {
                     Ok(()) => {
                         done(host, "banned");
+                        outcome(host, Outcome::Verified.label("ban"));
                         return None;
                     }
                     Err(error) => {
@@ -528,6 +550,7 @@ impl ChatGuard {
                 && escalate::ban_holds(host.ban_entry(player).as_ref(), until)
             {
                 done(host, "banned");
+                outcome(host, Outcome::Verified.label("ban"));
                 return None;
             }
             failed(
@@ -535,49 +558,40 @@ impl ChatGuard {
                 "ban",
                 why.as_deref().unwrap_or("the server refused it"),
             );
+            outcome(host, Outcome::Failed.label("ban"));
             let _ = handle.disconnect(host, red(refused));
             return None;
         }
-        let mut told = false;
         if let Some(until) = penalty.mute_until {
-            let muted = if punishments {
+            // The engine has no mutes of its own: without the punishments mod nothing mutes.
+            if punishments {
                 let line = escalate::mute_line(name, at, until, messages::punishment(category));
-                // A handled command isn't a mute: the punishments mod's saved record is.
-                escalate::run(host, &line).and_then(|()| {
-                    let saved = escalate::read_punishments(&host.instance_dir());
-                    if saved.is_some_and(|json| escalate::mute_recorded(&json, player, until, now())) {
-                        Ok(())
-                    } else {
-                        Err(format!(
-                            "its command made no mute that {} holds",
-                            escalate::PUNISHMENTS_FILE
-                        ))
-                    }
-                })
-            } else {
-                // The engine has no mutes of its own: nothing to mute with.
-                Err("the punishments mod isn't installed, so there is no mute".to_owned())
-            };
-            match muted {
-                // The mod's own notice tells the player they are muted.
-                Ok(()) => {
-                    told = true;
-                    done(host, "muted");
+                let command = escalate::run(host, &line);
+                let result = escalate::mute_outcome(&command);
+                match &command {
+                    Ok(()) => console(
+                        host,
+                        ConsoleLevel::Info,
+                        &format!(
+                            "asked the punishments mod to mute {name} ({}, hit {}); unconfirmed",
+                            reason.name(),
+                            penalty.level
+                        ),
+                    ),
+                    Err(error) => failed(host, "mute", error),
                 }
-                Err(error) => {
-                    if punishments {
-                        failed(host, "mute", &error);
-                    }
-                    self.with(|g| {
-                        let window = match category {
-                            Category::Words => g.state.settings.punish.words.window_minutes,
-                            Category::Spam => g.state.settings.punish.spam.window_minutes,
-                            Category::Ads => g.state.settings.punish.ads.window_minutes,
-                        };
-                        g.levels.not_muted(player, category, window, at);
-                    });
-                }
+                outcome(host, result.label("mute"));
             }
+            // Never confirmed: the player keeps the refusal notice, and their hits keep counting
+            // as if unmuted, so a mute that didn't hold is asked for again.
+            self.with(|g| {
+                let window = match category {
+                    Category::Words => g.state.settings.punish.words.window_minutes,
+                    Category::Spam => g.state.settings.punish.spam.window_minutes,
+                    Category::Ads => g.state.settings.punish.ads.window_minutes,
+                };
+                g.levels.not_muted(player, category, window, at);
+            });
         }
         if penalty.kick {
             if handle
@@ -585,11 +599,13 @@ impl ChatGuard {
                 .unwrap_or(false)
             {
                 done(host, "kicked");
+                outcome(host, Outcome::Verified.label("kick"));
                 return None;
             }
             failed(host, "kick", "the server refused it");
+            outcome(host, Outcome::Failed.label("kick"));
         }
-        (!told).then_some(refused)
+        Some(refused)
     }
 
     fn send_alerts(&self, host: &mut dyn ServerHost) {

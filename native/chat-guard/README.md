@@ -33,11 +33,12 @@ list). Whoever holds `chat-guard.bypass` skips every check but the words (see Pe
 
 ## Hits
 
-Each kind of hit has its own level, which falls back to nothing once `window_minutes` pass without a hit; time
-muted doesn't count. A chat line or message command that reaches the mod while one of its mutes should still run
-means an operator lifted it with `/unmute`: the player gets a clean start. The punishments are announced to staff
-only (`-s`: holders of `punishments.notify` read them), and the muted or banned player is told by the punishments
-mod.
+Each kind of hit has its own level, which falls back to nothing once `window_minutes` pass without a hit. A mute
+is asked of the punishments mod but can't be confirmed (the mod API has no way yet for one mod to ask another), so
+it is logged as `mute unconfirmed`, the player still reads the refusal line, and their hits keep counting as if they
+weren't muted: if the mute didn't take, the next hits ask again and climb the ladder. The punishments are announced to
+staff only (`-s`: holders of `punishments.notify` read them), and the muted or banned player is told by the
+punishments mod.
 
 | `[punish.*]` | Window | Warning from | Mute | Temporary ban | Staff alert from |
 |---|---|---|---|---|---|
@@ -81,16 +82,17 @@ from `config/chat_guard.toml` as the server starts: change it and restart (a rel
 - `config/chat_guard.toml`: settings. Your own word lists are paths relative to the server folder, in the format
   the top of [src/rules/slurs.rs](src/rules/slurs.rs) explains.
 - `logs/chat-guard.log`: one line per refused text (and per `alert` match), with its wording, for operators:
-  `2026-12-02T18:05:39Z <name> <uuid> chat slur hit 2 muted: <text>`. An anvil name typed over writes one line. At 8 MiB the log moves to `chat-guard.log.1` (replacing the older one) and a new one starts.
-  The console names who was muted, kicked or banned, never the text.
+  `2026-12-02T18:05:39Z <name> <uuid> chat slur hit 2 mute attempted: <text>`. An anvil name typed over writes one line. At 8 MiB the log moves to `chat-guard.log.1` (replacing the older one) and a new one starts.
+  A hit that leads to a ban, kick or mute logs what was attempted with the refusal, then a second line with what
+  came of it: `ban verified` or `ban failed`, `kick verified` or `kick failed`, `mute unconfirmed` or `mute failed`.
+  Staff alerts say the same. The console names who was muted, kicked or banned, never the text.
 - `horizon-mod-data/chat_guard/ignores.json`: the ignore lists. One that doesn't read (a UUID that isn't one
   included) is left as it is and logged; until it is fixed and the server restarted nobody's ignores apply and
   `/ignore` changes nothing, so it is never written over.
 - Mutes and bans are the punishments mod's (its ID, history and `/mutelist`), reasoned "... (Chat Guard)". Without it
-  a ban is in `banned-players.json` with `chat_guard` as who. A ban counts once `banned-players.json` holds it (else
-  the server's own ban is made), and a mute once the punishments mod saved it in
-  `horizon-mod-data/punishments/punishments.json`, which Chat Guard reads for that alone (the mod API has no way yet
-  for one mod to ask another); a mute that didn't take is logged and the player's hits keep counting.
+  a ban is in `banned-players.json` with `chat_guard` as who. A ban is verified when the server's live ban list holds
+  it, asked of the server right after the command (not read from disk), whatever the command answered; else the
+  server's own temporary ban is made and checked the same way. A mute is never verified (see Hits).
 
 A file the mod refuses at start is logged and the defaults apply, so a typo does not leave the server unfiltered;
 a refused `/chatguard reload` keeps the running settings. A list it can't read turns the built-in one on.

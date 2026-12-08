@@ -57,40 +57,37 @@ pub fn ban_result(command: Result<(), String>, holds: bool) -> Result<(), String
     }
 }
 
-/// The punishments mod's saved records, beside the server: read only, to see a mute took effect.
-/// A stopgap until the SDK lets one mod ask another (or a command answer with a result): the mod
-/// saves a mute before it holds, so a mute in its file is one that holds.
-pub const PUNISHMENTS_FILE: &str = "horizon-mod-data/punishments/punishments.json";
-
-/// The most this mod reads of that file: past it, a mute isn't taken as made.
-const PUNISHMENTS_MAX: u64 = 64 << 20;
-
-/// `PUNISHMENTS_FILE` under the server's folder, when it can be read within `PUNISHMENTS_MAX`.
-pub fn read_punishments(directory: &std::path::Path) -> Option<Vec<u8>> {
-    let path = directory.join(PUNISHMENTS_FILE);
-    let size = std::fs::metadata(&path).ok()?.len();
-    (size <= PUNISHMENTS_MAX).then(|| std::fs::read(&path).ok()).flatten()
+/// What became of an automatic punishment, as the log and the staff alert say it after it was
+/// attempted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The server shows it holds: a ban in the live ban list, a kick the server took.
+    Verified,
+    /// Asked for, with no way to see that it holds.
+    Unconfirmed,
+    Failed,
 }
 
-/// Whether the punishments mod's saved records (`punishments.json`, as `json`) hold a mute of
-/// `player` running at `now` and lasting at least to `until`. Anything in doubt is no mute.
-pub fn mute_recorded(json: &[u8], player: u128, until: i64, now: i64) -> bool {
-    let Ok(file) = serde_json::from_slice::<serde_json::Value>(json) else {
-        return false;
-    };
-    let Some(records) = file.get("records").and_then(serde_json::Value::as_array) else {
-        return false;
-    };
-    let id = |text: &str| u128::from_str_radix(&text.replace('-', ""), 16).ok();
-    records.iter().any(|r| {
-        r.get("kind").and_then(serde_json::Value::as_str) == Some("mute")
-            && r.get("uuid").and_then(serde_json::Value::as_str).and_then(id) == Some(player)
-            && r.get("lifted").is_none_or(serde_json::Value::is_null)
-            && match r.get("until") {
-                None | Some(serde_json::Value::Null) => true,
-                Some(end) => end.as_i64().is_some_and(|end| end > now && end >= until - 1000),
-            }
-    })
+impl Outcome {
+    /// `ban verified`, `mute unconfirmed`...
+    pub fn label(self, what: &str) -> String {
+        let how = match self {
+            Outcome::Verified => "verified",
+            Outcome::Unconfirmed => "unconfirmed",
+            Outcome::Failed => "failed",
+        };
+        format!("{what} {how}")
+    }
+}
+
+/// A mute through the punishments mod. Its command's answer proves nothing (a mod that handles a
+/// command it refuses answers the same, and its saved file may hold a mute it doesn't enforce),
+/// and the mod API has no way yet to ask it: a mute it took is unconfirmed, one it refused failed.
+pub fn mute_outcome(command: &Result<(), String>) -> Outcome {
+    match command {
+        Ok(()) => Outcome::Unconfirmed,
+        Err(_) => Outcome::Failed,
+    }
 }
 
 /// Runs `line` as the console does. The error is what the command said.
@@ -157,27 +154,11 @@ mod tests {
     }
 
     #[test]
-    fn a_mute_counts_only_when_the_punishments_mod_saved_it() {
-        let until = NOW + 600_000;
-        let file = |records: &str| format!(r#"{{"next_id":9,"records":[{records}]}}"#);
-        let mute = |uuid: &str, end: &str, extra: &str| {
-            format!(r#"{{"id":1,"kind":"mute","uuid":"{uuid}","name":"A","by":"Server","created":0,"until":{end}{extra}}}"#)
-        };
-        let alice = "00000000-0000-0000-0000-000000000007";
-        let ok = file(&mute(alice, &until.to_string(), ""));
-        assert!(mute_recorded(ok.as_bytes(), 7, until, NOW));
-        assert!(mute_recorded(file(&mute(alice, "null", "")).as_bytes(), 7, until, NOW));
-        // Someone else's, a lifted one, an older shorter one, an ended one: not this mute.
-        assert!(!mute_recorded(ok.as_bytes(), 8, until, NOW));
-        let lifted = mute(alice, "null", r#","lifted":{"by":"Op","at":1}"#);
-        assert!(!mute_recorded(file(&lifted).as_bytes(), 7, until, NOW));
-        let short = file(&mute(alice, &(NOW + 1_000).to_string(), ""));
-        assert!(!mute_recorded(short.as_bytes(), 7, until, NOW));
-        let warn = ok.replace("\"mute\"", "\"warn\"");
-        assert!(!mute_recorded(warn.as_bytes(), 7, until, NOW));
-        // Anything it can't read is no mute.
-        assert!(!mute_recorded(b"{ not json", 7, until, NOW));
-        assert!(!mute_recorded(b"{}", 7, until, NOW));
+    fn a_handled_mute_is_unconfirmed_never_verified() {
+        assert_eq!(mute_outcome(&Ok(())), Outcome::Unconfirmed);
+        assert_eq!(mute_outcome(&Err("refused".into())), Outcome::Failed);
+        assert_eq!(Outcome::Unconfirmed.label("mute"), "mute unconfirmed");
+        assert_eq!(Outcome::Verified.label("ban"), "ban verified");
     }
 
     #[test]

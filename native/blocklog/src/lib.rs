@@ -45,6 +45,14 @@ impl Hooks for Mod {
         command::gather(event.nodes);
     }
 
+    fn register_commands(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::RegisterCommandsEvent<'_>,
+    ) {
+        command::help_usages(event.commands);
+    }
+
     fn register_node_commands(
         &self,
         _host: &mut dyn ServerHost,

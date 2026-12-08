@@ -72,24 +72,63 @@ pub fn declare(nodes: &mut dyn PermissionNodes) {
     }
 }
 
-/// Whether the player `uuid` holds the node. Without the permission service their operator level
-/// decides, as the node's default; a handler's failure is never a grant.
-pub fn has(host: &mut dyn ServerHost, uuid: u128, name: &str) -> bool {
-    match host.permission_query(&node(name), uuid, &[]) {
-        Ok(PermissionValue::Boolean(granted)) => granted,
-        Err(PermissionError::NotInitialized | PermissionError::Unregistered) => {
-            host.operator_level(uuid).unwrap_or(0) >= level(name)
-        }
-        _ => false,
+/// Where a command comes from, as rank protection and time caps trust it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// A player: their node, rank and caps are asked.
+    Player { uuid: u128, level: u8 },
+    /// The console, a command block or a command-block minecart: the server's own.
+    Trusted { level: u8 },
+    /// A source whose rank and caps can't be known.
+    Untrusted { level: u8 },
+}
+
+pub fn origin(source: &CommandSource) -> Origin {
+    let level = source.permission().level();
+    match source {
+        CommandSource::Player { player, .. } => Origin::Player {
+            uuid: player.uuid(),
+            level,
+        },
+        CommandSource::Console { .. }
+        | CommandSource::CommandBlock { .. }
+        | CommandSource::CommandBlockMinecart { .. } => Origin::Trusted { level },
+        // The SDK names the function, not the player it may run for: a player the engine let
+        // run it by their node must not get the console's rank or caps through it.
+        CommandSource::Function { .. } => Origin::Untrusted { level },
+        _ => Origin::Untrusted { level },
     }
 }
 
-/// Whether a command's source holds the node: a player through `has`, anyone else (console,
-/// command blocks, functions) by their permission level.
+/// A time cap as the handler answered it, in seconds (-1: none); None when it can't be read,
+/// which refuses: a handler that allows the action's node may still fail its cap. The node's
+/// default, -1, is how a cap is left unset.
+pub fn cap_from(answer: Result<PermissionValue, PermissionError>) -> Option<i64> {
+    match answer {
+        Ok(PermissionValue::Integer(v)) => Some(v),
+        _ => None,
+    }
+}
+
+/// Whether the player `uuid` holds the node, as the selected handler answers it (the built-in
+/// one from the node's default level). Any failure, an undeclared node or a server that hasn't
+/// gathered its nodes included, is never a grant.
+pub fn has(host: &mut dyn ServerHost, uuid: u128, name: &str) -> bool {
+    matches!(
+        host.permission_query(&node(name), uuid, &[]),
+        Ok(PermissionValue::Boolean(true))
+    )
+}
+
+/// Whether a command's source holds the node: a player through `has`, the console, command blocks
+/// and functions by their permission level (as the engine gates a source with no player), and a
+/// source this mod doesn't know not at all.
 pub fn allowed(host: &mut dyn ServerHost, source: &CommandSource, name: &str) -> bool {
-    match source {
-        CommandSource::Player { player, .. } => has(host, player.uuid(), name),
-        other => other.permission().level() >= level(name),
+    match (source, origin(source)) {
+        (CommandSource::Player { player, .. }, _) => has(host, player.uuid(), name),
+        (CommandSource::Function { .. }, Origin::Untrusted { level: l })
+        | (_, Origin::Trusted { level: l }) => l >= level(name),
+        _ => false,
     }
 }
 
@@ -104,36 +143,35 @@ pub fn holders(host: &mut dyn ServerHost, name: &str) -> Vec<u128> {
     online.into_iter().filter(|&u| has(host, u, name)).collect()
 }
 
-/// A player's time cap in seconds (`max-ban` / `max-mute`); -1 for none. The console and the rest
-/// have none.
-pub fn cap(host: &mut dyn ServerHost, source: &CommandSource, name: &str) -> i64 {
-    let CommandSource::Player { player, .. } = source else {
-        return -1;
-    };
-    match host.permission_query(&integer(name), player.uuid(), &[]) {
-        Ok(PermissionValue::Integer(v)) => v,
-        _ => -1,
+/// A source's time cap in seconds (`max-ban` / `max-mute`); -1 for none. The console and command
+/// blocks have none; None, which refuses, for a player whose cap can't be read and for a
+/// function or unknown source, whose cap can't be known.
+pub fn cap(host: &mut dyn ServerHost, source: &CommandSource, name: &str) -> Option<i64> {
+    match origin(source) {
+        Origin::Player { uuid, .. } => cap_from(host.permission_query(&integer(name), uuid, &[])),
+        Origin::Trusted { .. } => Some(-1),
+        Origin::Untrusted { .. } => None,
     }
 }
 
-/// A player's rank: `permissions.weight` when the `permissions` mod declares it, else their
-/// operator level. None when the handler fails.
+/// A player's rank: `permissions.weight` when the `permissions` mod declares it, else (the node
+/// undeclared: that mod isn't installed) their operator level. None when it can't be read.
 fn rank(host: &mut dyn ServerHost, uuid: u128) -> Option<i64> {
     match host.permission_query(&integer(WEIGHT), uuid, &[]) {
         Ok(PermissionValue::Integer(w)) => Some(w),
-        Err(PermissionError::Unregistered | PermissionError::NotInitialized) => {
+        Err(PermissionError::Unregistered) => {
             Some(i64::from(host.operator_level(uuid).unwrap_or(0)))
         }
         _ => None,
     }
 }
 
-/// Rank protection: whether `source` may punish the player `target`. The console, command blocks,
-/// functions and level-4 operators always may; a player by `model::may_punish`. A rank that
-/// can't be read refuses.
+/// Rank protection: whether `source` may punish the player `target`. The console, command blocks
+/// and level-4 operators always may; a player by `model::may_punish`; a function or unknown source
+/// never (its rank can't be known). A rank that can't be read refuses.
 pub fn may_punish(host: &mut dyn ServerHost, source: &CommandSource, target: u128) -> bool {
     let CommandSource::Player { player, permission } = source else {
-        return true;
+        return matches!(origin(source), Origin::Trusted { .. });
     };
     let actor = player.uuid();
     if permission.level() >= 4 || host.operator_level(actor).unwrap_or(0) >= 4 {
@@ -145,27 +183,62 @@ pub fn may_punish(host: &mut dyn ServerHost, source: &CommandSource, target: u12
     }
 }
 
-/// Rank protection over several players at once (everyone on an address): the name of the first
-/// whose rank isn't below the actor's, None when the actor may punish them all. Bypassing actors
-/// (the console, level-4 operators) always may; a rank that can't be read counts as protected.
+/// Rank protection over several players at once (everyone on an address): why the actor may not
+/// act, None when they may punish them all. Bypassing actors (the console, command blocks, level-4
+/// operators) always may, a function or unknown source never; a target's rank that can't be read
+/// counts as protected, and the actor's own refuses whoever is on the address.
 pub fn protected_among(
     host: &mut dyn ServerHost,
     source: &CommandSource,
     targets: &[(u128, String)],
-) -> Option<String> {
+) -> Option<crate::model::Protected> {
     let CommandSource::Player { player, permission } = source else {
-        return None;
+        return match origin(source) {
+            Origin::Trusted { .. } => None,
+            _ => Some(crate::model::Protected::OwnRank),
+        };
     };
     let actor = player.uuid();
     if permission.level() >= 4 || host.operator_level(actor).unwrap_or(0) >= 4 {
         return None;
     }
-    let Some(mine) = rank(host, actor) else {
-        return targets.first().map(|(_, name)| name.clone());
-    };
+    let mine = rank(host, actor);
     let ranked: Vec<(String, Option<i64>)> = targets
         .iter()
         .map(|(uuid, name)| (name.clone(), rank(host, *uuid)))
         .collect();
-    crate::model::first_protected(mine, &ranked).map(str::to_owned)
+    crate::model::address_refusal(mine, &ranked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mod_api::Identifier;
+
+    #[test]
+    fn a_cap_that_cannot_be_read_refuses_instead_of_lifting_the_limit() {
+        assert_eq!(cap_from(Ok(PermissionValue::Integer(3600))), Some(3600));
+        assert_eq!(cap_from(Ok(PermissionValue::Integer(-1))), Some(-1));
+        for failed in [
+            Err(PermissionError::HandlerFailed),
+            Err(PermissionError::WrongType),
+            Err(PermissionError::NotInitialized),
+            Ok(PermissionValue::Boolean(true)),
+        ] {
+            assert_eq!(cap_from(failed.clone()), None, "{failed:?}");
+        }
+    }
+
+    #[test]
+    fn a_function_is_trusted_with_no_rank_or_cap() {
+        let function = CommandSource::Function {
+            id: Identifier::parse("smp:discipline").unwrap(),
+            permission: PermissionLevel::Owners,
+        };
+        assert_eq!(origin(&function), Origin::Untrusted { level: 4 });
+        let console = CommandSource::Console {
+            permission: PermissionLevel::Owners,
+        };
+        assert_eq!(origin(&console), Origin::Trusted { level: 4 });
+    }
 }

@@ -340,7 +340,10 @@ pub fn punish(
         } else {
             "ban"
         };
-        match model::check_cap(perm::cap(host, source, node), req.millis) {
+        let Some(cap) = perm::cap(host, source, node) else {
+            return Err(message("cap-unreadable", &[("kind", verb)]));
+        };
+        match model::check_cap(cap, req.millis) {
             Ok(()) => {}
             Err(CapRefusal::TooLong(max)) => {
                 return Err(message(
@@ -602,7 +605,10 @@ fn ban_ip(
     if let Some(line) = address_protected(host, source, &address, who.as_ref()) {
         return Err(line);
     }
-    match model::check_cap(perm::cap(host, source, perm::MAX_BAN), millis) {
+    let Some(cap) = perm::cap(host, source, perm::MAX_BAN) else {
+        return Err(message("cap-unreadable", &[("kind", "ban")]));
+    };
+    match model::check_cap(cap, millis) {
         Ok(()) => {}
         Err(CapRefusal::TooLong(max)) => {
             return Err(message(
@@ -708,8 +714,17 @@ fn address_protected(
     {
         return Some(message("self", &[]));
     }
-    perm::protected_among(host, source, &players)
-        .map(|player| message("rank-address", &[("address", address), ("player", &player)]))
+    perm::protected_among(host, source, &players).map(|why| refusal_of(&why, address))
+}
+
+/// The line refusing an action on `address` for rank protection.
+fn refusal_of(why: &model::Protected, address: &str) -> String {
+    match why {
+        model::Protected::Player(player) => {
+            message("rank-address", &[("address", address), ("player", player)])
+        }
+        model::Protected::OwnRank => message("rank-unreadable", &[]),
+    }
 }
 
 fn lifted(host: &dyn ServerHost, source: &CommandSource, reason: &[String]) -> Lifted {
@@ -783,11 +798,8 @@ fn unban_ip(
         return Err(message("not-ip-banned", &[("address", address)]));
     }
     let on_it = players_on(host, address, None);
-    if let Some(player) = perm::protected_among(host, source, &on_it) {
-        return Err(message(
-            "rank-address",
-            &[("address", address), ("player", &player)],
-        ));
+    if let Some(why) = perm::protected_among(host, source, &on_it) {
+        return Err(refusal_of(&why, address));
     }
     if !host.unban_ip(address) {
         return Err(message("not-ip-banned", &[("address", address)]));

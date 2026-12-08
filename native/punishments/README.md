@@ -83,14 +83,17 @@ step still needs the node of what it does (`punishments.mute` for a mute step).
 | `punishments.purge` | level 4 | `/punishments purge` |
 
 With the `permissions` mod, roles grant these (for example a Helper's `punishments.max-mute` of 3600). Without it,
-operator levels decide.
+operator levels decide. A cap the permission handler can't answer refuses the ban or mute: it never reads as no
+cap.
 
 ## Rank protection
 
 A player can punish only someone whose rank is strictly below their own. With the `permissions` mod the rank is
 `permissions.weight`: the highest weight of the player's roles, or, with no role, their operator level x 10.
-Without it, the rank is the operator level. Equal ranks are refused, two players of rank 0 included. The console,
-command blocks and level-4 operators are never limited. Nobody punishes themselves.
+Without it, the rank is the operator level. Equal ranks are refused, two players of rank 0 included, and so is a rank
+the permission handler can't answer. The console, command blocks and level-4 operators are never limited. A function
+(`/function`, a data pack's function) has no rank and no cap: the engine tells a mod the function, not the player it
+may run for, so it punishes and lifts nobody. Nobody punishes themselves.
 
 Lifting a ban or mute (`/unban`, `/unmute`) has the same rule, against the rank of the player it was made on. An
 address ban or its lifting (`/ban-ip`, `/pardon-ip`) is checked against every player the mod knows on that address:

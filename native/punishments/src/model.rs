@@ -393,6 +393,24 @@ pub fn first_protected(actor: i64, targets: &[(String, Option<i64>)]) -> Option<
         .map(|(name, _)| name.as_str())
 }
 
+/// Why rank protection refuses an action on everyone on an address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Protected {
+    /// A player on it outranks or equals the actor, or has a rank that can't be read.
+    Player(String),
+    /// The actor's own rank can't be read.
+    OwnRank,
+}
+
+/// Rank protection for an action on an address: the actor's rank (None when it can't be read)
+/// against each player on it. None when it may go ahead.
+pub fn address_refusal(actor: Option<i64>, targets: &[(String, Option<i64>)]) -> Option<Protected> {
+    let Some(actor) = actor else {
+        return Some(Protected::OwnRank);
+    };
+    first_protected(actor, targets).map(|name| Protected::Player(name.to_owned()))
+}
+
 /// One mute of `chat-filter-mutes.json` (`{"mutes": [...]}`), as the engine's mutes wrote it
 /// before they moved here.
 #[derive(Deserialize)]
@@ -582,6 +600,15 @@ mod tests {
             None
         );
         assert_eq!(first_protected(helper, &[]), None);
+    }
+
+    #[test]
+    fn an_actor_whose_rank_cannot_be_read_acts_on_no_address() {
+        let kid = vec![("Kid".to_owned(), Some(0))];
+        assert_eq!(address_refusal(Some(20), &kid), None);
+        assert_eq!(address_refusal(None, &kid), Some(Protected::OwnRank));
+        // Nobody known on it: still refused, the actor's rank being what failed.
+        assert_eq!(address_refusal(None, &[]), Some(Protected::OwnRank));
     }
 
     #[test]

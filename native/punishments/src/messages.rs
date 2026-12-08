@@ -51,6 +51,14 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
     ),
     ("cap-too-long", "&cYou can {kind} for at most {max}."),
     (
+        "cap-unreadable",
+        "&cYour time limit to {kind} couldn't be read, so nothing was done.",
+    ),
+    (
+        "rank-unreadable",
+        "&cYour rank couldn't be read (or this source has none), so nothing was done.",
+    ),
+    (
         "cap-permanent",
         "&cYou can't {kind} for good: your longest is {max}.",
     ),

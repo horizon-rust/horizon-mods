@@ -29,6 +29,7 @@ use verified::Verified;
 
 const ID: &str = "anti_bot";
 const STORE: &str = "verified.json";
+const CORRUPT: &str = "verified.corrupt.json";
 /// How long a client may take to load the world before the brand check stops waiting for that.
 const LOAD_TICKS: u32 = 600;
 
@@ -52,6 +53,7 @@ struct Counters {
     names: u64,
     ping: u64,
     reconnect: u64,
+    barred: u64,
     chat: u64,
     brand: u64,
 }
@@ -60,13 +62,14 @@ impl Counters {
     fn line(self) -> String {
         format!(
             "closed on accept: {} throttled, {} from blocked addresses; logins refused: {} name, \
-             {} ping, {} reconnect, {} lockdown; chat and commands refused: {}; no brand: {}",
+             {} ping, {} reconnect, {} lockdown, {} barred; chat and commands refused: {}; no brand: {}",
             self.throttled,
             self.blocked,
             self.names,
             self.ping,
             self.reconnect,
             self.lockdown,
+            self.barred,
             self.chat,
             self.brand
         )
@@ -108,6 +111,8 @@ struct Runtime {
     trusted_read: Duration,
     counters: Counters,
     reported: Counters,
+    /// Players whose own offences got them barred, kicked at the next tick.
+    pending_kicks: Vec<(u128, String)>,
     attack_reported: bool,
     ticks: u64,
 }
@@ -124,6 +129,7 @@ impl Runtime {
             trusted_read: Duration::ZERO,
             counters: Counters::default(),
             reported: Counters::default(),
+            pending_kicks: Vec::new(),
             attack_reported: false,
             ticks: 0,
         }
@@ -144,11 +150,13 @@ impl Runtime {
     }
 
     /// Whether a new connection is closed.
-    fn accept(&mut self, address: IpAddr, now: Duration) -> bool {
+    fn accept(&mut self, address: IpAddr, now: Duration, unix: u64) -> bool {
         if checks::in_ranges(address, &self.config.bypass.ranges) {
             return false;
         }
-        match self.guard.connection(&self.config, address, now) {
+        let verified = &self.verified;
+        let known = || verified.has_address(address, unix);
+        match self.guard.connection(&self.config, address, now, known) {
             Some(Closed::Blocked) => self.counters.blocked += 1,
             Some(Closed::Throttled) => self.counters.throttled += 1,
             None => return false,
@@ -171,6 +179,7 @@ impl Runtime {
             Refusal::Name => self.counters.names += 1,
             Refusal::Ping => self.counters.ping += 1,
             Refusal::Reconnect => self.counters.reconnect += 1,
+            Refusal::Barred => self.counters.barred += 1,
         }
         Some(refusal.message(&self.config).to_owned())
     }
@@ -213,9 +222,8 @@ impl Runtime {
         let Some(session) = self.sessions.get_mut(&player) else {
             return false;
         };
-        let address = session.address;
         if !chat.enabled
-            || checks::in_ranges(address, &self.config.bypass.ranges)
+            || checks::in_ranges(session.address, &self.config.bypass.ranges)
             || self.trusted.contains(&session.name.to_ascii_lowercase())
         {
             return false;
@@ -245,7 +253,13 @@ impl Runtime {
             ));
         if !allowed {
             self.counters.chat += 1;
-            self.guard.strike(&self.config, address, now);
+            let name = session.name.clone();
+            if self.guard.strike_player(&self.config, &name, now) {
+                session.remembered = true;
+                self.verified.remove(session.address, &name);
+                self.pending_kicks
+                    .push((player, self.config.block.message.clone()));
+            }
         }
         !allowed
     }
@@ -269,19 +283,20 @@ impl Runtime {
                 session.brand_ticks = None;
             } else if ticks == 0 {
                 session.brand_ticks = None;
-                no_brand.push((player, session.address));
+                no_brand.push((player, session.name.clone()));
             } else {
                 session.brand_ticks = Some(ticks - 1);
             }
         }
-        for (player, address) in no_brand {
+        for (player, name) in no_brand {
             self.counters.brand += 1;
-            self.guard.strike(&self.config, address, now);
+            self.guard.strike_player(&self.config, &name, now);
             actions
                 .kicks
                 .push((player, self.config.brand.message.clone()));
         }
-        // A player whose own spam got their address blocked leaves at once.
+        actions.kicks.append(&mut self.pending_kicks);
+        // Players on an address that got blocked leave at once.
         for address in std::mem::take(&mut self.guard.new_blocks) {
             actions.log.push(format!(
                 "blocked {address} for {} s",
@@ -432,12 +447,29 @@ impl AntiBot {
     /// Reads the configuration and starts counting afresh. The verified players, the sessions and
     /// a forced attack mode are kept.
     fn configure(&self, host: &mut dyn ServerHost) -> Result<bool, String> {
-        let config = Config::load(host)?;
+        let config =
+            Config::load(host).map_err(|error| format!("config/anti_bot.toml: {error}"))?;
         let on = config.enabled;
         let path = ConfigPath::new(STORE).expect("static data name");
         let verified = match host.data_files().read(&path) {
-            Ok(bytes) => Verified::from_json(&bytes, unix_now())
-                .map_err(|error| format!("{STORE}: {error}"))?,
+            Ok(bytes) => Verified::from_json(&bytes, unix_now()).unwrap_or_else(|error| {
+                // Players only have to pass the checks again, so a bad file is no reason to stay off.
+                let aside = ConfigPath::new(CORRUPT).expect("static data name");
+                let moved = host.data_files().write(&aside, &bytes).is_ok();
+                log(
+                    host,
+                    ConsoleLevel::Warn,
+                    &format!(
+                        "{STORE} could not be read ({error}); starting with no verified players{}",
+                        if moved {
+                            format!(", the file is kept as {CORRUPT}")
+                        } else {
+                            String::new()
+                        }
+                    ),
+                );
+                Verified::default()
+            }),
             Err(ConfigFileError::NotFound) => Verified::default(),
             Err(error) => return Err(format!("{STORE}: {error}")),
         };
@@ -517,11 +549,7 @@ impl Hooks for AntiBot {
         }
         match self.configure(host) {
             Ok(on) => log(host, ConsoleLevel::Info, if on { "on" } else { "off" }),
-            Err(error) => log(
-                host,
-                ConsoleLevel::Error,
-                &format!("off, config/anti_bot.toml was refused: {error}"),
-            ),
+            Err(error) => log(host, ConsoleLevel::Error, &format!("off, {error}")),
         }
     }
 
@@ -536,7 +564,7 @@ impl Hooks for AntiBot {
         let Ok(address) = event.address.parse() else {
             return Flow::Continue;
         };
-        match self.with(|runtime| runtime.accept(address, now())) {
+        match self.with(|runtime| runtime.accept(address, now(), unix_now())) {
             Some(true) => Flow::Cancel,
             _ => Flow::Continue,
         }
@@ -697,5 +725,156 @@ impl Hooks for AntiBot {
             let _ = host.commands().feedback(Text::literal(line));
         }
         Flow::Cancel
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHARED: &str = "203.0.113.5";
+
+    fn runtime(source: &str) -> Runtime {
+        Runtime::new(Config::parse(source).unwrap(), Verified::default())
+    }
+
+    fn ip(text: &str) -> IpAddr {
+        text.parse().unwrap()
+    }
+
+    fn at(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    fn no_brand(_: u128) -> Option<String> {
+        None
+    }
+
+    fn kicked(actions: &Actions) -> Vec<u128> {
+        let mut players: Vec<u128> = actions.kicks.iter().map(|(player, _)| *player).collect();
+        players.sort_unstable();
+        players
+    }
+
+    /// Closes enough connections from `address` to block it.
+    fn block(runtime: &mut Runtime, address: IpAddr) {
+        while runtime.guard.new_blocks.is_empty() {
+            runtime.accept(address, at(0), 0);
+        }
+    }
+
+    const BLOCKING: &str = "[throttle]\nper_ip_burst = 1\nper_ip_per_second = 0.001\n\
+                            [block]\nstrikes = 2\nban_ip = true\n";
+
+    #[test]
+    fn a_client_without_a_brand_is_kicked_once_its_wait_is_over() {
+        let mut runtime = runtime("[brand]\nticks = 2");
+        runtime.joined(1, "Alex", ip(SHARED), at(0), 0);
+        runtime.loaded_world(1);
+        assert!(kicked(&runtime.tick(no_brand, at(1), 0)).is_empty());
+        assert!(kicked(&runtime.tick(no_brand, at(2), 0)).is_empty());
+        let actions = runtime.tick(no_brand, at(3), 0);
+        assert_eq!(actions.kicks, [(1, runtime.config.brand.message.clone())]);
+    }
+
+    #[test]
+    fn a_client_that_names_its_brand_is_never_kicked() {
+        let mut runtime = runtime("[brand]\nticks = 1");
+        runtime.joined(1, "Alex", ip(SHARED), at(0), 0);
+        runtime.loaded_world(1);
+        let vanilla = |_| Some("vanilla".to_owned());
+        for t in 1..10 {
+            assert!(kicked(&runtime.tick(vanilla, at(t), 0)).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_blocked_address_kicks_everyone_on_it_except_operators() {
+        let mut runtime = runtime(BLOCKING);
+        let address = ip(SHARED);
+        runtime.trusted.insert("op".into());
+        runtime.joined(1, "Op", address, at(0), 0);
+        runtime.joined(2, "Guest", address, at(0), 0);
+        runtime.joined(3, "Elsewhere", ip("198.51.100.1"), at(0), 0);
+        block(&mut runtime, address);
+        let actions = runtime.tick(|_| Some("vanilla".into()), at(0), 0);
+        assert_eq!(kicked(&actions), [2]);
+    }
+
+    #[test]
+    fn ban_ip_runs_for_a_blocked_address_nobody_known_uses() {
+        let mut runtime = runtime(BLOCKING);
+        let address = ip(SHARED);
+        block(&mut runtime, address);
+        assert_eq!(runtime.tick(no_brand, at(0), 0).bans, [address]);
+    }
+
+    #[test]
+    fn ban_ip_is_skipped_when_an_operator_or_verified_player_uses_the_address() {
+        let address = ip(SHARED);
+        let mut with_operator = runtime(BLOCKING);
+        with_operator.trusted.insert("op".into());
+        with_operator.joined(1, "Op", address, at(0), 0);
+        block(&mut with_operator, address);
+        assert!(with_operator.tick(no_brand, at(0), 0).bans.is_empty());
+
+        let mut with_verified = runtime(BLOCKING);
+        block(&mut with_verified, address);
+        with_verified
+            .verified
+            .insert(address, "Regular", 9, 1000, 10);
+        let actions = with_verified.tick(no_brand, at(0), 500);
+        assert!(actions.bans.is_empty());
+        assert!(
+            actions
+                .log
+                .iter()
+                .any(|line| line.contains("not running ban-ip"))
+        );
+    }
+
+    #[test]
+    fn a_spammer_is_kicked_alone_and_their_shared_address_stays_open() {
+        let mut runtime = runtime("[chat]\nmessages = 1\n[block]\nstrikes = 2");
+        let address = ip(SHARED);
+        runtime.joined(1, "Spammer", address, at(0), 0);
+        runtime.joined(2, "Friend", address, at(0), 0);
+        assert!(!runtime.spam(1, "a", false, at(0)));
+        assert!(runtime.spam(1, "b", false, at(0)));
+        assert!(runtime.tick(no_brand, at(0), 0).kicks.is_empty());
+        assert!(runtime.spam(1, "c", false, at(0)));
+        let actions = runtime.tick(|_| Some("vanilla".into()), at(0), 0);
+        assert_eq!(kicked(&actions), [1]);
+        assert!(actions.bans.is_empty());
+        assert_eq!(runtime.guard.blocked(at(0)), 0);
+        assert!(!runtime.spam(2, "hello", false, at(0)));
+        assert_eq!(
+            runtime.login(address, "Spammer", at(1), 0),
+            Some(runtime.config.block.message.clone())
+        );
+        assert_eq!(runtime.login(address, "Friend", at(1), 0), None);
+    }
+
+    #[test]
+    fn operators_may_spam_and_never_collect_strikes() {
+        let mut runtime = runtime("[chat]\nmessages = 1\n[block]\nstrikes = 2");
+        runtime.trusted.insert("op".into());
+        runtime.joined(1, "Op", ip(SHARED), at(0), 0);
+        for _ in 0..10 {
+            assert!(!runtime.spam(1, "same", false, at(0)));
+        }
+        assert!(runtime.tick(no_brand, at(0), 0).kicks.is_empty());
+    }
+
+    #[test]
+    fn connections_from_a_verified_address_are_closed_but_never_block_it() {
+        let mut runtime = runtime("[throttle]\nper_ip_burst = 1\nper_ip_per_second = 0.001");
+        let address = ip(SHARED);
+        runtime.verified.insert(address, "Regular", 9, 1000, 10);
+        for _ in 0..30 {
+            runtime.accept(address, at(0), 500);
+        }
+        assert!(runtime.guard.new_blocks.is_empty());
+        assert!(runtime.accept(address, at(0), 500), "still throttled");
     }
 }

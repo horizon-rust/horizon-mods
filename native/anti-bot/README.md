@@ -41,7 +41,12 @@ configuration running; a refused file at server start leaves the mod off, with a
 - Name bypass and verified entries go by the **claimed** name at Login Start. In online mode a false claim still fails
   the Mojang check afterwards; in offline mode anyone can claim any name, as they already can on the server itself.
 - A block is by address, decided before any name is known: while it lasts, no new connection from it gets in, an
-  operator's or a verified player's neither (CGNAT, a school). A bypassed address is never blocked.
+  operator's or a verified player's neither (CGNAT, a school). A bypassed address is never blocked, and connections
+  refused by the throttle from an address a verified player uses do not count towards blocking it.
+- Chat or command spam and a missing client brand count against the **player**, not the address: enough of them kick
+  that player and keep that name out for `block.seconds`, while others on the address are left alone.
+- Verified entries are kept by address like the throttle: an IPv6 address by its /64.
+- A `verified.json` that cannot be read is kept as `verified.corrupt.json` and the mod starts with no verified players.
 - A flood from very many addresses at once can push a real player's ping out of the table (`tracked_ips`); they are
   asked to ping again.
 - While an empty server is paused it does not tick, so blocks are logged (and `ban-ip` run) when it resumes.
@@ -52,8 +57,9 @@ configuration running; a refused file at server start leaves the mod off, with a
 
 The mod needs a Horizon build with the `connection_accepted` and `player_login_start` hooks, the `server_list_ping`
 address and an empty brand for a client that sends none
-([horizon-rust/horizon#21256](https://github.com/horizon-rust/horizon/pull/21256)). The commit it targets is
-`[native] horizon` in `horizon-mod.toml`. That pull request is not merged, so no signed SDK exists for it yet.
+([horizon-rust/horizon#21256](https://github.com/horizon-rust/horizon/pull/21256), merged). The commit it targets is
+`[native] horizon` in `horizon-mod.toml`: for now a commit of the `staff/combined` branch, to become an `sdk-<commit>`
+release.
 
 For plain Cargo, the SDK API sources under `.horizon/sdk/api/` can be a worktree of a Horizon checkout:
 
@@ -83,7 +89,7 @@ Then copy the example to `config/anti_bot.toml` in the server folder, set `engin
 
 ## Tried on a server
 
-Engine `9b9c2be2a2`, on one Linux machine over loopback, an offline-mode flat world, `max_players = 250`, and the
+On the previous version of the code (engine `9b9c2be2a2`), on one Linux machine over loopback, an offline-mode flat world, `max_players = 250`, and the
 config `enabled = true` (everything else default).
 
 | What | Result |

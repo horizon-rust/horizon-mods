@@ -14,6 +14,15 @@ use crate::{
 /// The names an address may have waiting for their second join.
 const REJOINS: usize = 4;
 
+/// Offences of one player (by lower-case name), kept apart from the address they share with
+/// others.
+#[derive(Clone, Copy, Debug)]
+struct Offender {
+    strikes: u32,
+    strike_since: Duration,
+    barred_until: Duration,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Address {
     bucket: Bucket,
@@ -72,6 +81,8 @@ pub(crate) enum Refusal {
     Name,
     Ping,
     Reconnect,
+    /// The player was kicked for spam or a missing brand and may not come back yet.
+    Barred,
 }
 
 impl Refusal {
@@ -81,6 +92,7 @@ impl Refusal {
             Self::Name => &config.names.message,
             Self::Ping => &config.ping.message,
             Self::Reconnect => &config.reconnect.message,
+            Self::Barred => &config.block.message,
         }
     }
 }
@@ -89,6 +101,8 @@ impl Refusal {
 pub(crate) struct Guard {
     /// At most `throttle.tracked_ips` entries, reserved up front.
     addresses: HashMap<IpAddr, Address>,
+    /// Players with recent offences, at most `throttle.tracked_ips`.
+    players: HashMap<String, Offender>,
     pruned: Duration,
     joins: VecDeque<(Duration, IpAddr)>,
     names: VecDeque<String>,
@@ -155,8 +169,17 @@ impl Guard {
         self.addresses.get_mut(&key)
     }
 
-    /// A new connection from `ip`: why it is closed, or None to let it in.
-    pub fn connection(&mut self, config: &Config, ip: IpAddr, now: Duration) -> Option<Closed> {
+    /// A new connection from `ip`: why it is closed, or None to let it in. `known` says whether a
+    /// verified player uses the address: a throttled connection from it is still closed but
+    /// does not count towards blocking it, as the name is not known yet and the players behind
+    /// one shared address would otherwise block each other.
+    pub fn connection(
+        &mut self,
+        config: &Config,
+        ip: IpAddr,
+        now: Duration,
+        known: impl FnOnce() -> bool,
+    ) -> Option<Closed> {
         let address = self.address(config, ip, now)?;
         if address.blocked_until > now {
             return Some(Closed::Blocked);
@@ -167,7 +190,9 @@ impl Guard {
                 .bucket
                 .take(throttle.per_ip_burst, throttle.per_ip_per_second, now)
         {
-            self.strike(config, ip, now);
+            if !known() {
+                self.strike(config, ip, now);
+            }
             return Some(Closed::Throttled);
         }
         None
@@ -198,6 +223,48 @@ impl Guard {
                 self.new_blocks.push(ip);
             }
         }
+    }
+
+    /// One offence by the player `name`; true when it was the one that bars them for a while.
+    pub fn strike_player(&mut self, config: &Config, name: &str, now: Duration) -> bool {
+        if !config.block.enabled {
+            return false;
+        }
+        let window = seconds(config.block.window_seconds);
+        let key = name.to_ascii_lowercase();
+        if !self.players.contains_key(&key) && self.players.len() >= config.throttle.tracked_ips {
+            self.players.retain(|_, p| {
+                p.barred_until > now
+                    || (p.strikes > 0 && now.saturating_sub(p.strike_since) < window)
+            });
+            if self.players.len() >= config.throttle.tracked_ips {
+                return false;
+            }
+        }
+        let player = self.players.entry(key).or_insert(Offender {
+            strikes: 0,
+            strike_since: now,
+            barred_until: Duration::ZERO,
+        });
+        if now.saturating_sub(player.strike_since) >= window {
+            player.strikes = 0;
+        }
+        if player.strikes == 0 {
+            player.strike_since = now;
+        }
+        player.strikes += 1;
+        if player.strikes >= config.block.strikes {
+            player.strikes = 0;
+            player.barred_until = now + seconds(config.block.seconds);
+            return true;
+        }
+        false
+    }
+
+    fn barred(&self, name: &str, now: Duration) -> bool {
+        self.players
+            .get(&name.to_ascii_lowercase())
+            .is_some_and(|p| p.barred_until > now)
     }
 
     #[cfg(test)]
@@ -235,6 +302,9 @@ impl Guard {
             )
         {
             self.attack_until = now + seconds(throttle.attack_seconds);
+        }
+        if self.barred(name, now) {
+            return Some(Refusal::Barred);
         }
         if verified {
             return None;
@@ -340,7 +410,7 @@ mod tests {
         );
         let bot = ip("203.0.113.1");
         let seen: Vec<_> = (0..6)
-            .map(|_| guard.connection(&config, bot, at(1)))
+            .map(|_| guard.connection(&config, bot, at(1), || false))
             .collect();
         use Closed::{Blocked, Throttled};
         assert_eq!(
@@ -355,9 +425,47 @@ mod tests {
             ]
         );
         assert_eq!(guard.new_blocks, [bot]);
-        assert_eq!(guard.connection(&config, ip("203.0.113.2"), at(1)), None);
+        assert_eq!(
+            guard.connection(&config, ip("203.0.113.2"), at(1), || false),
+            None
+        );
         assert!(guard.is_blocked(bot, at(100)));
         assert!(!guard.is_blocked(bot, at(101)));
+    }
+
+    #[test]
+    fn throttled_connections_from_a_verified_address_never_block_it() {
+        let (config, mut guard) =
+            guard("[throttle]\nper_ip_burst = 1\nper_ip_per_second = 0.001\n[block]\nstrikes = 3");
+        let shared = ip("203.0.113.1");
+        for _ in 0..20 {
+            guard.connection(&config, shared, at(1), || true);
+        }
+        assert!(!guard.is_blocked(shared, at(1)));
+        // The same flood from an address nobody verified blocks it.
+        let bot = ip("203.0.113.2");
+        for _ in 0..6 {
+            guard.connection(&config, bot, at(1), || false);
+        }
+        assert!(guard.is_blocked(bot, at(1)));
+    }
+
+    #[test]
+    fn one_players_strikes_bar_that_name_only() {
+        let (config, mut guard) = guard("[block]\nstrikes = 2\nseconds = 100");
+        let shared = ip("203.0.113.1");
+        assert!(!guard.strike_player(&config, "Spammer", at(0)));
+        assert!(guard.strike_player(&config, "spammer", at(1)));
+        assert_eq!(
+            guard.login(&config, shared, "SPAMMER", false, at(2)),
+            Some(Refusal::Barred)
+        );
+        assert_eq!(guard.login(&config, shared, "Friend", false, at(2)), None);
+        assert!(!guard.is_blocked(shared, at(2)));
+        assert_eq!(
+            guard.login(&config, shared, "Spammer", false, at(101)),
+            None
+        );
     }
 
     #[test]
@@ -365,11 +473,11 @@ mod tests {
         let (config, mut guard) = guard("[throttle]\ntracked_ips = 2");
         for last in 1..=20 {
             let address = IpAddr::from([10, 0, 0, last]);
-            assert_eq!(guard.connection(&config, address, at(0)), None);
+            assert_eq!(guard.connection(&config, address, at(0), || false), None);
         }
         assert_eq!(guard.tracked(), 2);
         // Once they have refilled they make room.
-        guard.connection(&config, ip("10.0.1.1"), at(30));
+        guard.connection(&config, ip("10.0.1.1"), at(30), || false);
         assert_eq!(guard.tracked(), 1);
     }
 
@@ -377,10 +485,16 @@ mod tests {
     fn a_new_address_is_throttled_even_when_the_table_is_full() {
         let (config, mut guard) =
             guard("[throttle]\ntracked_ips = 1\nper_ip_burst = 1\nper_ip_per_second = 0.001");
-        assert_eq!(guard.connection(&config, ip("10.0.0.1"), at(0)), None);
-        assert_eq!(guard.connection(&config, ip("10.0.0.2"), at(0)), None);
         assert_eq!(
-            guard.connection(&config, ip("10.0.0.2"), at(0)),
+            guard.connection(&config, ip("10.0.0.1"), at(0), || false),
+            None
+        );
+        assert_eq!(
+            guard.connection(&config, ip("10.0.0.2"), at(0), || false),
+            None
+        );
+        assert_eq!(
+            guard.connection(&config, ip("10.0.0.2"), at(0), || false),
             Some(Closed::Throttled)
         );
         assert_eq!(guard.tracked(), 1);

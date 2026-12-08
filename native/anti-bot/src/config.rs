@@ -257,6 +257,10 @@ impl Default for Block {
     }
 }
 
+/// The longest any configured time may be (ten years); a larger one is cut to it, so adding it
+/// to the clock cannot overflow.
+const MAX_SECONDS: u64 = 315_360_000;
+
 pub(crate) fn seconds(value: u64) -> Duration {
     Duration::from_secs(value)
 }
@@ -287,6 +291,19 @@ impl Config {
         if throttle.joins_per_second > 100_000 || config.names.compare_last > 1000 {
             return Err("throttle.joins_per_second or names.compare_last: too large".into());
         }
+        for value in [
+            &mut config.throttle.attack_seconds,
+            &mut config.ping.window_seconds,
+            &mut config.reconnect.window_seconds,
+            &mut config.chat.per_seconds,
+            &mut config.chat.duplicate_seconds,
+            &mut config.chat.commands_per_seconds,
+            &mut config.verified.after_seconds,
+            &mut config.block.window_seconds,
+            &mut config.block.seconds,
+        ] {
+            *value = (*value).min(MAX_SECONDS);
+        }
         if !config.names.pattern.is_empty() {
             config.names.regex = Some(
                 Regex::new(&config.names.pattern)
@@ -315,6 +332,24 @@ mod tests {
         let ranges = Config::parse("[bypass]\naddresses = [\"10.0.0.0/8\", \"::1\"]").unwrap();
         assert_eq!(ranges.bypass.ranges.len(), 2);
         assert!(Config::parse("[bypass]\naddresses = [\"home\"]").is_err());
+    }
+
+    #[test]
+    fn times_too_large_to_add_to_the_clock_are_cut() {
+        let config = Config::parse(
+            "[block]\nseconds = 18446744073709551615\nwindow_seconds = 18446744073709551615",
+        )
+        .unwrap();
+        let now = Duration::from_secs(1_000);
+        assert_eq!(
+            seconds(config.block.seconds),
+            Duration::from_secs(315_360_000)
+        );
+        assert!(now.checked_add(seconds(config.block.seconds)).is_some());
+        assert!(
+            now.checked_add(seconds(config.block.window_seconds))
+                .is_some()
+        );
     }
 
     #[test]

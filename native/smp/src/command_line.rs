@@ -138,12 +138,8 @@ mod tests {
             "endersee Alex",
             "report Alex grief",
             "reports",
-            "smpadmin lastpos Alex",
         ] {
-            assert!(
-                !with(line, Grants::at_level(4)) || line.starts_with("smpadmin"),
-                "{line}"
-            );
+            assert!(!with(line, Grants::at_level(4)), "{line}");
         }
         let mut roots = Vec::new();
         super::registered(&mut roots);

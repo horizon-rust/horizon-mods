@@ -459,6 +459,8 @@ mod tests {
             "smpadmin steve",
             "smpadmin warps steve",
             "smpadmin homes",
+            // Moved to staff-tools: SMP answers with its usage, not a position.
+            "smpadmin lastpos steve",
         ] {
             let out = run(&look, 3, line);
             assert!(

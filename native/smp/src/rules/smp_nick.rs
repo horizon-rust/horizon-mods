@@ -367,7 +367,9 @@ impl Nicks {
                         "/nick <name> picks a nickname (shown as ~name); /nick off takes it off."
                             .into()
                     }
-                    (None, false) => "Only operators set nicknames on this server.".into(),
+                    (None, false) => {
+                        "Setting a nickname on this server needs smp.nick.bypass.".into()
+                    }
                 })]
             }
             ("realname", [nick]) => match self
@@ -387,7 +389,7 @@ impl Nicks {
                     && !new.eq_ignore_ascii_case("off") =>
             {
                 vec![Out::Error(
-                    "Only operators set nicknames on this server.".into(),
+                    "Setting a nickname on this server needs smp.nick.bypass.".into(),
                 )]
             }
             ("nick", [new]) => {
@@ -411,7 +413,7 @@ impl Nicks {
                 ))],
             },
             ("nick", [_, _]) => vec![Out::Error(
-                "Only operators of level 3 may set another player's nickname.".into(),
+                "Setting another player's nickname needs smp.nick.others.".into(),
             )],
             _ => vec![Out::Error("Usage: /nick <name>, /nick off".into())],
         })
@@ -920,7 +922,7 @@ mod tests {
             n.command(&player(STEVE, "Steve", 0), &k, HOUR, 0, "nick Alex Bobby")
                 .unwrap(),
             [Out::Error(
-                "Only operators of level 3 may set another player's nickname.".into()
+                "Setting another player's nickname needs smp.nick.others.".into()
             )]
         );
         assert_eq!(n.command(&op, &k, 0, 0, "nick Steve Rocky").unwrap(), []);
@@ -956,11 +958,11 @@ mod tests {
         assert_eq!(
             n.command(&alex, &k, 10 * HOUR, 0, "nick Sunny").unwrap(),
             [Out::Error(
-                "Only operators set nicknames on this server.".into()
+                "Setting a nickname on this server needs smp.nick.bypass.".into()
             )]
         );
         assert!(
-            matches!(&n.command(&alex, &k, 0, 0, "nick").unwrap()[0], Out::Reply(r) if r == "Only operators set nicknames on this server.")
+            matches!(&n.command(&alex, &k, 0, 0, "nick").unwrap()[0], Out::Reply(r) if r == "Setting a nickname on this server needs smp.nick.bypass.")
         );
         // An operator's own, and one an operator gives a player.
         assert_eq!(n.command(&op, &k, 0, 0, "nick Chief").unwrap(), []);
@@ -1053,7 +1055,7 @@ mod tests {
         assert_eq!(
             n.command(&bypass, &k, 0, 0, "nick Alex Bobby").unwrap(),
             [Out::Error(
-                "Only operators of level 3 may set another player's nickname.".into()
+                "Setting another player's nickname needs smp.nick.others.".into()
             )]
         );
         // `smp.nick.others`: another's, not their own.
@@ -1062,7 +1064,7 @@ mod tests {
         assert_eq!(
             n.command(&others, &k, HOUR, 0, "nick Sunny").unwrap(),
             [Out::Error(
-                "Only operators set nicknames on this server.".into()
+                "Setting a nickname on this server needs smp.nick.bypass.".into()
             )]
         );
         fs::remove_dir_all(dir).ok();

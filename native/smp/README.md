@@ -396,7 +396,8 @@ still hides vanished players from its own commands and counts: it asks the game 
 it follows whichever mod hides them. The `invsee` part of `/smp off` is gone with the command.
 
 SMP's `vanish.json`, `reports.log`, `staff.log` and `last_positions.json` stay in `world/horizon-smp/`: SMP no longer
-reads or writes them, and staff-tools copies them at its first start.
+reads or writes them, and staff-tools copies them at its first start. The `staff.log` lines (the `/invsee` and
+`/endersee` audit trail) are kept in staff-tools' log as `smp-staff` entries.
 
 ## Made on the mod API
 
@@ -440,3 +441,10 @@ exports a standalone dedicated-server engine into `./smp-engine` (point `[engine
 prebuilt game of the commit `horizon-mod.toml` pins. It reads and changes no instance; `--instance` is the other
 route, for a client instance's build, and the two flags can't be combined. When to deploy it on the official
 server is the owners' decision.
+
+## Changes
+
+### 0.37.0
+
+- `/vanish`, `/invsee`, `/endersee`, `/report`, `/reports` and `/smpadmin lastpos` moved to staff-tools; staff checks
+  are `smp.*` permission nodes (see Permissions); nickname messages name the node they need.

@@ -66,8 +66,9 @@ Typed values (`meta`, such as `punishments.max-ban`) are authority too, with no 
 player or a role, and to give a role on (to a player, as a parent, or by promoting or demoting onto it) when it or a
 role it inherits sets any value, whether or not that value would change what the player ends up with. The console,
 command blocks and level-4 operators have it; a function never does; grant it to a role to let its players do this.
-Prefixes and suffixes are not typed values here: they need only the rank. Taking a role or a value away (`parent
-remove`, `clear`, a demotion off a role) needs only the rank too, even when it loosens a value such as a cap.
+Prefixes and suffixes are not typed values here: they need only the rank. Taking a role away (`parent remove`,
+`clear`, a demotion off a role) needs only the rank too, even when it loosens a value such as a cap; `meta unset` needs
+the node.
 
 ## Commands
 

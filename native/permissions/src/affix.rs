@@ -46,8 +46,8 @@ pub fn update(uuid: u128, name: &str) -> bool {
     old != affix
 }
 
-/// Works out again the prefix and suffix of every player seen here (after a change that may touch
-/// players who aren't online).
+/// Works out again the prefix and suffix of every player online (after a change that may touch
+/// several). A player who left is forgotten (`forget`) and worked out again when they join.
 pub fn update_known() {
     let known: Vec<(String, u128)> = BY_NAME
         .read()
@@ -109,4 +109,41 @@ pub fn uuid_of(name: &str) -> Option<u128> {
     .flatten()?;
     update(loaded, name);
     Some(loaded)
+}
+
+/// Forgets a player who left: the format hooks only ask about players online (the leave line is
+/// written before the logout), so nothing kept grows with every account ever seen.
+pub fn forget(uuid: u128) {
+    if let Some(map) = BY_UUID.write().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        map.remove(&uuid);
+    }
+    if let Some(map) = BY_NAME.write().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        map.retain(|_, u| *u != uuid);
+    }
+}
+
+/// Whether the player's prefix and suffix are kept.
+#[cfg(test)]
+pub fn known(uuid: u128) -> bool {
+    BY_UUID
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|map| map.contains_key(&uuid))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_player_who_left_is_forgotten() {
+        let uuid = 0x5eed_0001_u128;
+        update(uuid, "LeftAlready");
+        forget(uuid);
+        let by_uuid = BY_UUID.read().unwrap_or_else(|e| e.into_inner());
+        assert!(!by_uuid.as_ref().is_some_and(|m| m.contains_key(&uuid)));
+        let by_name = BY_NAME.read().unwrap_or_else(|e| e.into_inner());
+        assert!(!by_name.as_ref().is_some_and(|m| m.values().any(|u| *u == uuid)));
+    }
 }

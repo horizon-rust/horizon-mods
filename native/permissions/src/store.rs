@@ -422,6 +422,13 @@ impl State {
         })
     }
 
+    /// Drops a player who left from memory; their file is read again when they are next asked
+    /// about. Nothing is lost: a change is written before it is kept (`commit_user`).
+    pub fn forget_user(&mut self, uuid: u128) {
+        self.users.remove(&uuid);
+        self.broken_users.remove(&uuid);
+    }
+
     /// The players held in memory (online ones, and those asked about).
     pub fn cached_users(&self) -> impl Iterator<Item = (&u128, &User)> {
         self.users.iter()
@@ -561,6 +568,23 @@ mod tests {
                 .unwrap()
                 .contains("heavy")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_player_who_left_is_read_again_when_asked() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = scratch("forget");
+        load(Box::new(FsDisk(dir.clone())), Messages::default());
+        let uuid = 0x1ef7_u128;
+        with(|s| {
+            s.user(uuid).name = "Alex".into();
+            s.user(uuid).prefix = Some("x".into());
+            s.save_user(uuid).unwrap();
+            s.forget_user(uuid);
+            assert_eq!(s.cached_users().count(), 0);
+            assert_eq!(s.user(uuid).prefix.as_deref(), Some("x"), "read back from its file");
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 

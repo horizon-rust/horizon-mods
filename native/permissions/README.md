@@ -122,7 +122,9 @@ All in `horizon-mod-data/permissions/` beside the server:
   `/perm reload` after. A file that doesn't read is never overwritten: no role applies and nothing is saved until it
   is fixed and reloaded.
 - `users/<uuid>.json`: one player's own roles, nodes, values, prefix and suffix, and their last name.
-- `audit.log`: every change, appended: when, who, what. Expiries are logged too.
+- `audit.log`: every change, appended: when, who, what. Expiries of players online are logged too; one that ends
+  while its player is offline is dropped, unlogged, when their file is next read (a player is kept in memory only
+  while online or asked about).
 
 Lines players read are in `config/permissions/messages.toml`: any key of the defaults
 ([src/messages.rs](src/messages.rs)) replaces that line; an unknown key is refused so a typo shows.

@@ -144,10 +144,16 @@ impl Hooks for Mod {
 
     fn player_logged_out(
         &self,
-        _host: &mut dyn ServerHost,
+        host: &mut dyn ServerHost,
         event: &mut mod_api::PlayerLoggedOutEvent<'_>,
     ) {
         store::with(|s| s.menus.remove(&event.player));
+        // A session replaced by a new login of the same account can log out after the new one
+        // logged in: the player is still online then, and keeps what is known of them.
+        if host.player(event.player).is_none() {
+            store::with(|s| s.forget_user(event.player));
+            affix::forget(event.player);
+        }
     }
 
     fn player_name_format(
@@ -186,5 +192,27 @@ impl Hooks for Mod {
 
     fn menu_closed(&self, _host: &mut dyn ServerHost, event: &mut mod_api::MenuClosedEvent) {
         menu::closed(event.uuid, event.window);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_logout_of_a_replaced_session_keeps_the_online_player() {
+        let uuid = 0x5eed_0002_u128;
+        affix::update(uuid, "Twice");
+        let mut logout = mod_api::PlayerLoggedOutEvent {
+            player: uuid,
+            name: "Twice",
+        };
+        let mut host = mod_api::testing::FakeHost::new();
+        host.join(uuid, 1);
+        Mod.player_logged_out(&mut host, &mut logout);
+        assert!(affix::known(uuid), "the new session is online");
+        let mut host = mod_api::testing::FakeHost::new();
+        Mod.player_logged_out(&mut host, &mut logout);
+        assert!(!affix::known(uuid), "the last session left");
     }
 }

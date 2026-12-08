@@ -69,7 +69,15 @@ impl State {
                     (Data::default(), Some(e))
                 }
             },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Data::default(), None),
+            // A first start has neither file. A missing file beside a last-good copy was there
+            // before: what it knew (mutes, and the players on each address) is missing.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !dir.join(LAST_GOOD).exists() => {
+                (Data::default(), None)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
+                Data::default(),
+                Some(format!("{FILE} is missing, but {LAST_GOOD} shows there was one")),
+            ),
             Err(e) => (Data::default(), Some(e.to_string())),
         };
         let mut last_good = false;
@@ -323,6 +331,22 @@ mod tests {
             assert!(state.save().is_err());
             assert!(state.data.mute(7, 1).is_some(), "the last good file's mute holds");
         }
+    }
+
+    #[test]
+    fn a_missing_file_with_a_last_good_copy_is_no_first_start() {
+        let dir = scratch("missing");
+        assert!(
+            State::open(&dir, Config::default(), Messages::default()).broken.is_none(),
+            "a first start: neither file"
+        );
+        std::fs::write(dir.join(LAST_GOOD), mute_of(r#""00000000-0000-0000-0000-000000000007""#))
+            .unwrap();
+        let state = State::open(&dir, Config::default(), Messages::default());
+        assert!(state.broken.is_some(), "the file was there before");
+        assert!(state.last_good);
+        assert!(state.data.mute(7, 1).is_some(), "the last good file's mute holds");
+        assert!(state.save().is_err(), "nothing is written in its place");
     }
 
     #[test]

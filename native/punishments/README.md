@@ -122,8 +122,10 @@ Holders of `punishments.notify` hear it with the ID instead, and also hear silen
   their lifting still reach the engine, so staff can act; they aren't recorded in the history, and the actor is told
   so. The same holds for a kick or ban whose record can't be written. Meanwhile the mutes of
   `punishments.json.last-good`, the copy made at the last start the file loaded, are enforced; changes made since that
-  start are missing from it. With no such copy, mutes aren't enforced. To recover, fix `punishments.json` by hand (or
-  replace it with `punishments.json.last-good` or a `broken-<n>` copy you repaired) and restart.
+  start are missing from it. With no such copy, mutes aren't enforced. A missing `punishments.json` beside a
+  `punishments.json.last-good` counts as a file that didn't load (it was there before); only a start with neither file
+  is a first start. To recover, fix `punishments.json` by hand (or replace it with `punishments.json.last-good` or a
+  `broken-<n>` copy you repaired) and restart. To start afresh, remove both.
 - `config/punishments/punishments.toml`: the settings and templates.
 - `config/punishments/messages.toml`: any line, by key, overrides the English default (see `src/messages.rs`).
 

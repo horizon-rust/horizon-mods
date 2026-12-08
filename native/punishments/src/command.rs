@@ -332,6 +332,19 @@ pub fn punish(
     source: &CommandSource,
     req: Request,
 ) -> Result<(), String> {
+    punish_with(host, source, req, &mut |host, player, screen| {
+        player.disconnect(host, screen).unwrap_or(false)
+    })
+}
+
+/// `punish`, kicking through `kick` (whether the server took the disconnect), so a test can have
+/// it refused.
+fn punish_with(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    req: Request,
+    kick: &mut dyn FnMut(&mut dyn ServerHost, PlayerRef, Text) -> bool,
+) -> Result<(), String> {
     let who = &req.who;
     if !acts_unrecorded(req.kind)
         && let Some(line) = broken_refusal(host, source)
@@ -404,6 +417,17 @@ pub fn punish(
             Err(e) => return Err(message("failed", &[("error", &format!("{e:?}"))])),
         }
     }
+    // A kick is the engine's: it goes into the history (and counts toward a template's ladder)
+    // only once the server took it.
+    if req.kind == Kind::Kick
+        && let Some(player) = who.online
+    {
+        let screen = message("kick-screen", &[("reason", &reason_text(reason))]);
+        if !kick(host, player, text::line(&screen)) {
+            log::warn!("[punishments] the server didn't kick {}", who.name);
+            return Err(message("kick-failed", &[("player", &who.name)]));
+        }
+    }
     // The address their last login came from (`player_logged_in` keeps it).
     let address =
         store::with(|s| s.data.seen(who.uuid).and_then(|seen| seen.address.clone())).flatten();
@@ -423,7 +447,7 @@ pub fn punish(
         imported: false,
     };
     // Saved before anything else happens: a mute or warning that wasn't saved isn't made. A ban
-    // stands in vanilla's list and a kick goes ahead; only their history is missing, and told.
+    // stands in vanilla's list and a kick has happened; only their history is missing, and told.
     let (id, unrecorded) = match store::with(|s| s.try_commit(|data| data.add(record))) {
         Some(Ok(id)) => (Some(id), None),
         Some(Err(e)) if req.kind == Kind::Ban => {
@@ -441,15 +465,8 @@ pub fn punish(
                 let _ = player.disconnect(host, text::line(&screen));
             }
         }
-        Kind::Kick => {
-            if let Some(player) = who.online {
-                let screen = message("kick-screen", &[("reason", &reason_text(reason))]);
-                if !player.disconnect(host, text::line(&screen)).unwrap_or(false) {
-                    log::warn!("[punishments] the server didn't kick {}", who.name);
-                    return Err(message("kick-failed", &[("player", &who.name)]));
-                }
-            }
-        }
+        // Kicked above, before the record.
+        Kind::Kick => {}
         Kind::Mute | Kind::Warn => {
             if let Some(player) = who.online {
                 let key = if req.kind == Kind::Mute {
@@ -1234,6 +1251,45 @@ fn purge(host: &mut dyn ServerHost, source: &CommandSource, words: &[String]) ->
 mod tests {
     use super::*;
     use mod_api::{CommandArgument, DimensionKey};
+
+    #[test]
+    fn a_kick_the_server_refused_leaves_no_history() {
+        use mod_api::PermissionLevel;
+        use mod_api::testing::FakeHost;
+        let _serial = store::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = store::scratch("kick-refused");
+        let mut state = store::State::open(&dir, Default::default(), Default::default());
+        state.dedicated = true;
+        store::set(Some(state));
+        let mut host = FakeHost::new();
+        host.join(7, 7);
+        let console = CommandSource::Console {
+            permission: PermissionLevel::Owners,
+        };
+        let request = |host: &mut FakeHost| {
+            let host: &mut dyn ServerHost = host;
+            Request {
+                kind: Kind::Kick,
+                who: Who {
+                    uuid: 7,
+                    name: "Steve".into(),
+                    online: host.player(7),
+                },
+                millis: None,
+                reason: None,
+                silent: true,
+                template: Some("spam".into()),
+            }
+        };
+        let history = || store::with(|s| (s.data.history(7).len(), s.data.offences(7, "spam")));
+        let req = request(&mut host);
+        let refused = punish_with(&mut host, &console, req, &mut |_, _, _| false);
+        assert!(refused.is_err());
+        assert_eq!(history(), Some((0, 0)), "a refused kick is no punishment");
+        // (An accepted kick then announces to staff through host reads the test host doesn't
+        // provide, so it isn't run here.)
+        store::set(None);
+    }
 
     #[test]
     fn a_delegated_address_action_is_refused_while_the_players_on_it_are_unknown() {

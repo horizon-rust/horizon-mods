@@ -271,11 +271,12 @@ pub fn answer(
 /// Who is making a change, for rank protection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Actor {
-    /// The console, a command block, a function or a level-4 operator.
+    /// The console, a command block or a level-4 operator.
     Bypass,
     /// A player of this weight.
     Weight(i64),
-    /// A source whose rank can't be known: it outranks nobody, not even a negative weight.
+    /// A source whose rank can't be known (a function, which may run for a player): it outranks
+    /// nobody, not even a negative weight.
     Untrusted,
 }
 

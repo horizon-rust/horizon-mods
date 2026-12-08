@@ -48,13 +48,15 @@ everyone's, doesn't count as a role given to them.
 
 You may change a player only when your weight is strictly above theirs, online or offline, and change, give or
 inherit a role only when its weight is strictly below yours; nobody sets a weight at or above their own. A player
-can't change their own roles either. The console, command blocks and level-4 operators are not limited. Other mods
-compare `permissions.weight` the same way (they read it through the engine's permission query).
+can't change their own roles either. The console, command blocks and level-4 operators are not limited. A function
+(`/function`, a data pack's tick or load function) outranks nobody, whoever runs it: the engine tells a mod the
+function, not the player it may run for, so it changes no player or role and gives nothing on. Other mods compare
+`permissions.weight` the same way (they read it through the engine's permission query).
 
 You may give a node (to a player or a role, by command or in a menu) only when you hold it yourself, and a wildcard
 only when you hold that very wildcard (`*` covers `smp.*`, but `smp.eco` doesn't give `smp.*`). A level-0 or level-3
 operator holds the nodes whose default level they meet, never a wildcard. The console, command blocks and level-4
-operators may give anything. Negating a node, and removing one, need only the rank. A temporary role or node lasts
+operators may give anything, a function nothing. Negating a node, and removing one, need only the rank. A temporary role or node lasts
 100 years at most.
 
 ## Commands

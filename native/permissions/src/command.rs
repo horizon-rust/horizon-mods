@@ -200,23 +200,25 @@ pub enum Origin<'a> {
     Player(&'a PlayerRef, PermissionLevel),
     /// The console, a command block or a command-block minecart: the server's own.
     Trusted,
-    /// A source whose rank can't be known (one this mod doesn't know): it outranks nobody.
+    /// A source whose rank can't be known: it outranks nobody and gives nothing on.
     Untrusted,
 }
 
+/// A function is untrusted: the SDK names the function, not the player it may run for, and a
+/// player the engine let run it by their node must not get the console's rank through it.
 pub fn origin(source: &CommandSource) -> Origin<'_> {
     match source {
         CommandSource::Player { player, permission } => Origin::Player(player, *permission),
         CommandSource::Console { .. }
         | CommandSource::CommandBlock { .. }
-        | CommandSource::CommandBlockMinecart { .. }
-        | CommandSource::Function { .. } => Origin::Trusted,
+        | CommandSource::CommandBlockMinecart { .. } => Origin::Trusted,
+        CommandSource::Function { .. } => Origin::Untrusted,
         _ => Origin::Untrusted,
     }
 }
 
-/// Who acts, for rank protection: the console, command blocks, functions and level-4 operators
-/// pass; a player weighs as `resolve::weight` says; any other source outranks nobody.
+/// Who acts, for rank protection: the console, command blocks and level-4 operators pass; a
+/// player weighs as `resolve::weight` says; a function or any other source outranks nobody.
 pub fn actor(host: &dyn ServerHost, source: &CommandSource) -> Actor {
     match origin(source) {
         Origin::Player(player, permission) => {
@@ -667,8 +669,8 @@ fn note_undeclared(host: &mut dyn ServerHost, inv: &CommandInvocation, tail: &[&
 
 /// Whether the player who runs a change may give `node` (a name, or a `*` pattern) on to someone
 /// else: only what they hold themselves, a wildcard only as that wildcard. The console, command
-/// blocks, functions and level-4 operators may give anything. Tells the player when not. Only
-/// granting is checked: negating takes nothing from anyone but the target.
+/// blocks and level-4 operators may give anything, a function nothing. Tells the player when not.
+/// Only granting is checked: negating takes nothing from anyone but the target.
 pub fn grant_allowed(
     host: &mut dyn ServerHost,
     source: &CommandSource,
@@ -1219,6 +1221,26 @@ mod tests {
             parse_spec("smp.eco soon", true).unwrap_err().key,
             "bad-duration"
         );
+    }
+
+    #[test]
+    fn a_function_is_given_no_rank_and_gives_nothing_on() {
+        let mut host = mod_api::testing::FakeHost::new();
+        // The SDK doesn't say which player a function runs for: it may be one the node gate let
+        // through, who must not be trusted with the console's rank.
+        let function = CommandSource::Function {
+            id: mod_api::Identifier::parse("smp:ranks").unwrap(),
+            permission: PermissionLevel::Owners,
+        };
+        assert_eq!(actor(&host, &function), Actor::Untrusted);
+        assert!(!grant_allowed(&mut host, &function, "smp.eco", true));
+        // Negating takes nothing from anyone but the target: rank alone decides it.
+        assert!(grant_allowed(&mut host, &function, "smp.eco", false));
+        let console = CommandSource::Console {
+            permission: PermissionLevel::Owners,
+        };
+        assert_eq!(actor(&host, &console), Actor::Bypass);
+        assert!(grant_allowed(&mut host, &console, "smp.eco", true));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! them and, at each tick's end, collects the answers.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -75,7 +76,23 @@ pub struct Worker {
     reader: Sender<Query>,
     answers: Arc<Mutex<Vec<Answer>>>,
     threads: Vec<JoinHandle<()>>,
+    /// Set when the writer thread has ended (it panicked): nothing is being recorded.
+    writer_ended: Arc<AtomicBool>,
+    /// Whether the dead writer has been logged yet.
+    reported: AtomicBool,
 }
+
+/// Sets its flag when dropped, so a writer that panics is noticed.
+struct EndFlag(Arc<AtomicBool>);
+
+impl Drop for EndFlag {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// How many flushes in a row may fail before the batch is dropped.
+const MAX_FAILED_FLUSHES: u32 = 5;
 
 /// How often the writer applies the retention.
 const RETENTION_EVERY: Duration = Duration::from_secs(3600);
@@ -100,10 +117,15 @@ impl Worker {
         let (reader, reads) = mpsc::channel();
         let mut threads = Vec::new();
         let out = answers.clone();
+        let writer_ended = Arc::new(AtomicBool::new(false));
+        let end = EndFlag(writer_ended.clone());
         threads.push(
             std::thread::Builder::new()
                 .name("blocklog writer".into())
-                .spawn(move || write_loop(&mut write, &writes, &out, tuning))
+                .spawn(move || {
+                    let _end = end;
+                    write_loop(&mut write, &writes, &out, tuning);
+                })
                 .map_err(|e| e.to_string())?,
         );
         let out = answers.clone();
@@ -118,11 +140,22 @@ impl Worker {
             reader,
             answers,
             threads,
+            writer_ended,
+            reported: AtomicBool::new(false),
         })
     }
 
+    /// Whether the writer thread is alive to take records.
+    pub fn recording(&self) -> bool {
+        !self.writer_ended.load(Ordering::SeqCst)
+    }
+
     pub fn record(&self, record: Record) {
-        let _ = self.writer.send(ToWriter::Record(record));
+        if self.writer.send(ToWriter::Record(record)).is_err()
+            && !self.reported.swap(true, Ordering::SeqCst)
+        {
+            eprintln!("[blocklog] the writer thread has ended: records are no longer being logged");
+        }
     }
 
     pub fn purge(&self, to: Asker, before: i64) {
@@ -155,16 +188,38 @@ impl Worker {
     }
 }
 
-fn flush(conn: &mut Connection, ids: &mut Ids, batch: &mut Vec<Record>) {
+/// Writes the batch. A failed write keeps it for the next flush; after `MAX_FAILED_FLUSHES` in a
+/// row it is dropped, with the count logged.
+fn flush(conn: &mut Connection, ids: &mut Ids, batch: &mut Vec<Record>, failed: &mut u32) {
     if batch.is_empty() {
         return;
     }
-    if let Err(e) = store::insert(conn, ids, batch) {
-        // The ids cached may name rows the failed transaction rolled back.
-        *ids = Ids::default();
-        eprintln!("[blocklog] could not write {} records: {e}", batch.len());
+    match store::insert(conn, ids, batch) {
+        Ok(()) => {
+            *failed = 0;
+            batch.clear();
+        }
+        Err(e) => {
+            // The ids cached may name rows the failed transaction rolled back.
+            *ids = Ids::default();
+            *failed += 1;
+            if *failed >= MAX_FAILED_FLUSHES {
+                eprintln!(
+                    "[blocklog] LOST {} records: {} writes in a row failed, the last with: {e}",
+                    batch.len(),
+                    *failed
+                );
+                batch.clear();
+                *failed = 0;
+            } else {
+                eprintln!(
+                    "[blocklog] could not write {} records (attempt {} of {MAX_FAILED_FLUSHES}, will retry): {e}",
+                    batch.len(),
+                    *failed
+                );
+            }
+        }
     }
-    batch.clear();
 }
 
 fn write_loop(
@@ -174,13 +229,20 @@ fn write_loop(
     tuning: Tuning,
 ) {
     let mut ids = Ids::default();
+    let mut failed = 0;
     let mut batch = Vec::with_capacity(tuning.batch_size);
     let mut retained = Instant::now()
         .checked_sub(RETENTION_EVERY)
         .unwrap_or_else(Instant::now);
     loop {
         // Wait for work, then gather for up to `flush` or a full batch.
-        let first = match rx.recv_timeout(RETENTION_EVERY) {
+        // A batch kept after a failed write is retried at the next flush interval.
+        let wait = if batch.is_empty() {
+            RETENTION_EVERY
+        } else {
+            tuning.flush
+        };
+        let first = match rx.recv_timeout(wait) {
             Ok(message) => Some(message),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => break,
@@ -192,7 +254,7 @@ fn write_loop(
             match message {
                 ToWriter::Record(record) => batch.push(record),
                 ToWriter::Purge { to, before } => {
-                    flush(conn, &mut ids, &mut batch);
+                    flush(conn, &mut ids, &mut batch, &mut failed);
                     let result = store::purge(conn, before).map_err(|e| e.to_string());
                     answers
                         .lock()
@@ -217,7 +279,7 @@ fn write_loop(
                 }
             };
         }
-        flush(conn, &mut ids, &mut batch);
+        flush(conn, &mut ids, &mut batch, &mut failed);
         if stop {
             break;
         }
@@ -229,7 +291,7 @@ fn write_loop(
             }
         }
     }
-    flush(conn, &mut ids, &mut batch);
+    flush(conn, &mut ids, &mut batch, &mut failed);
 }
 
 fn read_loop(conn: &Connection, rx: &Receiver<Query>, answers: &Mutex<Vec<Answer>>) {

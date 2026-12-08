@@ -168,7 +168,9 @@ pub fn start(host: &mut dyn ServerHost) {
 }
 
 /// The world closed: write what is queued and stop.
-pub fn stop() {
+pub fn stop(host: &dyn ServerHost) {
+    // Placements still waiting for the tick's end are checked now, without the tick budget.
+    confirm_within(host, Duration::MAX, true);
     let state = STATE.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(worker) = state.and_then(|s| s.worker) {
         worker.stop();
@@ -722,12 +724,16 @@ pub fn track_players(host: &dyn ServerHost) {
 }
 
 pub fn confirm(host: &dyn ServerHost) {
-    let Some((mut work, budget)) = with(|s| {
-        (
-            std::mem::take(&mut s.pending),
-            Duration::from_micros(s.config.tick_budget_us),
-        )
-    }) else {
+    let Some(budget) = with(|s| Duration::from_micros(s.config.tick_budget_us)) else {
+        return;
+    };
+    confirm_within(host, budget, false);
+}
+
+/// Logs the waiting changes that held, for up to `budget`. `closing`: a block that can't be read
+/// any more (the world is going away) counts as held.
+fn confirm_within(host: &dyn ServerHost, budget: Duration, closing: bool) {
+    let Some(mut work) = with(|s| std::mem::take(&mut s.pending)) else {
         return;
     };
     let started = Instant::now();
@@ -736,6 +742,7 @@ pub fn confirm(host: &dyn ServerHost) {
         let now_there = block_at(host, &pending.change.place.world, pending.change.place.pos);
         let id = now_there.as_deref().map(block_id);
         let holds = match &pending.expect {
+            Expect::Block(_) if closing && id.is_none() => true,
             Expect::Block(block) => id == Some(block.as_str()),
             Expect::Gone(block) => id.is_some_and(|id| id != block),
         };

@@ -55,8 +55,6 @@ pub fn gather(nodes: &mut dyn PermissionNodes) {
 /// The `/co` usages, each behind its node.
 pub fn usages(commands: &mut Vec<NodeCommand>) {
     let usages = [
-        ("co", INSPECT),
-        ("co help", INSPECT),
         ("co inspect", INSPECT),
         ("co i", INSPECT),
         ("co lookup [params:text]", LOOKUP),
@@ -66,6 +64,13 @@ pub fn usages(commands: &mut Vec<NodeCommand>) {
     ];
     for (usage, name) in usages {
         commands.push(Command::op(usage, default_level(name)).with_node(&node(name)));
+    }
+}
+
+/// The help usages carry no node: `run` shows the help to a holder of any node.
+pub fn help_usages(commands: &mut Vec<Command>) {
+    for usage in ["co", "co help"] {
+        commands.push(Command::new(usage));
     }
 }
 
@@ -152,17 +157,29 @@ pub fn run(
         return false;
     }
     let sub = literals.get(1).copied().unwrap_or("help");
-    let needs = match sub {
-        "inspect" | "i" | "help" => INSPECT,
-        "lookup" | "l" | "menu" => LOOKUP,
-        "purge" => PURGE,
+    let needs: &[&str] = match sub {
+        "inspect" | "i" => &[INSPECT],
+        "lookup" | "l" | "menu" => &[LOOKUP],
+        "purge" => &[PURGE],
+        // The help is for anyone who holds any of the nodes.
+        "help" => &[INSPECT, LOOKUP, LOOKUP_CHAT, ROLLBACK, RESTORE, PURGE],
         _ => return false,
     };
-    if !allowed(host, source, needs) {
+    if !needs.iter().any(|n| allowed(host, source, n)) {
         reply(host, &message("no-permission", &[]));
         return true;
     }
-    let running = glue::with(|s| s.worker().map(|_| ()).map_err(|e| e.to_owned()));
+    let running = glue::with(|s| {
+        s.worker()
+            .and_then(|w| {
+                if w.recording() {
+                    Ok(())
+                } else {
+                    Err("the writer thread has ended, so nothing is being logged".to_owned())
+                }
+            })
+            .map_err(|e| e.to_owned())
+    });
     let running = match running {
         Some(r) => r,
         None => Err("this isn't a dedicated server".into()),
@@ -229,11 +246,7 @@ fn filter_of(
                 return Err(message("lookup-needs-player", &[]));
             };
             let [x, _, z] = place.pos;
-            Area::Box {
-                world: place.world,
-                min: [x - r, i32::MIN, z - r],
-                max: [x + r, i32::MAX, z + r],
-            }
+            box_around(place.world, [x, z], *r)
         }
     };
     let actions = if params.any_action {
@@ -251,6 +264,15 @@ fn filter_of(
         actions,
         texts: params.texts.clone(),
     })
+}
+
+/// The columns within `r` blocks of `at`, clamped at the ends of the number range.
+fn box_around(world: String, [x, z]: [i32; 2], r: i32) -> Area {
+    Area::Box {
+        world,
+        min: [x.saturating_sub(r), i32::MIN, z.saturating_sub(r)],
+        max: [x.saturating_add(r), i32::MAX, z.saturating_add(r)],
+    }
 }
 
 fn lookup(host: &mut dyn ServerHost, source: &CommandSource, words: &str) {
@@ -429,6 +451,10 @@ fn menu(host: &mut dyn ServerHost, source: &CommandSource, page: Option<i32>) {
         return;
     };
     let page = page.map_or(1, |p| p.max(1) as u32);
+    if !filter.texts.is_empty() && !allowed(host, source, LOOKUP_CHAT) {
+        reply(host, &message("lookup-chat-needs-permission", &[]));
+        return;
+    }
     ask(host, to, Shown::Menu, filter, page);
 }
 
@@ -583,4 +609,18 @@ pub fn deliver(host: &mut dyn ServerHost) {
 /// Whether `player` is inspecting.
 pub fn inspecting(player: u128) -> bool {
     glue::with(|s| s.inspecting.contains(&player)).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_huge_radius_clamps_instead_of_wrapping() {
+        let Area::Box { min, max, .. } = box_around("w".into(), [100, -100], i32::MAX) else {
+            panic!("a box");
+        };
+        assert_eq!([min[0], min[2]], [100 - i32::MAX, i32::MIN]);
+        assert_eq!([max[0], max[2]], [i32::MAX, -100 + i32::MAX]);
+    }
 }

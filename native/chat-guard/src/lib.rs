@@ -41,6 +41,8 @@ const CONFIG: &str = "chat_guard.toml";
 const IGNORES: &str = "ignores.json";
 /// The blank lines `/clearchat` sends: the client keeps 100.
 const CLEAR_LINES: usize = 100;
+/// The largest word list read: a list is read whole, on the thread that runs the command.
+const LIST_MAX: u64 = 8 * 1024 * 1024;
 
 fn now() -> i64 {
     SystemTime::now()
@@ -285,6 +287,15 @@ struct ChatGuard {
     guard: Mutex<Option<Guard>>,
 }
 
+/// A word list's text, refused past `LIST_MAX` before it is read.
+fn read_list(path: &std::path::Path) -> Result<String, String> {
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > LIST_MAX {
+        return Err(format!("{size} bytes, more than {LIST_MAX}"));
+    }
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
 impl ChatGuard {
     fn lock(&self) -> MutexGuard<'_, Option<Guard>> {
         self.guard.lock().unwrap_or_else(|e| e.into_inner())
@@ -318,7 +329,7 @@ impl ChatGuard {
         let mut default_list = settings.words.default_list;
         let mut extra: Vec<(String, Action, String)> = Vec::new();
         for list in &settings.words.lists {
-            match std::fs::read_to_string(directory.join(&list.file)) {
+            match read_list(&directory.join(&list.file)) {
                 Ok(text) => extra.push((list.file.clone(), list.action, text)),
                 Err(error) => {
                     // Without the list that may have replaced it, the built-in one holds.
@@ -1047,5 +1058,22 @@ impl ChatGuard {
         if let (Some(line), Some(handle)) = (line, host.player(player)) {
             let _ = handle.tell(host, red(line));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_list_past_the_cap_is_refused_unread() {
+        let dir = std::env::temp_dir().join(format!("chat-guard-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big.txt");
+        std::fs::File::create(&path).unwrap().set_len(LIST_MAX + 1).unwrap();
+        assert!(read_list(&path).is_err());
+        std::fs::write(&path, "word\n").unwrap();
+        assert_eq!(read_list(&path).unwrap(), "word\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -161,7 +161,7 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
     ("reload-failed", "&cpermissions.toml didn't load: {error}"),
     (
         "save-failed",
-        "&cThe change was made but couldn't be saved: {error}",
+        "&cNothing was changed: the change couldn't be saved ({error}).",
     ),
     ("menu-user-title", "{player}'s permissions"),
     ("menu-role-title", "Role {role}"),

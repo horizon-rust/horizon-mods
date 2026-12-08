@@ -316,13 +316,38 @@ impl State {
         if let Some(e) = self.user_broken(uuid) {
             return Err(format!("the player's file didn't load: {e}"));
         }
-        let path = Self::user_path(uuid);
         let user = self.user(uuid).clone();
+        self.write_user(uuid, &user)
+    }
+
+    /// Writes `user` as the player's file, or removes it when it says nothing.
+    fn write_user(&mut self, uuid: u128, user: &User) -> Result<(), String> {
+        self.writable()?;
+        if let Some(e) = self.user_broken(uuid) {
+            return Err(format!("the player's file didn't load: {e}"));
+        }
+        let path = Self::user_path(uuid);
         if user.is_empty() {
             return self.disk.delete(&path);
         }
-        let json = serde_json::to_vec_pretty(&user).map_err(|e| e.to_string())?;
+        let json = serde_json::to_vec_pretty(user).map_err(|e| e.to_string())?;
         self.disk.write(&path, &json)
+    }
+
+    /// Makes `user` the player's settings: written first, and kept only once written, so what
+    /// holds is what a restart reads back.
+    pub fn commit_user(&mut self, uuid: u128, user: User) -> Result<(), String> {
+        self.write_user(uuid, &user)?;
+        *self.user(uuid) = user;
+        Ok(())
+    }
+
+    /// Makes `config` the roles and tracks: written first, and kept only once written.
+    pub fn commit_config(&mut self, config: Config) -> Result<(), String> {
+        self.writable()?;
+        self.disk.write(CONFIG, config.write()?.as_bytes())?;
+        self.config = config;
+        Ok(())
     }
 
     pub fn save_config(&self) -> Result<(), String> {
@@ -593,6 +618,28 @@ mod tests {
             Ok(PermissionValue::Boolean(true))
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_written_is_not_kept() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = scratch("unwritable");
+        load(Box::new(FsDisk(dir.clone())), Messages::default());
+        // The folder's place is taken by a file: nothing can be written in it.
+        std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        std::fs::write(&dir, "").unwrap();
+        with(|s| {
+            let uuid = 0x55_u128;
+            let mut user = s.user(uuid).clone();
+            user.permissions.push(Grant::new("smp.eco", false, None));
+            assert!(s.commit_user(uuid, user).is_err());
+            assert!(s.user(uuid).permissions.is_empty(), "a restart would read nothing");
+            let mut config = s.config.clone();
+            config.roles.remove("owner");
+            assert!(s.commit_config(config).is_err());
+            assert!(s.config.roles.contains_key("owner"));
+        });
+        let _ = std::fs::remove_file(&dir);
     }
 
     #[test]

@@ -826,7 +826,9 @@ pub fn change_user(
         let weight = resolve::weight(&s.config.roles, Some(&user), level, now);
         edit::guard_player(actor, name, weight)?;
         let done = change(&s.config, &mut user, actor, now)?;
-        *s.user(uuid) = user;
+        if let Err(e) = s.commit_user(uuid, user) {
+            return Err(said("save-failed", &[("error", &e)]));
+        }
         let line = s.messages.get(
             done.key,
             &done
@@ -843,9 +845,6 @@ pub fn change_user(
                 text::plain(&line)
             ),
         );
-        if let Err(e) = s.save_user(uuid) {
-            return Ok(said("save-failed", &[("error", &e)]));
-        }
         Ok(done)
     });
     finish(host, result, Some(uuid))
@@ -865,7 +864,9 @@ pub fn change_config(
             .map_err(|e| said("broken-config", &[("error", &e)]))?;
         let mut config = s.config.clone();
         let done = change(&mut config, actor, now)?;
-        s.config = config;
+        if let Err(e) = s.commit_config(config) {
+            return Err(said("save-failed", &[("error", &e)]));
+        }
         let line = s.messages.get(
             done.key,
             &done
@@ -875,9 +876,6 @@ pub fn change_config(
                 .collect::<Vec<_>>(),
         );
         s.audit(&who, &text::plain(&line));
-        if let Err(e) = s.save_config() {
-            return Ok(said("save-failed", &[("error", &e)]));
-        }
         Ok(done)
     });
     finish(host, result, None)

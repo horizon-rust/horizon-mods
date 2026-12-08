@@ -41,6 +41,8 @@ pub struct Params {
     pub page: Option<u32>,
     /// `#preview`: a rollback or restore shown to its caller only.
     pub preview: bool,
+    /// `#confirm`: a rollback or restore larger than `max-rollback-rows` goes ahead.
+    pub confirm: bool,
 }
 
 /// Why a parameter was refused: the message key and the word at fault.
@@ -165,6 +167,10 @@ pub fn parse(words: &[&str]) -> Result<Params, Refused> {
         }
         if word.eq_ignore_ascii_case("#preview") {
             params.preview = true;
+            continue;
+        }
+        if word.eq_ignore_ascii_case("#confirm") {
+            params.confirm = true;
             continue;
         }
         if let Ok(page) = word.parse::<u32>() {

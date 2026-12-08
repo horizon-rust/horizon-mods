@@ -49,6 +49,8 @@ pub enum Answer {
         to: Asker,
         op: Op,
         preview: bool,
+        /// `#confirm` was given (or the plan was already confirmed): no row cap.
+        confirmed: bool,
         result: Result<Plan, LookupError>,
     },
 }
@@ -70,6 +72,7 @@ enum ToWriter {
         to: Asker,
         op: Op,
         preview: bool,
+        confirmed: bool,
         selection: Selection,
     },
     Mark {
@@ -189,11 +192,12 @@ impl Worker {
         let _ = self.writer.send(ToWriter::Purge { to, order });
     }
 
-    pub fn plan(&self, to: Asker, op: Op, preview: bool, selection: Selection) {
+    pub fn plan(&self, to: Asker, op: Op, preview: bool, confirmed: bool, selection: Selection) {
         let _ = self.writer.send(ToWriter::Plan {
             to,
             op,
             preview,
+            confirmed,
             selection,
         });
     }
@@ -306,6 +310,7 @@ fn write_loop(
                     to,
                     op,
                     preview,
+                    confirmed,
                     selection,
                 } => {
                     flush(conn, &mut ids, &mut batch, &mut failed);
@@ -317,6 +322,7 @@ fn write_loop(
                             to,
                             op,
                             preview,
+                            confirmed,
                             result,
                         });
                 }

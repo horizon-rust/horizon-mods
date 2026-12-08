@@ -31,9 +31,10 @@ aren't logged: the rows it undid are marked instead, and show `(rolled back)` in
 | `/co menu [page]` | `blocklog.lookup` (3) | The last search as a chest menu, 45 results a page, with page buttons |
 | `/co rollback <parameters>` (`/co rb`) | `blocklog.rollback` (3) | Undo the changes a lookup with these parameters finds: blocks, containers' items, killed mobs. `t:` is required; see below |
 | `/co restore <parameters>` (`/co rs`) | `blocklog.restore` (3) | Make the rolled back changes those parameters find again |
-| `... #preview` | `blocklog.rollback` (3) | With a rollback or restore: show its blocks to you only, changing nothing |
-| `/co apply` / `/co cancel` | `blocklog.rollback` (3) | Apply your preview, or cancel it (the real blocks show again) |
-| `/co undo` | `blocklog.rollback` (3), and the node of what it runs | Revert your last rollback (a restore of the same rows) or restore (a rollback) |
+| `... #preview` | the command's node | With a rollback or restore: show its blocks to you only, changing nothing |
+| `... #confirm` | the command's node | With a rollback or restore of more than `max-rollback-rows` rows: do it anyway |
+| `/co apply` / `/co cancel` | the node of the preview's kind (`blocklog.rollback` or `blocklog.restore`) | Apply your preview (worked out again from its rows, so rows another operation has handled since aren't written twice), or cancel it (the real blocks show again) |
+| `/co undo` | the node of the operation it reverts | Revert your last rollback (a restore of the same rows) or restore (a rollback); items go back as far as they really moved |
 | `/co purge t:<time> u:<player>` | `blocklog.purge` (4) | Delete everything older than `<time>` (at least a day), or every row of these players (any age, or older than `t:` when it's given too) |
 | `/co help` | `blocklog.inspect` (3) | The commands |
 
@@ -53,17 +54,22 @@ CoreProtect's syntax, any order:
 | `t:` | `t:2w5d7h2m10s`, `t:1.5h`, `t:3d-1d` | Within this long ago (`w d h m s`), or between two ages |
 | `r:` | `r:10`, `r:#nether`, `r:#global` | Within 10 blocks of you (in x and z, all heights), one world, or everywhere (the default) |
 | `u:` with a cause | `u:#creeper,#tnt` | Changes nobody made by hand, by their `#` name |
-| `a:` | `a:-block`, `a:container,click` | `block`, `+block`, `-block`, `container`, `+container`, `-container`, `click`, `kill`, `chat`, `command`, `session`, `+session`, `-session`, `sign`. Without `a:`, all but chat, commands, sessions and signs |
+| `a:` | `a:-block`, `a:container,click` | `block`, `+block`, `-block`, `container`, `+container`, `-container`, `click`, `kill`, `chat`, `command`, `session`, `+session`, `-session`, `sign`. Without `a:`, a lookup shows all but chat, commands, sessions and signs; a rollback or restore takes blocks and containers only (kills with an explicit `a:kill`) |
 | `b:` (or `i:`) | `b:diamond_ore,chest` | Only these blocks, items or entities |
 | `e:` | `e:stone,Notch` | Leave these out: a player's name leaves the player out, anything else a block, item or entity |
 | a number | `2` | The page |
 | `#preview` | | Rollback and restore only: a preview |
+| `#confirm` | | Rollback and restore only: go ahead above `max-rollback-rows` |
 
 ### Rollback and restore
 
 They take the lookup's parameters, as CoreProtect's do. A time is required (`t:`). A player who names no `r:` and no
 `u:` works within `default-radius` (10) blocks; with `u:` and no `r:`, everywhere. `r:<blocks>` can be at most
-`max-radius` (100); `r:#global` and `r:#<world>` are always taken. Clicks, chat and the rest of the text aren't undone.
+`max-radius` (100); `r:#global` and `r:#<world>` count as larger than any radius, so only the console takes them while
+`max-radius` is set. A rollback or restore of more than `max-rollback-rows` (100000) log rows is refused with its count
+until it is repeated with `#confirm`, since the server thread writes every row; a preview's blocks are sent to its player
+a couple of thousand a tick. Clicks, chat and the rest of the text aren't undone. Without `a:` only blocks and
+containers are taken: `/co rb u:Steve t:1d` doesn't summon the mobs Steve killed (`a:kill` does).
 
 - **Blocks:** each place goes back to what was there before the oldest change found (a rollback) or to what the newest
   one left (a restore), with its block entity: a broken chest comes back with the items it held, a sign with its text.
@@ -71,8 +77,12 @@ They take the lookup's parameters, as CoreProtect's do. A time is required (`t:`
   as `tick-budget-us` allows; no neighbour is told (as CoreProtect writes them), and the chunks go to the players whole,
   through the anti-xray's obfuscation when it's installed. Chunks that aren't loaded are loaded for their batch under a
   ticket of Block Log's own that is never saved, then let go; one that doesn't load within 10 seconds is left out and
-  counted.
-- **Containers:** items put in are taken out again, items taken are put back, through the container's storage.
+  counted, as is a block in a chunk that is unloaded when its batch is written.
+- **Containers:** items put in are taken out again, items taken are put back, through the container's storage. A
+  container that holds fewer than the log says (items taken since) or has no room moves what it can: that stack is
+  counted as left out, and `/co undo` puts back exactly what moved. Item frames and armor stands are logged as
+  container rows, but they have no storage to write into: a rollback always leaves them out and counts them (a known
+  limit).
 - **Kills:** a killed mob is summoned again from the data it died with (health full); a restore takes it away again.
   Kills logged before this version have no data and stay dead.
 - One operation runs at a time. When it ends, its rows are marked rolled back (or not any more), and the caller is told
@@ -106,7 +116,8 @@ log-natural = true          # decay, growth, melting, spreading
 log-command-changes = true  # /setblock, /fill, /clone, functions, command blocks
 log-mod-changes = true      # other mods' writes
 default-radius = 10         # a rollback's radius without r: or u:
-max-radius = 100            # the largest r:<blocks> a rollback takes; 0 for no limit
+max-radius = 100            # the largest r:<blocks> a rollback takes (r:#global is for the console); 0 for no limit
+max-rollback-rows = 100000  # the most log rows a rollback takes without #confirm; 0 for no limit
 tick-budget-us = 5000       # the time a rollback may write each tick (at least one batch); the rest waits a tick
 ```
 

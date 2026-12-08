@@ -65,6 +65,8 @@ struct Job {
     /// The ticket's operation id.
     operation: u128,
     stats: Stats,
+    /// The items really moved, as targets with the signed amounts that moved.
+    moved: Vec<ItemTarget>,
     started: Instant,
 }
 
@@ -75,13 +77,10 @@ pub struct Finished {
     pub op: Op,
     pub ids: Vec<i64>,
     pub stats: Stats,
+    /// The items really moved (a container may hold fewer than the log says, or have no room):
+    /// `/co undo` puts back exactly these.
+    pub moved: Vec<ItemTarget>,
     pub seconds: f64,
-}
-
-/// A preview a player sees: the plan to apply, and the positions shown.
-struct Preview {
-    op: Op,
-    plan: Plan,
 }
 
 static JOB: Mutex<Option<Job>> = Mutex::new(None);
@@ -89,8 +88,6 @@ static PREVIEWS: Mutex<Option<HashMap<u128, Preview>>> = Mutex::new(None);
 /// Each caller's last operation, for `/co undo`.
 static DONE: Mutex<Option<HashMap<Asker, Done>>> = Mutex::new(None);
 
-/// An operation's kind and rows.
-type Done = (Op, Vec<i64>);
 static NEXT_OPERATION: Mutex<u128> = Mutex::new(0);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -102,6 +99,7 @@ pub fn reset() {
     *lock(&JOB) = None;
     *lock(&PREVIEWS) = None;
     *lock(&DONE) = None;
+    lock(&HIDING).clear();
 }
 
 pub fn busy() -> bool {
@@ -176,6 +174,7 @@ pub fn start(to: Asker, op: Op, plan: Plan) -> bool {
         waiting: None,
         operation,
         stats: Stats::default(),
+        moved: Vec::new(),
         started: Instant::now(),
     });
     true
@@ -258,6 +257,7 @@ pub fn tick(host: &mut dyn ServerHost) -> Option<Finished> {
                     op: job.op,
                     ids: job.ids,
                     stats: job.stats,
+                    moved: job.moved,
                     seconds: job.started.elapsed().as_secs_f64(),
                 });
             }
@@ -281,7 +281,8 @@ pub fn level_ticked(host: &mut dyn ServerHost, level: LevelRef, budget: Duration
             job.waiting = Some(waiting);
             break;
         }
-        let stats = write(host, &waiting.batch);
+        let (stats, moved) = write(host, &waiting.batch);
+        job.moved.extend(moved);
         release(host, &waiting.batch.world, &waiting.held, job.operation);
         job.stats.blocks += stats.blocks;
         job.stats.items += stats.items;
@@ -328,12 +329,14 @@ pub fn item_stack(host: &dyn ServerHost, item: &str, components: &[u8]) -> Optio
     Some(stack)
 }
 
-/// Writes one batch: blocks, then their block entities, then items and entities.
-fn write(host: &mut dyn ServerHost, batch: &Batch) -> Stats {
+/// Writes one batch: blocks, then their block entities, then items and entities. Also the items
+/// that really moved.
+fn write(host: &mut dyn ServerHost, batch: &Batch) -> (Stats, Vec<ItemTarget>) {
     let mut stats = Stats::default();
+    let mut moved = Vec::new();
     let Some(level) = level_of(&*host, &batch.world) else {
         stats.skipped += (batch.blocks.len() + batch.items.len() + batch.entities.len()) as u64;
-        return stats;
+        return (stats, moved);
     };
     stats.blocks += write_blocks(host, &batch.world, &batch.blocks, &mut stats.skipped);
     for b in &batch.blocks {
@@ -349,7 +352,21 @@ fn write(host: &mut dyn ServerHost, batch: &Batch) -> Stats {
     }
     for i in &batch.items {
         match move_items(host, level, i) {
-            Some(n) => stats.items += n,
+            Some(n) => {
+                stats.items += n;
+                // A short move (items taken since, or no room) is partial: counted as left out,
+                // and only what moved is remembered for `/co undo`.
+                if n < i.delta.unsigned_abs() {
+                    stats.skipped += 1;
+                }
+                if n > 0 {
+                    let n = i64::try_from(n).unwrap_or(i64::MAX);
+                    moved.push(ItemTarget {
+                        delta: n * i.delta.signum(),
+                        ..i.clone()
+                    });
+                }
+            }
             None => stats.skipped += 1,
         }
     }
@@ -360,7 +377,7 @@ fn write(host: &mut dyn ServerHost, batch: &Batch) -> Stats {
             stats.skipped += 1;
         }
     }
-    stats
+    (stats, moved)
 }
 
 /// The blocks through one `edit_blocks`: how many changed.
@@ -373,7 +390,20 @@ fn write_blocks(
     let mut palette: Vec<BlockState> = Vec::new();
     let mut index: HashMap<&str, Option<u32>> = HashMap::new();
     let mut runs = Vec::with_capacity(blocks.len());
+    // `edit_blocks` leaves out runs in chunks that aren't loaded without saying so.
+    let level = level_of(&*host, world);
+    let mut loaded: HashMap<[i32; 2], bool> = HashMap::new();
     for b in blocks {
+        let chunk = chunk_of(b.pos);
+        let is_loaded = *loaded.entry(chunk).or_insert_with(|| {
+            level
+                .and_then(|l| l.chunk_ref(&*host, chunk))
+                .is_some_and(|c| c.loaded(&*host))
+        });
+        if !is_loaded {
+            *skipped += 1;
+            continue;
+        }
         let i = *index.entry(b.state.as_str()).or_insert_with(|| {
             let state = host.block_state_id(&b.state)?;
             palette.push(state);
@@ -475,39 +505,132 @@ fn entity(host: &mut dyn ServerHost, e: &EntityTarget) -> bool {
 
 // ---- previews ----
 
-/// Shows `plan`'s blocks in the player's world to them alone, and keeps it for `/co apply`: how
-/// many were shown.
+/// Blocks sent to a player (shown or hidden again) in one tick, over all previews: a preview of
+/// a large plan is spread over ticks instead of stalling one.
+const PREVIEW_BLOCKS_PER_TICK: usize = 2048;
+
+/// A preview a player sees: the plan to apply, and how far its blocks are shown.
+struct Preview {
+    op: Op,
+    plan: Plan,
+    /// The player's world when the preview began: only its blocks are shown.
+    world: Option<String>,
+    /// How many of `plan.blocks` have been looked at for showing.
+    sent: usize,
+}
+
+/// A preview's blocks being shown as they really are again.
+struct Hiding {
+    player: u128,
+    world: String,
+    positions: Vec<[i32; 3]>,
+    sent: usize,
+}
+
+static HIDING: Mutex<Vec<Hiding>> = Mutex::new(Vec::new());
+
+/// Keeps `plan` for `/co apply` and starts showing its blocks in the player's world to them
+/// alone, a few ticks' worth at a time. How many blocks it will show.
 pub fn preview(host: &mut dyn ServerHost, player: u128, op: Op, plan: Plan) -> u64 {
-    let mut shown = 0;
-    if let Some(p) = host.player(player)
-        && let Some(world) = p.dimension(&*host).map(|d| d.to_string())
-    {
-        for b in plan.blocks.iter().filter(|b| b.world == world) {
-            if let Some(state) = host.block_state_id(&b.state)
-                && p.show_block(host, b.pos, state).is_ok()
-            {
-                shown += 1;
-            }
-        }
-    }
-    lock(&PREVIEWS)
-        .get_or_insert_with(HashMap::new)
-        .insert(player, Preview { op, plan });
+    let world = host
+        .player(player)
+        .and_then(|p| p.dimension(&*host).map(|d| d.to_string()));
+    let shown = world.as_ref().map_or(0, |w| {
+        plan.blocks.iter().filter(|b| &b.world == w).count() as u64
+    });
+    lock(&PREVIEWS).get_or_insert_with(HashMap::new).insert(
+        player,
+        Preview {
+            op,
+            plan,
+            world,
+            sent: 0,
+        },
+    );
     shown
 }
 
-/// Ends `player`'s preview: the real blocks are shown again. Its plan comes back for
-/// `/co apply`; None without one.
-pub fn end_preview(host: &mut dyn ServerHost, player: u128) -> Option<(Op, Plan)> {
-    let preview = lock(&PREVIEWS).as_mut()?.remove(&player)?;
-    if let Some(p) = host.player(player)
-        && let Some(world) = p.dimension(&*host).map(|d| d.to_string())
-        && let Some(level) = level_of(&*host, &world)
-    {
-        for b in preview.plan.blocks.iter().filter(|b| b.world == world) {
-            if let Some(real) = level.block_state(&*host, b.pos) {
-                let _ = p.show_block(host, b.pos, real);
+/// The tick's end: previews are shown, and ended ones hidden, up to the tick's block budget.
+pub fn pump(host: &mut dyn ServerHost) {
+    let mut budget = PREVIEW_BLOCKS_PER_TICK;
+    let mut hiding = std::mem::take(&mut *lock(&HIDING));
+    for h in &mut hiding {
+        if budget == 0 {
+            break;
+        }
+        let level = level_of(&*host, &h.world);
+        let player = host.player(h.player);
+        let end = (h.sent + budget).min(h.positions.len());
+        for &pos in &h.positions[h.sent..end] {
+            if let (Some(p), Some(level)) = (&player, level)
+                && let Some(real) = level.block_state(&*host, pos)
+            {
+                let _ = p.show_block(host, pos, real);
             }
+        }
+        budget -= end - h.sent;
+        h.sent = end;
+    }
+    hiding.retain(|h| h.sent < h.positions.len());
+    lock(&HIDING).append(&mut hiding);
+    // Show the previews' blocks, the oldest preview's player first is not needed: any order.
+    let mut previews = lock(&PREVIEWS).take();
+    for (&uuid, preview) in previews.iter_mut().flatten() {
+        if budget == 0 {
+            break;
+        }
+        let Some(world) = preview.world.clone() else {
+            preview.sent = preview.plan.blocks.len();
+            continue;
+        };
+        let Some(p) = host.player(uuid) else {
+            preview.sent = preview.plan.blocks.len();
+            continue;
+        };
+        let end = (preview.sent + budget).min(preview.plan.blocks.len());
+        for b in preview.plan.blocks[preview.sent..end]
+            .iter()
+            .filter(|b| b.world == world)
+        {
+            if let Some(state) = host.block_state_id(&b.state) {
+                let _ = p.show_block(host, b.pos, state);
+            }
+        }
+        budget -= end - preview.sent;
+        preview.sent = end;
+    }
+    if let Some(taken) = previews {
+        let mut current = lock(&PREVIEWS);
+        // A preview that began while this ran is kept, the older ones put back beside it.
+        let map = current.get_or_insert_with(HashMap::new);
+        for (k, v) in taken {
+            map.entry(k).or_insert(v);
+        }
+    }
+}
+
+/// The kind of `player`'s preview.
+pub fn preview_op(player: u128) -> Option<Op> {
+    lock(&PREVIEWS).as_ref()?.get(&player).map(|p| p.op)
+}
+
+/// Ends `player`'s preview: the real blocks are shown again, over the next ticks. Its plan comes
+/// back for `/co apply`; None without one.
+pub fn end_preview(player: u128) -> Option<(Op, Plan)> {
+    let preview = lock(&PREVIEWS).as_mut()?.remove(&player)?;
+    if let Some(world) = preview.world.clone() {
+        let positions: Vec<[i32; 3]> = preview.plan.blocks[..preview.sent]
+            .iter()
+            .filter(|b| b.world == world)
+            .map(|b| b.pos)
+            .collect();
+        if !positions.is_empty() {
+            lock(&HIDING).push(Hiding {
+                player,
+                world,
+                positions,
+                sent: 0,
+            });
         }
     }
     Some((preview.op, preview.plan))
@@ -518,20 +641,31 @@ pub fn forget(player: u128) {
     if let Some(previews) = lock(&PREVIEWS).as_mut() {
         previews.remove(&player);
     }
+    lock(&HIDING).retain(|h| h.player != player);
 }
 
 // ---- undo ----
 
-/// Remembers what `to` last did.
-pub fn done(to: Asker, op: Op, ids: Vec<i64>) {
-    lock(&DONE)
-        .get_or_insert_with(HashMap::new)
-        .insert(to, (op, ids));
+/// What an operation did, for `/co undo`.
+#[derive(Clone, Debug)]
+pub struct Done {
+    pub op: Op,
+    pub ids: Vec<i64>,
+    /// The items it really moved.
+    pub moved: Vec<ItemTarget>,
 }
 
-/// What `to` last did, taken: `/co undo` runs its opposite on the same rows.
-pub fn take_done(to: Asker) -> Option<(Op, Vec<i64>)> {
-    lock(&DONE).as_mut()?.remove(&to)
+/// Remembers what `to` last did.
+pub fn done(to: Asker, done: Done) {
+    lock(&DONE)
+        .get_or_insert_with(HashMap::new)
+        .insert(to, done);
+}
+
+/// What `to` last did. It stays until the next operation of theirs ends, so an undo that finds
+/// nothing to do, or is refused, doesn't lose it.
+pub fn last_done(to: Asker) -> Option<Done> {
+    lock(&DONE).as_ref()?.get(&to).cloned()
 }
 
 #[cfg(test)]
@@ -571,6 +705,37 @@ mod tests {
                 ("minecraft:the_nether", 1, 1)
             ]
         );
+    }
+
+    #[test]
+    fn a_short_move_is_left_out_and_only_what_moved_is_remembered() {
+        use mod_api::prelude::ItemsHost;
+        use mod_api::testing::FakeHost;
+        let mut host = FakeHost::new();
+        let chest = [4, 64, 4];
+        host.level.block_entity(chest).with_items(27);
+        let ids = ["minecraft:apple"].map(|id| mod_api::Identifier::parse(id).unwrap());
+        host.registries.resolve_items(ids.clone()).unwrap();
+        // 10 apples were added, and 6 taken since: 4 are left.
+        let apples = ItemStack::new(host.item_key(&ids[0]).unwrap(), 4).unwrap();
+        host.level.block_entity(chest).items.as_mut().unwrap().slots[0] = Some(apples);
+        let target = ItemTarget {
+            world: "minecraft:overworld".into(),
+            pos: chest,
+            item: "minecraft:apple".into(),
+            components: Vec::new(),
+            delta: -10,
+        };
+        let batch = Batch {
+            world: "minecraft:overworld".into(),
+            chunks: vec![[0, 0]],
+            items: vec![target],
+            ..Batch::default()
+        };
+        let (stats, moved) = write(&mut host, &batch);
+        assert_eq!((stats.items, stats.skipped), (4, 1));
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].delta, -4);
     }
 
     #[test]

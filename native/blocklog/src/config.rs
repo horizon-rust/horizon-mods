@@ -40,9 +40,11 @@ pub struct Config {
     pub log_mod_changes: bool,
     /// The radius a player's rollback or restore uses without `r:` or `u:`.
     pub default_radius: i32,
-    /// The largest `r:<blocks>` a rollback or restore takes; 0 for no limit. `r:#global` and
-    /// `r:#<world>` are always taken.
+    /// The largest `r:<blocks>` a rollback or restore takes; 0 for no limit. A player's `r:#global`
+    /// and `r:#<world>` count as larger than any limit; the console's are always taken.
     pub max_radius: i32,
+    /// The most log rows one rollback or restore takes without `#confirm`; 0 for no limit.
+    pub max_rollback_rows: usize,
     /// Results per page of a lookup and of an inspection.
     pub lines_per_page: u32,
     /// The most records the writer puts in one transaction.
@@ -78,6 +80,7 @@ impl Default for Config {
             log_mod_changes: true,
             default_radius: 10,
             max_radius: 100,
+            max_rollback_rows: 100_000,
             lines_per_page: 7,
             batch_size: 1000,
             flush_ms: 500,
@@ -143,7 +146,7 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
     ("needs-player", "&cOnly a player can do this."),
     (
         "help",
-        "&7/co inspect &f- click blocks to see their history\n&7/co lookup u:<player> t:<time> r:<radius> a:<action> b:<blocks> e:<exclude> &f- search the log\n&7/co lookup <page> &f- another page of the last lookup\n&7/co menu [page] &f- the last lookup as a chest menu\n&7/co rollback u:<player> t:<time> r:<radius> a:<action> b:<blocks> e:<exclude> [#preview] &f- undo changes\n&7/co restore <same parameters> &f- redo what a rollback undid\n&7/co apply &f/ &7/co cancel &f- apply or cancel a preview\n&7/co undo &f- revert your last rollback or restore\n&7/co purge t:<time> u:<player> &f- delete what is older, or a player's rows",
+        "&7/co inspect &f- click blocks to see their history\n&7/co lookup u:<player> t:<time> r:<radius> a:<action> b:<blocks> e:<exclude> &f- search the log\n&7/co lookup <page> &f- another page of the last lookup\n&7/co menu [page] &f- the last lookup as a chest menu\n&7/co rollback u:<player> t:<time> r:<radius> a:<action> b:<blocks> e:<exclude> [#preview] [#confirm] &f- undo changes\n&7/co restore <same parameters> &f- redo what a rollback undid\n&7/co apply &f/ &7/co cancel &f- apply or cancel a preview\n&7/co undo &f- revert your last rollback or restore\n&7/co purge t:<time> u:<player> &f- delete what is older, or a player's rows",
     ),
     (
         "inspect-on",
@@ -248,7 +251,11 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
     ),
     (
         "radius-too-big",
-        "&cThe radius can be at most {max}. Use r:#global or r:#<world> for more.",
+        "&cThe radius can be at most {max}. r:#global and r:#<world> are for the console.",
+    ),
+    (
+        "rollback-too-many",
+        "&cThat is {rows} log rows, more than the {max} one rollback takes without confirmation. Narrow it, or add #confirm.",
     ),
     (
         "rollback-busy",
@@ -274,7 +281,7 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
     ),
     (
         "rollback-skipped",
-        " &e{count} left out: a container no longer there, a chunk that didn't load, or a state, item or entity the server doesn't know.",
+        " &e{count} left out: a container no longer there or too full or too empty, a chunk that didn't load, or a state, item or entity the server doesn't know.",
     ),
     (
         "preview-shown",

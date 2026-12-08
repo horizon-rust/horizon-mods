@@ -11,7 +11,9 @@ use crate::glue::{self, MenuView, player_place};
 use crate::params::{self, Params, Radius};
 use crate::record::{Action, TextKind, now};
 use crate::rollback::{self, Finished};
-use crate::store::{Area, Entry, Filter, LookupError, Op, Page, Plan, Row, Selection, UNDOABLE};
+use crate::store::{
+    Area, Entry, Filter, ItemTarget, LookupError, Op, Page, Plan, Row, Selection, UNDOABLE,
+};
 use crate::text;
 use crate::worker::{Answer, Asker, PurgeOrder, Shown};
 
@@ -664,10 +666,12 @@ pub fn deliver(host: &mut dyn ServerHost) {
                 to,
                 op,
                 preview,
+                confirmed,
                 result,
-            } => planned(host, to, op, preview, result),
+            } => planned(host, to, op, preview, confirmed, result),
         }
     }
+    rollback::pump(host);
     if let Some(finished) = rollback::tick(host) {
         finish(host, finished);
     }
@@ -710,15 +714,14 @@ fn operate(host: &mut dyn ServerHost, source: &CommandSource, op: Op, words: &st
     let (default_radius, max_radius) =
         glue::with(|s| (s.config.default_radius, s.config.max_radius)).unwrap_or((10, 100));
     let mut params = params;
-    if let Some(Radius::Blocks(r)) = params.radius
-        && max_radius > 0
-        && r > max_radius
-    {
+    let is_player = matches!(source, CommandSource::Player { .. });
+    // `r:#global` and `r:#<world>` are larger than any radius: only the console takes them
+    // while `max-radius` is set.
+    if radius_too_big(&params.radius, max_radius, is_player) {
         let max = max_radius.to_string();
         reply(host, &message("radius-too-big", &[("max", &max)]));
         return;
     }
-    let is_player = matches!(source, CommandSource::Player { .. });
     if params.radius.is_none() && params.users.is_empty() && is_player {
         params.radius = Some(Radius::Blocks(default_radius));
     }
@@ -733,7 +736,7 @@ fn operate(host: &mut dyn ServerHost, source: &CommandSource, op: Op, words: &st
             return;
         }
     };
-    filter.actions.retain(|a| UNDOABLE.contains(a));
+    filter.actions = rollback_actions(&params, &filter.actions);
     filter.texts.clear();
     if rollback::busy() {
         reply(host, &message("rollback-busy", &[]));
@@ -744,14 +747,56 @@ fn operate(host: &mut dyn ServerHost, source: &CommandSource, op: Op, words: &st
         asker(source),
         op,
         params.preview,
+        params.confirm,
         Selection::Filter(filter),
     );
 }
 
-fn plan(host: &mut dyn ServerHost, to: Asker, op: Op, preview: bool, selection: Selection) {
+/// Whether `radius` is more than `max_radius` allows (0 for no limit). `r:#global` and
+/// `r:#<world>` are larger than any radius: only the console takes them.
+fn radius_too_big(radius: &Option<Radius>, max_radius: i32, is_player: bool) -> bool {
+    max_radius > 0
+        && match radius {
+            Some(Radius::Blocks(r)) => *r > max_radius,
+            Some(Radius::Global | Radius::World(_)) => is_player,
+            None => false,
+        }
+}
+
+/// The actions a rollback or restore works on: the `a:` ones that can be undone; without `a:`,
+/// blocks and containers (kills are undone only when asked for with `a:kill`).
+fn rollback_actions(params: &Params, asked: &[Action]) -> Vec<Action> {
+    let actions = if params.any_action {
+        asked
+    } else {
+        &ROLLBACK_DEFAULT
+    };
+    actions
+        .iter()
+        .copied()
+        .filter(|a| UNDOABLE.contains(a))
+        .collect()
+}
+
+/// What a rollback or restore without `a:` works on.
+const ROLLBACK_DEFAULT: [Action; 4] = [
+    Action::Break,
+    Action::Place,
+    Action::ContainerAdd,
+    Action::ContainerRemove,
+];
+
+fn plan(
+    host: &mut dyn ServerHost,
+    to: Asker,
+    op: Op,
+    preview: bool,
+    confirmed: bool,
+    selection: Selection,
+) {
     let sent = glue::with(|s| {
         s.worker()
-            .map(|w| w.plan(to, op, preview, selection))
+            .map(|w| w.plan(to, op, preview, confirmed, selection))
             .is_ok()
     })
     .unwrap_or(false);
@@ -766,6 +811,7 @@ fn planned(
     to: Asker,
     op: Op,
     preview: bool,
+    confirmed: bool,
     result: Result<Plan, LookupError>,
 ) {
     let plan = match result {
@@ -775,10 +821,23 @@ fn planned(
     if plan.is_empty() {
         return tell(host, to, &message(&op_key(op, "none"), &[]));
     }
+    // The server thread writes (or shows) every row: a large one needs `#confirm`.
+    let max = glue::with(|s| s.config.max_rollback_rows).unwrap_or(0);
+    if !confirmed && max > 0 && plan.ids.len() > max {
+        let rows = plan.ids.len().to_string();
+        return tell(
+            host,
+            to,
+            &message(
+                "rollback-too-many",
+                &[("rows", &rows), ("max", &max.to_string())],
+            ),
+        );
+    }
     if preview {
         if let Asker::Player(uuid) = to {
             // A new preview replaces the old one, whose blocks are shown as they are first.
-            let _ = rollback::end_preview(host, uuid);
+            let _ = rollback::end_preview(uuid);
             let shown = rollback::preview(host, uuid, op, plan);
             tell(
                 host,
@@ -841,7 +900,22 @@ fn finish(host: &mut dyn ServerHost, f: Finished) {
         ],
     );
     tell(host, f.to, &line);
-    rollback::done(f.to, f.op, f.ids);
+    rollback::done(
+        f.to,
+        rollback::Done {
+            op: f.op,
+            ids: f.ids,
+            moved: f.moved,
+        },
+    );
+}
+
+/// The node that runs `op`.
+fn node_of(op: Op) -> &'static str {
+    match op {
+        Op::Rollback => ROLLBACK,
+        Op::Restore => RESTORE,
+    }
 }
 
 fn previewer(host: &mut dyn ServerHost, source: &CommandSource) -> Option<u128> {
@@ -854,7 +928,8 @@ fn previewer(host: &mut dyn ServerHost, source: &CommandSource) -> Option<u128> 
     }
 }
 
-/// `/co apply`: the caller's preview, made real.
+/// `/co apply`: the caller's preview, made real. The plan is worked out again from its rows, so
+/// the ones another operation has changed since the preview aren't written twice.
 fn apply(host: &mut dyn ServerHost, source: &CommandSource) {
     let Some(uuid) = previewer(host, source) else {
         return;
@@ -862,14 +937,22 @@ fn apply(host: &mut dyn ServerHost, source: &CommandSource) {
     if rollback::busy() {
         return reply(host, &message("rollback-busy", &[]));
     }
-    match rollback::end_preview(host, uuid) {
-        Some((op, plan)) => {
-            if op == Op::Restore && !allowed(host, source, RESTORE) {
-                return reply(host, &message("no-permission", &[]));
-            }
-            begin(host, Asker::Player(uuid), op, plan);
-        }
-        None => reply(host, &message("preview-none", &[])),
+    let Some(op) = rollback::preview_op(uuid) else {
+        return reply(host, &message("preview-none", &[]));
+    };
+    if !allowed(host, source, node_of(op)) {
+        return reply(host, &message("no-permission", &[]));
+    }
+    if let Some((op, previewed)) = rollback::end_preview(uuid) {
+        // Already past the row cap when it was previewed.
+        plan(
+            host,
+            Asker::Player(uuid),
+            op,
+            false,
+            true,
+            Selection::Ids(previewed.ids),
+        );
     }
 }
 
@@ -878,32 +961,41 @@ fn cancel(host: &mut dyn ServerHost, source: &CommandSource) {
     let Some(uuid) = previewer(host, source) else {
         return;
     };
-    let key = match rollback::end_preview(host, uuid) {
+    let key = match rollback::end_preview(uuid) {
         Some(_) => "preview-cancelled",
         None => "preview-none",
     };
     reply(host, &message(key, &[]));
 }
 
-/// `/co undo`: the caller's last rollback restored, or their last restore rolled back.
+/// `/co undo`: the caller's last rollback restored, or their last restore rolled back, with the
+/// items it really moved. The entry stays until the operation ends, so a refused or empty undo
+/// leaves it.
 fn undo(host: &mut dyn ServerHost, source: &CommandSource) {
     let to = asker(source);
     if rollback::busy() {
         return reply(host, &message("rollback-busy", &[]));
     }
-    let Some((op, ids)) = rollback::take_done(to) else {
+    let Some(last) = rollback::last_done(to) else {
         return reply(host, &message("undo-none", &[]));
     };
-    let reverse = op.opposite();
-    let needs = match reverse {
-        Op::Rollback => ROLLBACK,
-        Op::Restore => RESTORE,
-    };
-    if !allowed(host, source, needs) {
-        rollback::done(to, op, ids);
+    // Whoever may run an operation may take it back.
+    if !allowed(host, source, node_of(last.op)) {
         return reply(host, &message("no-permission", &[]));
     }
-    plan(host, to, reverse, false, Selection::Ids(ids));
+    let items = last
+        .moved
+        .into_iter()
+        .map(|t| ItemTarget {
+            delta: -t.delta,
+            ..t
+        })
+        .collect();
+    let selection = Selection::Reverse {
+        ids: last.ids,
+        items,
+    };
+    plan(host, to, last.op.opposite(), false, true, selection);
 }
 
 /// Whether `player` is inspecting.
@@ -914,6 +1006,27 @@ pub fn inspecting(player: u128) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_players_global_or_world_radius_is_over_the_limit_but_the_consoles_is_not() {
+        let global = Some(Radius::Global);
+        assert!(radius_too_big(&global, 100, true));
+        assert!(radius_too_big(&Some(Radius::World("w".into())), 100, true));
+        assert!(!radius_too_big(&global, 100, false));
+        assert!(!radius_too_big(&global, 0, true));
+        assert!(radius_too_big(&Some(Radius::Blocks(101)), 100, false));
+        assert!(!radius_too_big(&Some(Radius::Blocks(100)), 100, true));
+    }
+
+    #[test]
+    fn a_rollback_without_actions_leaves_kills_alone() {
+        let plain = params::parse(&["u:x", "t:1d"]).unwrap();
+        let actions = rollback_actions(&plain, &Action::ALL);
+        assert!(!actions.contains(&Action::Kill));
+        assert!(actions.contains(&Action::Break) && actions.contains(&Action::ContainerAdd));
+        let kills = params::parse(&["u:x", "t:1d", "a:kill"]).unwrap();
+        assert_eq!(rollback_actions(&kills, &kills.actions), [Action::Kill]);
+    }
 
     #[test]
     fn a_huge_radius_clamps_instead_of_wrapping() {

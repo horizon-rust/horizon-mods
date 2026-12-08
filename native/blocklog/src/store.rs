@@ -568,6 +568,13 @@ pub const UNDOABLE: [Action; 5] = [
 pub enum Selection {
     Filter(Filter),
     Ids(Vec<i64>),
+    /// The rows an earlier operation changed, for `/co undo`: its blocks and entities are worked
+    /// out from the rows again, its items are exactly `items` (what that operation really moved,
+    /// reversed), as a container may have taken less than the rows say.
+    Reverse {
+        ids: Vec<i64>,
+        items: Vec<ItemTarget>,
+    },
 }
 
 /// A block to write: its state as text and the block entity data to load into it.
@@ -681,7 +688,7 @@ pub fn plan(conn: &Connection, selection: &Selection, op: Op) -> Result<Plan, Lo
                 rows.push(row?);
             }
         }
-        Selection::Ids(ids) => {
+        Selection::Ids(ids) | Selection::Reverse { ids, .. } => {
             // Bound parameters are capped (32766); read the ids a chunk at a time.
             for chunk in ids.chunks(10_000) {
                 let sql = columns.replace(
@@ -700,7 +707,12 @@ pub fn plan(conn: &Connection, selection: &Selection, op: Op) -> Result<Plan, Lo
             rows.sort_by_key(|r| r.id);
         }
     }
-    Ok(plan_rows(rows, op))
+    let mut plan = plan_rows(rows, op);
+    if let Selection::Reverse { items, .. } = selection {
+        plan.items = items.clone();
+        sort_items(&mut plan.items);
+    }
+    Ok(plan)
 }
 
 /// What writing `rows` (oldest first) back means for `op`.
@@ -780,12 +792,16 @@ fn plan_rows(rows: Vec<PlanRow>, op: Op) -> Plan {
             delta,
         })
         .collect();
-    // Takings first, so a container that is full makes room for what goes back.
+    sort_items(&mut items);
+    plan.items = items;
+    plan
+}
+
+/// Takings first, so a container that is full makes room for what goes back.
+fn sort_items(items: &mut [ItemTarget]) {
     items.sort_by(|a, b| {
         (a.delta, &a.world, a.pos, &a.item).cmp(&(b.delta, &b.world, b.pos, &b.item))
     });
-    plan.items = items;
-    plan
 }
 
 /// Marks `ids` as rolled back (or not), a chunk at a time, in one transaction.
@@ -1117,6 +1133,39 @@ mod tests {
             actions: UNDOABLE.to_vec(),
             ..everything()
         })
+    }
+
+    #[test]
+    fn an_undo_puts_back_the_items_that_really_moved() {
+        let mut conn = db();
+        let alex = player("Alex", 1);
+        let chest = [1, 64, 0];
+        insert(
+            &mut conn,
+            &mut Ids::default(),
+            &[item_row(
+                105,
+                &alex,
+                chest,
+                Action::ContainerAdd,
+                "minecraft:apple",
+                10,
+            )],
+        )
+        .unwrap();
+        let rolled = plan(&conn, &since(100), Op::Rollback).unwrap();
+        mark(&mut conn, &rolled.ids, true).unwrap();
+        // The rollback took out 4 of the 10 apples (6 were gone): the undo puts back 4.
+        let moved = ItemTarget {
+            delta: 4,
+            ..rolled.items[0].clone()
+        };
+        let undo = Selection::Reverse {
+            ids: rolled.ids.clone(),
+            items: vec![moved.clone()],
+        };
+        let undone = plan(&conn, &undo, Op::Restore).unwrap();
+        assert_eq!((undone.ids, undone.items), (rolled.ids, vec![moved]));
     }
 
     #[test]

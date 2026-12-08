@@ -287,13 +287,54 @@ struct ChatGuard {
     guard: Mutex<Option<Guard>>,
 }
 
-/// A word list's text, refused past `LIST_MAX` before it is read.
+/// A word list's text: a regular file of at most `LIST_MAX` bytes. The kind is checked before
+/// opening (a pipe would block the open) and again on the opened file, and the read itself stops
+/// past the limit, whatever the file did in between.
 fn read_list(path: &std::path::Path) -> Result<String, String> {
-    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-    if size > LIST_MAX {
-        return Err(format!("{size} bytes, more than {LIST_MAX}"));
+    if !std::fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
+        return Err("not a regular file".to_owned());
     }
-    std::fs::read_to_string(path).map_err(|e| e.to_string())
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("not a regular file".to_owned());
+    }
+    read_bounded(file, LIST_MAX)
+}
+
+/// At most `limit` bytes of UTF-8 from `reader`; more is an error, found by reading one byte past.
+fn read_bounded(reader: impl std::io::Read, limit: u64) -> Result<String, String> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    reader
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("more than {limit} bytes"));
+    }
+    String::from_utf8(bytes).map_err(|_| "not UTF-8".to_owned())
+}
+
+/// The word lists `settings` name, read from `directory`, and a warning for each that couldn't
+/// be: without a list that may have replaced it, the built-in one holds. The one path for a
+/// normal start, a reload and the start on a refused config.
+fn load_lists(directory: &std::path::Path, settings: &Settings) -> (Lists, Vec<String>) {
+    let mut default_list = settings.words.default_list;
+    let mut extra: Vec<(String, Action, String)> = Vec::new();
+    let mut warnings = Vec::new();
+    for list in &settings.words.lists {
+        match read_list(&directory.join(&list.file)) {
+            Ok(text) => extra.push((list.file.clone(), list.action, text)),
+            Err(error) => {
+                default_list = true;
+                warnings.push(format!(
+                    "cannot read {}: {error}; using the built-in list",
+                    list.file
+                ));
+            }
+        }
+    }
+    (Lists::new(default_list, &extra), warnings)
 }
 
 impl ChatGuard {
@@ -326,26 +367,10 @@ impl ChatGuard {
         };
         let carried = carry_legacy(host, &mut settings, &explicit);
         let directory = host.instance_dir();
-        let mut default_list = settings.words.default_list;
-        let mut extra: Vec<(String, Action, String)> = Vec::new();
-        for list in &settings.words.lists {
-            match read_list(&directory.join(&list.file)) {
-                Ok(text) => extra.push((list.file.clone(), list.action, text)),
-                Err(error) => {
-                    // Without the list that may have replaced it, the built-in one holds.
-                    default_list = true;
-                    console(
-                        host,
-                        ConsoleLevel::Warn,
-                        &format!(
-                            "cannot read {}: {error}; using the built-in list",
-                            list.file
-                        ),
-                    );
-                }
-            }
+        let (lists, warnings) = load_lists(&directory, &settings);
+        for warning in warnings {
+            console(host, ConsoleLevel::Warn, &warning);
         }
-        let lists = Lists::new(default_list, &extra);
         let on = settings.enabled.0;
         let mut summary = if on {
             format!("on, {} listed words", lists.words())
@@ -676,8 +701,11 @@ impl Hooks for ChatGuard {
                 if let Some(carried) = carry_legacy(host, &mut settings, &toml::Table::new()) {
                     console(host, ConsoleLevel::Info, &carried);
                 }
-                // No list is read on this path: the built-in one holds.
-                let lists = Lists::new(true, &[]);
+                // The defaults with what `server.toml` carried, its list included.
+                let (lists, warnings) = load_lists(&directory, &settings);
+                for warning in warnings {
+                    console(host, ConsoleLevel::Warn, &warning);
+                }
                 self.start(host, settings, lists, directory);
             }
         }
@@ -1075,6 +1103,37 @@ mod tests {
         assert!(read_list(&path).is_err());
         std::fs::write(&path, "word\n").unwrap();
         assert_eq!(read_list(&path).unwrap(), "word\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_read_stops_past_the_limit_whatever_the_size_said() {
+        use std::io::Read as _;
+        // A file that grows after its size was checked reads like an endless one.
+        let endless = std::io::repeat(b'a').take(LIST_MAX * 4);
+        assert!(read_bounded(endless, LIST_MAX).is_err());
+        assert_eq!(read_bounded(&b"word\n"[..], LIST_MAX).unwrap(), "word\n");
+        let dir = std::env::temp_dir().join(format!("chat-guard-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(read_list(&dir).is_err(), "a folder is no list");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_lists_a_start_names_are_read_on_every_path() {
+        let dir = std::env::temp_dir().join(format!("chat-guard-lists-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("old.txt"), "zorp\nblarg\n").unwrap();
+        // What a carried `words_file` makes of the defaults on a refused config.
+        let mut settings = Settings::default();
+        settings.words.default_list = false;
+        settings.words.lists.push(rules::settings::ExtraList {
+            file: "old.txt".into(),
+            action: Action::Block,
+        });
+        let (lists, warnings) = load_lists(&dir, &settings);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(lists.words(), 2, "the carried list, in place of the built-in one");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

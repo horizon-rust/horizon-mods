@@ -160,11 +160,15 @@ fn load(text: &str) -> Result<Data, String> {
     Ok(data)
 }
 
+/// How many `punishments.json.broken-<n>` copies are kept at most.
+const MAX_BROKEN_COPIES: usize = 16;
+
 /// Copies a file that didn't load to `punishments.json.broken-<n>` (once per distinct content),
 /// so a hand repair or a later write can't lose it; where the copy is.
 fn keep_aside(dir: &Path, text: &str) -> Option<PathBuf> {
     let prefix = format!("{FILE}.broken-");
     let mut n = 0;
+    let mut copies = 0;
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if let Some(i) = name
@@ -175,7 +179,16 @@ fn keep_aside(dir: &Path, text: &str) -> Option<PathBuf> {
                 return Some(entry.path());
             }
             n = n.max(i);
+            copies += 1;
         }
+    }
+    // The file itself is never written over, so a copy past the cap loses nothing yet.
+    if copies >= MAX_BROKEN_COPIES {
+        log::error!(
+            "[punishments] {copies} broken copies are kept already; no new copy is made until some \
+             are removed"
+        );
+        return None;
     }
     let copy = dir.join(format!("{prefix}{}", n.checked_add(1)?));
     match std::fs::write(&copy, text) {
@@ -238,6 +251,21 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().contains(".broken-"))
             .count();
         assert_eq!(copies, 1);
+    }
+
+    #[test]
+    fn broken_copies_stop_at_the_cap() {
+        let dir = scratch("broken-cap");
+        for i in 0..MAX_BROKEN_COPIES + 4 {
+            std::fs::write(dir.join(FILE), format!("{{ not json {i}")).unwrap();
+            State::open(&dir, Config::default(), Messages::default());
+        }
+        let copies = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".broken-"))
+            .count();
+        assert_eq!(copies, MAX_BROKEN_COPIES);
     }
 
     fn mute_of(uuid: &str) -> String {

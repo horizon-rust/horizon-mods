@@ -5,7 +5,7 @@ summary = "Clean-room Rust PvP and visual enhancement mod: hand shaders, glass a
 description = """
 Crystal Visuals is a clean-room Rust PvP and visual enhancement native mod for Horizon 26.3, combining configurable PvP HUDs, viewmodel adjustments, shulker peek tooltips, custom overlays, and 3D world visuals.
 
-- **Fullbright:** Simple on/off toggle (default `false`) enabling full lightmap brightness and camera-local light.
+- **Fullbright:** Simple on/off toggle (default `false`) enabling full lightmap brightness and camera-local light, respecting Horizon's `fullbright_held` restriction (stays off on remote servers and LAN guests).
 - **Hand Shaders & Glass Armor (Native Mixins):** First-person hand/held-item shaders (`Glass`, `Chams`, `Invert`, `Glint`) and customizable player/worn armor styles (`Glass`, `Tinted`, `Chroma`, `Force Glint`, `Hidden`).
 - **ViewModel, Low Shield & Low Fire:** Independent main-hand and off-hand translation, rotation, and scale, lowered shield offset, and lowered color-customizable first-person fire overlay.
 - **Custom Block Outline & 3D Visuals:** Adjustable `BlockRim` highlight with translucent face fill, expanding double-ring jump circles, and hit spark particles.
@@ -14,7 +14,7 @@ Crystal Visuals is a clean-room Rust PvP and visual enhancement native mod for H
 
 **Multiplayer Warning:** The master toggle (`enabled = false`) and Fullbright (`fullbright_enabled = false`) default to **off**. Visual and combat HUD features such as Fullbright, Target HUD, or Armor/Inventory overlays may be disallowed or flagged on third-party multiplayer servers. Check server rules before enabling them.
 
-This mod uses `#![deny(unsafe_code)]`, makes no network requests, and collects no telemetry. All five `[[native.mixin]]` targets are documented in the repository README.
+This mod uses `#![deny(unsafe_code)]`, makes no network requests, and collects no telemetry. All four `[[native.mixin]]` targets are documented in the repository README.
 
 Includes clean-room Rust ports of MIT-licensed [View Model](https://github.com/I-No-oNe/View-Model) (I-No-oNe), [ShulkerBoxTooltip](https://github.com/MisterPeModder/ShulkerBoxTooltip) (MisterPeModder), and [uku's Armor HUD](https://github.com/uku3lig/armor-hud) (uku3lig), plus clean-room visual inspiration from Soup Visual (Padej_) with zero copied code or assets.
 """
@@ -29,8 +29,8 @@ tags = ["pvp", "visuals", "hud", "viewmodel", "fullbright"]
 
 [[versions]]
 version = "0.1.0"
-published = "2026-11-26"
+published = "2026-12-08"
 game = "26.3"
 file = "crystal_visuals.hmod"
-sha256 = "09db2653ab800b71ce4263e43a6072aeea82b5ea56cc8428e47597b3a3487cf2"
-changelog = "Initial Horizon native mod release (26.3, Nightly f1bb66f): clean-room hand shaders, glass armor, viewmodel, low shield/fire, custom block outline, jump circles, hit particles, shulker peek tooltip, inventory/armor/combat/target HUDs, and fullbright (disabled by default)."
+sha256 = "86e3ca11c3644adf5138943d497d819b966608fc0062a100bdf53ad6f214e035"
+changelog = "Horizon Nightly 11cd443 build (26.3): respects Horizon fullbright_held restriction on remote servers and LAN guests, fixes multi-byte UTF-8 truncation in Target HUD, and documents Target HUD ~800 ms out-of-sight delay."

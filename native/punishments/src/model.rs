@@ -333,6 +333,23 @@ impl Data {
         out
     }
 
+    /// Keeps a login; whether the file needs writing. The login time alone isn't worth a write,
+    /// except where it decides something: it orders the accounts the file names alike
+    /// (`find_name`), so a login under a name another account also has here is written.
+    pub fn saw(&mut self, uuid: u128, seen: Seen) -> bool {
+        let key = uuid_key(uuid);
+        let changed = self
+            .players
+            .get(&key)
+            .is_none_or(|old| old.name != seen.name || old.address != seen.address)
+            || self
+                .players
+                .iter()
+                .any(|(k, s)| *k != key && s.name.eq_ignore_ascii_case(&seen.name));
+        self.players.insert(key, seen);
+        changed
+    }
+
     pub fn seen(&self, uuid: u128) -> Option<&Seen> {
         self.players.get(&uuid_key(uuid))
     }
@@ -804,6 +821,27 @@ mod tests {
         let back: Data = serde_json::from_str(&text).unwrap();
         assert_eq!(back.records, data.records);
         assert_eq!(back.next_id, 2);
+    }
+
+    #[test]
+    fn a_login_changes_the_file_only_with_a_new_name_or_address() {
+        let mut data = Data::default();
+        assert!(data.saw(1, seen("Ann", "10.0.0.1", 1)), "first login");
+        assert!(!data.saw(1, seen("Ann", "10.0.0.1", 2)));
+        assert_eq!(data.seen(1).unwrap().last_login, 2, "kept in memory");
+        assert!(data.saw(1, seen("Ann", "10.0.0.2", 3)));
+        assert!(data.saw(1, seen("Anna", "10.0.0.2", 4)));
+    }
+
+    #[test]
+    fn a_login_under_a_name_another_record_holds_is_written() {
+        let mut data = Data::default();
+        // B was Bob, then (never seen here) took another name; A took Bob and logged in later.
+        data.players.insert(uuid_key(2), seen("Bob", "10.0.0.2", 100));
+        data.players.insert(uuid_key(1), seen("Bob", "10.0.0.1", 200));
+        // B takes Bob back: unchanged for B, but a restart must find B by the name.
+        assert!(data.saw(2, seen("Bob", "10.0.0.2", 300)));
+        assert_eq!(data.find_name("bob").map(|(u, _)| u), Some(2));
     }
 
     #[test]

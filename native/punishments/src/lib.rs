@@ -329,8 +329,10 @@ impl Hooks for Mod {
             }
             return;
         }
-        store::with(|s| s.data.players.insert(model::uuid_key(event.player), seen));
-        if let Some(Err(e)) = store::with(|s| s.save()) {
+        // Only a new name or address is written: the login time alone doesn't rewrite the file.
+        if store::with(|s| s.data.saw(event.player, seen)) == Some(true)
+            && let Some(Err(e)) = store::with(|s| s.save())
+        {
             log::error!("[punishments] couldn't save: {e}");
         }
     }

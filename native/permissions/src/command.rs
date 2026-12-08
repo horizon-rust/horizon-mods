@@ -712,6 +712,82 @@ pub fn grant_allowed(
     holds
 }
 
+/// Whether the player who runs a change may give the role `role` on (to a player, as a parent, or
+/// by promoting onto it): every node it and the roles it inherits grant must be one they could
+/// grant themselves (`grant_allowed`'s rule). The console, command blocks and level-4 operators
+/// may give any role, a function none. Tells the player when not.
+pub fn role_allowed(host: &mut dyn ServerHost, source: &CommandSource, role: &str) -> bool {
+    let player = match origin(source) {
+        Origin::Player(player, _) => player,
+        Origin::Trusted => return true,
+        Origin::Untrusted => {
+            reply(host, &message("grant-role-not-held", &[("role", role), ("node", "*")]));
+            return false;
+        }
+    };
+    if actor(host, source) == Actor::Bypass {
+        return true;
+    }
+    let uuid = player.uuid();
+    let level = host.operator_level(uuid).unwrap_or(0);
+    let now = resolve::now();
+    let nodes = store::with(|s| resolve::granted_in_role(&s.config.roles, role, now));
+    let Some(nodes) = nodes else {
+        return false;
+    };
+    // A node's own default level counts as holding it, as it does for a command's gate.
+    for node in nodes.iter().filter(|n| !n.ends_with('*')) {
+        declared_type(host, node);
+    }
+    let missing = store::with(|s| {
+        let by_level: std::collections::HashSet<String> = nodes
+            .iter()
+            .filter(|n| {
+                matches!(
+                    s.seen.get(&((*n).clone(), PermissionValueType::Boolean)),
+                    Some(NodeDefault::Level(l)) if level >= l.level()
+                )
+            })
+            .cloned()
+            .collect();
+        let (config, user) = s.view(uuid);
+        resolve::unheld_in_role(
+            &config.roles,
+            Some(user),
+            role,
+            |n| by_level.contains(n),
+            now,
+        )
+    });
+    match missing {
+        Some(None) => true,
+        Some(Some(node)) => {
+            reply(
+                host,
+                &message("grant-role-not-held", &[("role", role), ("node", &node)]),
+            );
+            false
+        }
+        None => false,
+    }
+}
+
+/// The role promoting or demoting the player `uuid` along `track` would give them, if any.
+fn track_target(uuid: u128, track: &str, up: bool) -> Option<String> {
+    let now = resolve::now();
+    store::with(|s| {
+        let (config, user) = s.view(uuid);
+        let mut moved = user.clone();
+        edit::move_on_track(config, &mut moved, Actor::Bypass, track, up, now).ok()?;
+        moved
+            .roles
+            .iter()
+            .find(|m| !user.roles.iter().any(|o| o.role == m.role && o.live(now)))
+            .map(|m| m.role.clone())
+    })
+    .flatten()
+}
+
 /// `grant_allowed` for a `permission set` or `settemp` command's node.
 fn grant_of_command_allowed(
     host: &mut dyn ServerHost,
@@ -847,6 +923,9 @@ fn user(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvocati
             &arg_string(inv, "node").unwrap_or_default(),
         ),
         ["parent", "add"] => {
+            if !role_allowed(host, source, &role) {
+                return;
+            }
             change_user(host, source, uuid, &name, |c, u, a, now| {
                 edit::add_role(c, u, a, &role, None, now)
             });
@@ -857,6 +936,9 @@ fn user(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvocati
                 reply(host, &message("bad-duration", &[("duration", &written)]));
                 return;
             };
+            if !role_allowed(host, source, &role) {
+                return;
+            }
             change_user(host, source, uuid, &name, |c, u, a, now| {
                 edit::add_role(c, u, a, &role, Some(edit::expiry(now, secs)?), now)
             });
@@ -868,6 +950,11 @@ fn user(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvocati
         }
         [way @ ("promote" | "demote")] => {
             let up = *way == "promote";
+            if let Some(to) = track_target(uuid, &track, up)
+                && !role_allowed(host, source, &to)
+            {
+                return;
+            }
             change_user(host, source, uuid, &name, |c, u, a, now| {
                 edit::move_on_track(c, u, a, &track, up, now)
             });
@@ -1069,6 +1156,9 @@ fn role(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvocati
             });
         }
         ["parent", "add"] => {
+            if !role_allowed(host, source, &parent) {
+                return;
+            }
             change_config(host, source, |c, a, _| {
                 edit::add_parent(c, a, &name, &parent)
             });

@@ -67,6 +67,38 @@ pub fn guard_role<'a>(config: &'a Config, actor: Actor, name: &str) -> Result<&'
     }
 }
 
+/// The role `name`, when the actor outranks it and every role it inherits: giving or linking a
+/// role gives what its whole line grants, so a light role inheriting a heavy one is the heavy
+/// one's to give.
+pub fn guard_closure<'a>(config: &'a Config, actor: Actor, name: &str) -> Result<&'a Role, Said> {
+    let role = guard_role(config, actor, name)?;
+    for ancestor in ancestors(config, name) {
+        guard_role(config, actor, ancestor)?;
+    }
+    Ok(role)
+}
+
+/// The roles `name` inherits, through any number of parents, each once (not `name` itself).
+pub fn ancestors<'a>(config: &'a Config, name: &str) -> Vec<&'a str> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let mut stack: Vec<&str> = config
+        .roles
+        .get(name)
+        .map(|r| r.parents.iter().map(String::as_str).collect())
+        .unwrap_or_default();
+    while let Some(r) = stack.pop() {
+        if r == name || !seen.insert(r) {
+            continue;
+        }
+        if let Some((key, role)) = config.roles.get_key_value(r) {
+            out.push(key.as_str());
+            stack.extend(role.parents.iter().map(String::as_str));
+        }
+    }
+    out
+}
+
 /// The expiry of a grant made now for `secs` seconds, with its length: refused when it is longer
 /// than `resolve::MAX_TEMPORARY` or would overflow the clock.
 pub fn expiry(now: u64, secs: u64) -> Result<(u64, u64), Said> {
@@ -135,7 +167,7 @@ pub fn add_role(
     expires: Option<(u64, u64)>,
     now: u64,
 ) -> Edit {
-    guard_role(config, actor, role)?;
+    guard_closure(config, actor, role)?;
     let target = user.name.clone();
     if let Some(m) = user
         .roles
@@ -238,7 +270,7 @@ pub fn move_on_track(
         guard_role(config, actor, &ladder[i])?;
     }
     if let Some(i) = to {
-        guard_role(config, actor, &ladder[i])?;
+        guard_closure(config, actor, &ladder[i])?;
     }
     if let Some(i) = from {
         user.roles.retain(|m| m.role != ladder[i]);
@@ -338,7 +370,7 @@ fn inherits(config: &Config, role: &str, ancestor: &str) -> bool {
 /// Makes `role` inherit `parent`: giving a role's nodes, so the actor must outrank both.
 pub fn add_parent(config: &mut Config, actor: Actor, role: &str, parent: &str) -> Edit {
     guard_role(config, actor, role)?;
-    guard_role(config, actor, parent)?;
+    guard_closure(config, actor, parent)?;
     if inherits(config, parent, role) {
         return Err(said("parent-cycle", &[("role", parent), ("target", role)]));
     }
@@ -414,7 +446,7 @@ pub fn insert_on_track(
     role: &str,
     position: Option<usize>,
 ) -> Edit {
-    guard_role(config, actor, role)?;
+    guard_closure(config, actor, role)?;
     let track = guard_track(config, actor, name)?;
     if track.roles.iter().any(|r| r == role) {
         return Err(said("track-has", &[("track", name), ("role", role)]));
@@ -514,6 +546,53 @@ mod tests {
                 .key,
             "rank-role"
         );
+    }
+
+    #[test]
+    fn giving_a_role_needs_rank_over_every_role_it_inherits() {
+        let mut config = Config::defaults();
+        // A light role that inherits a heavy one gives the heavy one's nodes and values.
+        config.roles.insert(
+            "trainee".into(),
+            Role {
+                weight: 5,
+                parents: vec!["admin".into()],
+                ..Role::default()
+            },
+        );
+        let moderator = Actor::Weight(20);
+        let mut u = holding(&[]);
+        assert_eq!(
+            add_role(&config, &mut u, moderator, "trainee", None, NOW)
+                .unwrap_err()
+                .key,
+            "rank-role"
+        );
+        assert!(u.roles.is_empty());
+        // Inheriting it, putting it on a track, and promoting onto it are giving it too.
+        create_role(&mut config, moderator, "vip", 1).unwrap();
+        assert_eq!(
+            add_parent(&mut config, moderator, "vip", "trainee")
+                .unwrap_err()
+                .key,
+            "rank-role"
+        );
+        create_track(&mut config, "ladder").unwrap();
+        assert_eq!(
+            insert_on_track(&mut config, moderator, "ladder", "trainee", None)
+                .unwrap_err()
+                .key,
+            "rank-role"
+        );
+        insert_on_track(&mut config, Actor::Bypass, "ladder", "trainee", None).unwrap();
+        assert_eq!(
+            move_on_track(&config, &mut u, moderator, "ladder", true, NOW)
+                .unwrap_err()
+                .key,
+            "rank-role"
+        );
+        // A role whose whole line is below the actor is still theirs to give.
+        assert!(add_role(&config, &mut u, moderator, "helper", None, NOW).is_ok());
     }
 
     #[test]

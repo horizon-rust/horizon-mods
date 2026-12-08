@@ -155,6 +155,57 @@ pub fn holds(
     resolve_bool(roles, user, pattern, now) == Some(true) || (by_level && !pattern.ends_with('*'))
 }
 
+/// The first node that `role` and the roles it inherits grant (their live grants, not their
+/// negations) which the player doesn't hold, as `holds` judges it: giving the role gives those on.
+/// `by_level` says whether the player's operator level meets a node's default.
+pub fn unheld_in_role(
+    roles: &BTreeMap<String, Role>,
+    user: Option<&User>,
+    role: &str,
+    by_level: impl Fn(&str) -> bool,
+    now: u64,
+) -> Option<String> {
+    let mut queue = vec![role];
+    let mut seen = HashSet::new();
+    while let Some(name) = queue.pop() {
+        let Some((name, r)) = roles.get_key_value(name) else {
+            continue;
+        };
+        if !seen.insert(name.as_str()) {
+            continue;
+        }
+        queue.extend(r.parents.iter().map(String::as_str));
+        for grant in r.permissions.iter().filter(|g| g.value && g.live(now)) {
+            if !holds(roles, user, &grant.node, by_level(&grant.node), now) {
+                return Some(grant.node.clone());
+            }
+        }
+    }
+    None
+}
+
+/// Every node `role` and the roles it inherits grant, each once.
+pub fn granted_in_role(roles: &BTreeMap<String, Role>, role: &str, now: u64) -> Vec<String> {
+    let mut queue = vec![role];
+    let mut seen = HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    while let Some(name) = queue.pop() {
+        let Some((name, r)) = roles.get_key_value(name) else {
+            continue;
+        };
+        if !seen.insert(name.as_str()) {
+            continue;
+        }
+        queue.extend(r.parents.iter().map(String::as_str));
+        for grant in r.permissions.iter().filter(|g| g.value && g.live(now)) {
+            if !out.contains(&grant.node) {
+                out.push(grant.node.clone());
+            }
+        }
+    }
+    out
+}
+
 /// The player's prefix (or suffix): their own, else the highest-weight role's that sets one.
 pub fn affix<'a>(
     roles: &'a BTreeMap<String, Role>,
@@ -574,6 +625,39 @@ mod tests {
         assert!(!holds(&roles, Some(&op), "*", true, NOW));
         assert!(!holds(&roles, Some(&op), "smp.*", true, NOW));
         assert!(!holds(&roles, Some(&op), "punishments.kick", false, NOW));
+    }
+
+    #[test]
+    fn giving_a_role_gives_on_every_node_it_and_its_parents_grant() {
+        let mut roles = Config::defaults().roles;
+        // `helper` (10) made to inherit a role that grants `*`.
+        roles.insert("wild".into(), role(1, &[], &["*", "-smp.ban"]));
+        roles.get_mut("helper").unwrap().parents.push("wild".into());
+        // A player holding each of Helper's own nodes, and nothing else.
+        let own: Vec<String> = roles["helper"]
+            .permissions
+            .iter()
+            .map(|g| g.node.clone())
+            .collect();
+        let own: Vec<&str> = own.iter().map(String::as_str).collect();
+        let giver = user(&[], &own);
+        assert_eq!(
+            unheld_in_role(&roles, Some(&giver), "helper", |_| false, NOW).as_deref(),
+            Some("*")
+        );
+        // Without it, they hold everything Helper gives; negations give nothing.
+        roles.get_mut("helper").unwrap().parents.clear();
+        assert_eq!(
+            unheld_in_role(&roles, Some(&giver), "helper", |_| false, NOW),
+            None
+        );
+        // A node held by operator level counts as held.
+        let plain = user(&[], &[]);
+        assert_eq!(
+            unheld_in_role(&roles, Some(&plain), "wild", |_| true, NOW).as_deref(),
+            Some("*"),
+            "a wildcard is never held by level"
+        );
     }
 
     #[test]

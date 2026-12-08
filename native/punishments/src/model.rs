@@ -101,6 +101,33 @@ pub struct Data {
     /// Each player's last name and address, by UUID (hex), for offline lookups and `/ban-ip`.
     #[serde(default)]
     pub players: BTreeMap<String, Seen>,
+    /// The identity of each imported mute a purge removed, so the import (retried while the old
+    /// file is there) doesn't bring it back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub purged_imports: Vec<ImportedMute>,
+}
+
+/// An old mute's identity: its player and end.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportedMute {
+    #[serde(with = "uuid_one")]
+    pub uuid: u128,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+}
+
+mod uuid_one {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(uuid: &u128, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&super::uuid_dashed(*uuid))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<u128, D::Error> {
+        let text = String::deserialize(d)?;
+        super::parse_uuid(&text)
+            .ok_or_else(|| serde::de::Error::custom(format!("\"{text}\" is not a UUID")))
+    }
 }
 
 fn first_id() -> u64 {
@@ -204,14 +231,17 @@ impl Data {
     }
 
     /// Adds the imported mutes not already here; how many. An imported mute is known by its
-    /// player and end (an old mute's identity), whatever became of it since (lifted, ended or
-    /// still running), so a retried import never adds one twice.
+    /// player and end (an old mute's identity), whatever became of it since (lifted, ended,
+    /// still running or purged), so a retried import never adds one twice.
     pub fn add_imported_mutes(&mut self, mutes: Vec<Record>) -> Result<usize, String> {
         let mut added = 0;
         for record in mutes {
             let known = self.records.iter().any(|r| {
                 r.imported && r.kind == Kind::Mute && r.uuid == record.uuid && r.until == record.until
-            });
+            }) || self
+                .purged_imports
+                .iter()
+                .any(|p| Some(p.uuid) == record.uuid && p.until == record.until);
             if !known {
                 self.add(record)?;
                 added += 1;
@@ -279,6 +309,16 @@ impl Data {
     /// Removes the player's whole history; how many records.
     pub fn purge(&mut self, uuid: u128) -> usize {
         let before = self.records.len();
+        let imported: Vec<ImportedMute> = self
+            .records
+            .iter()
+            .filter(|r| r.imported && r.kind == Kind::Mute && r.uuid == Some(uuid))
+            .map(|r| ImportedMute {
+                uuid,
+                until: r.until,
+            })
+            .collect();
+        self.purged_imports.extend(imported);
         self.records.retain(|r| r.uuid != Some(uuid));
         self.players.remove(&uuid_key(uuid));
         before - self.records.len()
@@ -842,6 +882,22 @@ mod tests {
         // B takes Bob back: unchanged for B, but a restart must find B by the name.
         assert!(data.saw(2, seen("Bob", "10.0.0.2", 300)));
         assert_eq!(data.find_name("bob").map(|(u, _)| u), Some(2));
+    }
+
+    #[test]
+    fn a_purged_imported_mute_is_not_imported_again() {
+        let mut data = Data::default();
+        let old = || Record {
+            imported: true,
+            ..record(Kind::Mute, 7, None)
+        };
+        assert_eq!(data.add_imported_mutes(vec![old()]), Ok(1));
+        assert_eq!(data.purge(7), 1);
+        // The old file is still there at the next start: its mute stays purged.
+        let text = serde_json::to_string(&data).unwrap();
+        let mut data: Data = serde_json::from_str(&text).unwrap();
+        assert_eq!(data.add_imported_mutes(vec![old()]), Ok(0));
+        assert!(data.mute(7, 1).is_none());
     }
 
     #[test]

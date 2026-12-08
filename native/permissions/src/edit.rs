@@ -66,6 +66,18 @@ pub fn guard_role<'a>(config: &'a Config, actor: Actor, name: &str) -> Result<&'
     }
 }
 
+/// The expiry of a grant made now for `secs` seconds, with its length: refused when it is longer
+/// than `resolve::MAX_TEMPORARY` or would overflow the clock.
+pub fn expiry(now: u64, secs: u64) -> Result<(u64, u64), Said> {
+    match now.checked_add(secs) {
+        Some(at) if secs <= resolve::MAX_TEMPORARY && i64::try_from(at).is_ok() => Ok((at, secs)),
+        _ => Err(said(
+            "duration-too-long",
+            &[("duration", &resolve::format_duration(secs))],
+        )),
+    }
+}
+
 /// Grants or negates `node` (replacing whatever the holder had for it).
 pub fn set_node(
     grants: &mut Vec<Grant>,

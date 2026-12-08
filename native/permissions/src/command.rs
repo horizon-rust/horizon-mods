@@ -583,13 +583,8 @@ fn holder_change(
                 &arg_string(inv, "spec").unwrap_or_default(),
                 *which == "settemp",
             )?;
-            Ok(edit::set_node(
-                h.grants,
-                target,
-                &node,
-                v,
-                secs.map(|d| (now + d, d)),
-            ))
+            let expires = secs.map(|d| edit::expiry(now, d)).transpose()?;
+            Ok(edit::set_node(h.grants, target, &node, v, expires))
         }
         ["permission", "unset"] => {
             let node = arg_string(inv, "node").unwrap_or_default();
@@ -646,6 +641,62 @@ fn note_undeclared(host: &mut dyn ServerHost, inv: &CommandInvocation, tail: &[&
     }
 }
 
+/// Whether the player who runs a change may give `node` (a name, or a `*` pattern) on to someone
+/// else: only what they hold themselves, a wildcard only as that wildcard. The console, command
+/// blocks, functions and level-4 operators may give anything. Tells the player when not. Only
+/// granting is checked: negating takes nothing from anyone but the target.
+pub fn grant_allowed(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    node: &str,
+    value: bool,
+) -> bool {
+    let CommandSource::Player { player, .. } = source else {
+        return true;
+    };
+    if !value || actor(host, source) == Actor::Bypass {
+        return true;
+    }
+    let uuid = player.uuid();
+    let level = host.operator_level(uuid).unwrap_or(0);
+    // A node's own default level counts as holding it, as it does for a command's gate.
+    if !node.ends_with('*') {
+        declared_type(host, node);
+    }
+    let now = resolve::now();
+    let holds = store::with(|s| {
+        let by_level = matches!(
+            s.seen.get(&(node.to_owned(), PermissionValueType::Boolean)),
+            Some(NodeDefault::Level(l)) if level >= l.level()
+        );
+        let (config, user) = s.view(uuid);
+        resolve::holds(&config.roles, Some(user), node, by_level, now)
+    })
+    .unwrap_or(false);
+    if !holds {
+        reply(host, &message("grant-not-held", &[("node", node)]));
+    }
+    holds
+}
+
+/// `grant_allowed` for a `permission set` or `settemp` command's node.
+fn grant_of_command_allowed(
+    host: &mut dyn ServerHost,
+    source: &CommandSource,
+    inv: &CommandInvocation,
+    tail: &[&str],
+) -> bool {
+    let ["permission", which @ ("set" | "settemp")] = tail else {
+        return true;
+    };
+    let spec = arg_string(inv, "spec").unwrap_or_default();
+    match parse_spec(&spec, *which == "settemp") {
+        Ok((node, value, _)) => grant_allowed(host, source, &node, value),
+        // The change itself says what is wrong with it.
+        Err(_) => true,
+    }
+}
+
 /// Applies `change` to the player `uuid` behind rank protection, saves, logs and answers.
 pub fn change_user(
     host: &mut dyn ServerHost,
@@ -661,6 +712,9 @@ pub fn change_user(
     let result = store::with(|s| -> Edit {
         s.writable()
             .map_err(|e| said("broken-config", &[("error", &e)]))?;
+        if let Some(error) = s.user_broken(uuid) {
+            return Err(said("broken-user", &[("player", name), ("error", &error)]));
+        }
         let mut user = s.user(uuid).clone();
         user.name = name.to_owned();
         let weight = resolve::weight(&s.config.roles, Some(&user), level, now);
@@ -771,7 +825,7 @@ fn user(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvocati
                 return;
             };
             change_user(host, source, uuid, &name, |c, u, a, now| {
-                edit::add_role(c, u, a, &role, Some((now + secs, secs)), now)
+                edit::add_role(c, u, a, &role, Some(edit::expiry(now, secs)?), now)
             });
         }
         ["parent", "remove"] => {
@@ -795,6 +849,9 @@ fn user(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvocati
             });
         }
         _ => {
+            if !grant_of_command_allowed(host, source, inv, tail) {
+                return;
+            }
             let done = change_user(host, source, uuid, &name, |_, u, _, now| {
                 let target = u.name.clone();
                 let h = Holder {
@@ -988,6 +1045,9 @@ fn role(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvocati
             });
         }
         _ => {
+            if !grant_of_command_allowed(host, source, inv, tail) {
+                return;
+            }
             let done = change_config(host, source, |c, a, now| {
                 edit::guard_role(c, a, &name)?;
                 let r = c.roles.get_mut(&name).expect("guarded");

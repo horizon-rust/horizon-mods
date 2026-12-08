@@ -8,7 +8,7 @@ use crate::command::{self, Holder};
 use crate::edit::{self, said};
 use crate::model::Grant;
 use crate::resolve::{self, EDIT};
-use crate::store::{self, MenuView, Subject};
+use crate::store::{self, MenuView, Shown, Subject};
 use crate::text;
 
 const PER_PAGE: usize = 45;
@@ -82,14 +82,25 @@ fn stack(host: &dyn ServerHost, item: &str, name: &str, lore: &[String]) -> Opti
     Some(stack)
 }
 
-fn items(host: &dyn ServerHost, subject: &Subject, page: usize) -> (Vec<Option<ItemStack>>, usize) {
+/// The stacks of a page, the page shown (the asked one, kept inside the list) and what each slot
+/// stands for.
+fn items(
+    host: &dyn ServerHost,
+    subject: &Subject,
+    page: usize,
+) -> (Vec<Option<ItemStack>>, usize, Vec<Shown>) {
     let all = entries(subject);
     let pages = all.len().div_ceil(PER_PAGE).max(1);
     let page = page.min(pages - 1);
     let now = resolve::now();
     let m = |key: &str, args: &[(&str, &str)]| command::message(key, args);
     let mut out: Vec<Option<ItemStack>> = vec![None; 54];
+    let mut shown = Vec::new();
     for (slot, entry) in all.iter().skip(page * PER_PAGE).take(PER_PAGE).enumerate() {
+        shown.push(match entry {
+            Entry::Role(role, _) => Shown::Role(role.clone()),
+            Entry::Grant(g) => Shown::Node(g.node.clone()),
+        });
         let expiry = |t: &Option<u64>| {
             t.map(|t| {
                 m(
@@ -132,7 +143,7 @@ fn items(host: &dyn ServerHost, subject: &Subject, page: usize) -> (Vec<Option<I
     if page + 1 < pages {
         out[NEXT as usize] = stack(host, "minecraft:arrow", &m("menu-next", &[]), &[]);
     }
-    (out, page)
+    (out, page, shown)
 }
 
 fn title(subject: &Subject) -> String {
@@ -151,7 +162,7 @@ pub fn open(host: &mut dyn ServerHost, source: &CommandSource, subject: Subject,
         return;
     };
     let uuid = player.uuid();
-    let (items, page) = items(host, &subject, page);
+    let (items, page, shown) = items(host, &subject, page);
     let window = host
         .open_menu(
             uuid,
@@ -170,6 +181,7 @@ pub fn open(host: &mut dyn ServerHost, source: &CommandSource, subject: Subject,
                     window,
                     subject,
                     page,
+                    shown,
                 },
             )
         });
@@ -178,9 +190,18 @@ pub fn open(host: &mut dyn ServerHost, source: &CommandSource, subject: Subject,
 
 /// Shows the menu's page again after a change or a page turn, in place.
 fn redraw(host: &mut dyn ServerHost, uuid: u128, view: MenuView) {
-    let (items, page) = items(host, &view.subject, view.page);
+    let (items, page, shown) = items(host, &view.subject, view.page);
     if host.menu_set_items(uuid, view.window, items).is_ok() {
-        store::with(|s| s.menus.insert(uuid, MenuView { page, ..view }));
+        store::with(|s| {
+            s.menus.insert(
+                uuid,
+                MenuView {
+                    page,
+                    shown,
+                    ..view
+                },
+            )
+        });
     }
 }
 
@@ -214,10 +235,20 @@ pub fn clicked(host: &mut dyn ServerHost, uuid: u128, window: i32, slot: i32, mo
     if index >= PER_PAGE {
         return;
     }
+    // The click is on what the slot showed when it was drawn, found again by its name in the
+    // list as it is now: an entry that is gone, or moved, never lands the click on another.
+    let Some(shown) = view.shown.get(index) else {
+        return;
+    };
     let Some(entry) = entries(&view.subject)
         .into_iter()
-        .nth(view.page * PER_PAGE + index)
+        .find(|e| match (e, shown) {
+            (Entry::Role(role, _), Shown::Role(name)) => role == name,
+            (Entry::Grant(g), Shown::Node(name)) => &g.node == name,
+            _ => false,
+        })
     else {
+        redraw(host, uuid, view);
         return;
     };
     let Some(player) = host.player(uuid) else {
@@ -232,6 +263,14 @@ pub fn clicked(host: &mut dyn ServerHost, uuid: u128, window: i32, slot: i32, mo
     command::answer_player(Some(uuid), || {
         if !command::allowed(host, &source, EDIT) {
             let _ = player.tell(host, text::line(&command::message("no-permission", &[])));
+            return;
+        }
+        // A click that turns a negated node into a grant gives it on: only what the player holds.
+        if let Entry::Grant(g) = &entry
+            && !shift
+            && !g.value
+            && !command::grant_allowed(host, &source, &g.node, true)
+        {
             return;
         }
         match (&view.subject, entry) {

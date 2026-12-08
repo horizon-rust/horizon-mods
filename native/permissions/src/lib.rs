@@ -41,11 +41,9 @@ impl Hooks for Mod {
         host: &mut dyn ServerHost,
         event: &mut mod_api::PermissionGatherHandlerEvent<'_>,
     ) {
-        let dir = host
-            .instance_dir()
-            .join("horizon-mod-data")
-            .join("permissions");
-        store::load(dir, command::read_messages(host));
+        // The SDK's data files are `horizon-mod-data/permissions/` of the game folder, where this
+        // mod has always kept its files.
+        store::load_from_host(host.data_files(), command::read_messages(host));
         event.handlers.push(command::HANDLER.to_owned());
     }
 

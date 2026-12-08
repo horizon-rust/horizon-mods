@@ -38,6 +38,18 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
         "bad-name",
         "&cRole and track names are lowercase letters, digits, _ and -.",
     ),
+    (
+        "duration-too-long",
+        "&c{duration} is too long: a temporary role or node lasts 100 years at most.",
+    ),
+    (
+        "grant-not-held",
+        "&cYou can't grant {node}: you don't have it yourself.",
+    ),
+    (
+        "broken-user",
+        "&c{player}'s file didn't load ({error}); fix it and run /perm reload. Nothing of theirs is changed until then.",
+    ),
     ("bad-usage", "&cUsage: {usage}"),
     (
         "rank-player",

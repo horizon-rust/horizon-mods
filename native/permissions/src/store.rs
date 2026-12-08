@@ -1,13 +1,12 @@
-//! The mod's state and its files, in `horizon-mod-data/permissions/`: `permissions.toml` (roles
-//! and tracks), `users/<uuid>.json` (a player's own roles, nodes and values; loaded when first
-//! asked, so offline players answer too) and `audit.log` (every change, appended).
+//! The mod's state and its files, in `horizon-mod-data/permissions/` (the SDK's data files, which
+//! are that folder of the game folder): `permissions.toml` (roles and tracks),
+//! `users/<uuid>.json` (a player's own roles, nodes and values; loaded when first asked, so
+//! offline players answer too) and `audit.log` (every change, appended).
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write;
-use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use mod_api::{NodeDefault, PermissionValueType};
+use mod_api::{ConfigFileError, ConfigFiles, ConfigPath, NodeDefault, PermissionValueType};
 
 use crate::messages::Messages;
 use crate::model::{Config, User, parse_uuid, uuid_string};
@@ -18,6 +17,8 @@ pub struct MenuView {
     pub window: i32,
     pub subject: Subject,
     pub page: usize,
+    /// What each slot of the page shows.
+    pub shown: Vec<Shown>,
 }
 
 /// Whose nodes a menu shows.
@@ -27,8 +28,116 @@ pub enum Subject {
     Role(String),
 }
 
+/// The files the mod keeps, by path inside its data folder (`users/<uuid>.json`).
+pub trait Disk: Send {
+    /// The file's bytes; None when there is none.
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, String>;
+    /// Replaces the file at once (folders made as needed).
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String>;
+    /// Removes the file; one that isn't there is fine.
+    fn delete(&self, path: &str) -> Result<(), String>;
+    /// The names of the files in a folder; none when it doesn't exist.
+    fn names(&self, folder: &str) -> Vec<String>;
+}
+
+/// The SDK's data files of this mod: what the server runs with.
+struct HostDisk(&'static dyn ConfigFiles);
+
+// SAFETY: the service is the game's own static (`host.data_files()` is a `static_call`, meant to
+// be kept for the run); it holds no state of this mod and is bound to the calling mod per call.
+unsafe impl Send for HostDisk {}
+
+fn config_path(path: &str) -> Result<ConfigPath, String> {
+    ConfigPath::new(path).map_err(|e| e.to_string())
+}
+
+impl Disk for HostDisk {
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        match self.0.read(&config_path(path)?) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(ConfigFileError::NotFound) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        self.0
+            .write(&config_path(path)?, bytes)
+            .map_err(|e| e.to_string())
+    }
+
+    fn delete(&self, path: &str) -> Result<(), String> {
+        match self.0.delete(&config_path(path)?) {
+            Ok(()) | Err(ConfigFileError::NotFound) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn names(&self, folder: &str) -> Vec<String> {
+        let Ok(folder) = config_path(folder) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut after: Option<String> = None;
+        while let Ok(page) = self.0.list(&folder, after.as_deref(), 512) {
+            let Some(last) = page.last() else { break };
+            after = Some(last.name.clone());
+            out.extend(page.into_iter().map(|e| e.name));
+        }
+        out
+    }
+}
+
+/// A folder of the file system, for the tests.
+#[cfg(test)]
+pub struct FsDisk(pub std::path::PathBuf);
+
+#[cfg(test)]
+impl Disk for FsDisk {
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        match std::fs::read(self.0.join(path)) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let file = self.0.join(path);
+        std::fs::create_dir_all(file.parent().expect("a folder")).map_err(|e| e.to_string())?;
+        std::fs::write(file, bytes).map_err(|e| e.to_string())
+    }
+
+    fn delete(&self, path: &str) -> Result<(), String> {
+        match std::fs::remove_file(self.0.join(path)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
+    }
+
+    fn names(&self, folder: &str) -> Vec<String> {
+        std::fs::read_dir(self.0.join(folder))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect()
+    }
+}
+
+/// What a menu slot shows: the thing a click acts on, by name, so a list that changed since the
+/// menu was drawn never moves a click onto another entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Role(String),
+    Node(String),
+}
+
 pub struct State {
-    pub dir: PathBuf,
+    pub disk: Box<dyn Disk>,
+    /// Players whose file didn't parse, with why: it is left as it is, and nothing about them is
+    /// changed until it is fixed (or removed) and `/perm reload` run.
+    broken_users: HashMap<u128, String>,
     pub config: Config,
     /// Why `permissions.toml` didn't load: nothing is written until it does.
     pub broken: Option<String>,
@@ -70,22 +179,20 @@ pub fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     guard.as_mut().map(f)
 }
 
-/// Loads the state from `dir` for a server that is starting: nothing of an earlier start is kept.
-pub fn load(dir: PathBuf, messages: Messages) {
-    let (config, broken) = match read_config(&dir) {
+/// Loads the state from `disk` for a server that is starting: nothing of an earlier start is kept.
+pub fn load(disk: Box<dyn Disk>, messages: Messages) {
+    let (config, broken) = match read_config(disk.as_ref()) {
         Ok(Some(config)) => (config, None),
         Ok(None) => (Config::defaults(), None),
         Err(e) => {
-            eprintln!(
-                "[permissions] {}: {e}; no roles apply until it loads",
-                dir.join(CONFIG).display()
-            );
+            eprintln!("[permissions] {CONFIG}: {e}; no roles apply until it loads");
             (Config::default(), Some(e))
         }
     };
     let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
     *guard = Some(State {
-        dir,
+        disk,
+        broken_users: HashMap::new(),
         config,
         broken,
         messages,
@@ -98,43 +205,56 @@ pub fn load(dir: PathBuf, messages: Messages) {
     });
 }
 
-const CONFIG: &str = "permissions.toml";
-
-fn read_config(dir: &Path) -> Result<Option<Config>, String> {
-    match std::fs::read_to_string(dir.join(CONFIG)) {
-        Ok(source) => Config::parse(&source).map(Some),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
+/// The state over the calling mod's SDK data files.
+pub fn load_from_host(files: &'static dyn ConfigFiles, messages: Messages) {
+    load(Box::new(HostDisk(files)), messages);
 }
 
-/// Writes `bytes` to `path` through a temporary file, so a crash never leaves half a file.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+const CONFIG: &str = "permissions.toml";
+const AUDIT: &str = "audit.log";
+/// The size past which `audit.log` is moved to `audit-old.log`.
+const AUDIT_ROTATE: usize = 8 << 20;
+
+fn read_config(disk: &dyn Disk) -> Result<Option<Config>, String> {
+    match disk.read(CONFIG)? {
+        Some(bytes) => {
+            Config::parse(&String::from_utf8(bytes).map_err(|e| e.to_string())?).map(Some)
+        }
+        None => Ok(None),
     }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
 impl State {
-    fn user_path(&self, uuid: u128) -> PathBuf {
-        self.dir
-            .join("users")
-            .join(format!("{}.json", uuid_string(uuid)))
+    fn user_path(uuid: u128) -> String {
+        format!("users/{}.json", uuid_string(uuid))
+    }
+
+    /// Why the player's file didn't load, when it didn't: nothing of theirs is changed meanwhile.
+    pub fn user_broken(&mut self, uuid: u128) -> Option<String> {
+        self.user(uuid);
+        self.broken_users.get(&uuid).cloned()
     }
 
     /// The player's own settings, read from their file the first time (expired entries dropped).
     pub fn user(&mut self, uuid: u128) -> &mut User {
         if !self.users.contains_key(&uuid) {
-            let path = self.user_path(uuid);
-            let mut user = match std::fs::read_to_string(&path) {
-                Ok(source) => serde_json::from_str(&source).unwrap_or_else(|e| {
-                    eprintln!("[permissions] {}: {e}; read as empty", path.display());
+            let path = Self::user_path(uuid);
+            let read = self.disk.read(&path).and_then(|bytes| {
+                bytes.map_or(Ok(None), |b| {
+                    serde_json::from_slice::<User>(&b)
+                        .map(Some)
+                        .map_err(|e| e.to_string())
+                })
+            });
+            let mut user = match read {
+                Ok(user) => user.unwrap_or_default(),
+                Err(e) => {
+                    eprintln!(
+                        "[permissions] {path}: {e}; the player is read as having nothing, and nothing of theirs is changed until the file is fixed and /perm reload run"
+                    );
+                    self.broken_users.insert(uuid, e);
                     User::default()
-                }),
-                Err(_) => User::default(),
+                }
             };
             user.prune(crate::resolve::now());
             self.users.insert(uuid, user);
@@ -151,9 +271,10 @@ impl State {
     /// Reads `permissions.toml` and `messages.toml` again. A file that doesn't load changes
     /// nothing.
     pub fn reload(&mut self, messages: Messages) -> Result<(), String> {
-        let config = read_config(&self.dir)?.unwrap_or_else(Config::defaults);
+        let config = read_config(self.disk.as_ref())?.unwrap_or_else(Config::defaults);
         self.config = config;
         self.broken = None;
+        self.broken_users.clear();
         self.messages = messages;
         self.users.clear();
         Ok(())
@@ -162,31 +283,29 @@ impl State {
     /// Writes the player's file, or removes it once it says nothing.
     pub fn save_user(&mut self, uuid: u128) -> Result<(), String> {
         self.writable()?;
-        let path = self.user_path(uuid);
+        if let Some(e) = self.user_broken(uuid) {
+            return Err(format!("the player's file didn't load: {e}"));
+        }
+        let path = Self::user_path(uuid);
         let user = self.user(uuid).clone();
         if user.is_empty() {
-            return match std::fs::remove_file(&path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-                _ => Ok(()),
-            };
+            return self.disk.delete(&path);
         }
         let json = serde_json::to_vec_pretty(&user).map_err(|e| e.to_string())?;
-        write_atomic(&path, &json)
+        self.disk.write(&path, &json)
     }
 
     pub fn save_config(&self) -> Result<(), String> {
         self.writable()?;
-        write_atomic(&self.dir.join(CONFIG), self.config.write().as_bytes())
+        let written = self.config.write()?;
+        self.disk.write(CONFIG, written.as_bytes())
     }
 
     /// Writes the default roles the first time a dedicated server starts.
     pub fn write_defaults_if_missing(&self) {
-        if self.broken.is_none() && !self.dir.join(CONFIG).exists() {
+        if self.broken.is_none() && !self.disk.read(CONFIG).is_ok_and(|f| f.is_some()) {
             match self.save_config() {
-                Ok(()) => eprintln!(
-                    "[permissions] wrote the default roles to {}",
-                    self.dir.join(CONFIG).display()
-                ),
+                Ok(()) => eprintln!("[permissions] wrote the default roles to {CONFIG}"),
                 Err(e) => eprintln!("[permissions] couldn't write {CONFIG}: {e}"),
             }
         }
@@ -199,39 +318,38 @@ impl State {
         }
     }
 
-    /// Appends one change to `audit.log`.
+    /// Appends one change to `audit.log` (the files have no append: the log is read and written
+    /// again, and one past `AUDIT_ROTATE` bytes is kept as `audit-old.log` first).
     pub fn audit(&self, actor: &str, change: &str) {
         let line = format!("{} {actor}: {change}\n", timestamp(crate::resolve::now()));
-        let path = self.dir.join("audit.log");
-        let written = std::fs::create_dir_all(&self.dir).and_then(|()| {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)?
-                .write_all(line.as_bytes())
+        let written = self.disk.read(AUDIT).and_then(|old| {
+            let mut log = old.unwrap_or_default();
+            if log.len() > AUDIT_ROTATE {
+                self.disk.write("audit-old.log", &log)?;
+                log.clear();
+            }
+            log.extend_from_slice(line.as_bytes());
+            self.disk.write(AUDIT, &log)
         });
         if let Err(e) = written {
-            eprintln!("[permissions] {}: {e}", path.display());
+            eprintln!("[permissions] {AUDIT}: {e}");
         }
         eprint!("[permissions] {line}");
     }
 
     /// `audit.log`'s lines, newest first.
     pub fn audit_lines(&self) -> Vec<String> {
-        let text = std::fs::read_to_string(self.dir.join("audit.log")).unwrap_or_default();
+        let bytes = self.disk.read(AUDIT).ok().flatten().unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
         text.lines().rev().map(str::to_owned).collect()
     }
 
     /// The players with a file of their own, by UUID.
     pub fn user_files(&self) -> Vec<u128> {
-        std::fs::read_dir(self.dir.join("users"))
+        self.disk
+            .names("users")
             .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| {
-                let name = e.file_name().into_string().ok()?;
-                parse_uuid(name.strip_suffix(".json")?)
-            })
+            .filter_map(|name| parse_uuid(name.strip_suffix(".json")?))
             .collect()
     }
 
@@ -322,6 +440,7 @@ pub fn timestamp(secs: u64) -> String {
 mod tests {
     use super::*;
     use crate::model::{Grant, Membership};
+    use std::path::{Path, PathBuf};
 
     /// The tests share the one state.
     static SERIAL: Mutex<()> = Mutex::new(());
@@ -338,7 +457,7 @@ mod tests {
     fn a_player_file_round_trips_and_an_empty_one_is_removed() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = scratch("users");
-        load(dir.clone(), Messages::default());
+        load(Box::new(FsDisk(dir.clone())), Messages::default());
         let uuid = 0xabcd_u128;
         with(|s| {
             let user = s.user(uuid);
@@ -353,7 +472,7 @@ mod tests {
             s.save_config().unwrap();
         });
         // A fresh load reads it back from disk.
-        load(dir.clone(), Messages::default());
+        load(Box::new(FsDisk(dir.clone())), Messages::default());
         with(|s| {
             assert_eq!(s.find_by_name("alex"), Some(uuid));
             let user = s.user(uuid).clone();
@@ -376,7 +495,7 @@ mod tests {
         let dir = scratch("broken");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(CONFIG), "[roles.x]\nweight = \"heavy\"").unwrap();
-        load(dir.clone(), Messages::default());
+        load(Box::new(FsDisk(dir.clone())), Messages::default());
         with(|s| {
             assert!(s.broken.is_some());
             assert!(s.config.roles.is_empty());
@@ -387,6 +506,28 @@ mod tests {
                 .unwrap()
                 .contains("heavy")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_player_file_that_does_not_parse_is_never_overwritten() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = scratch("broken-user");
+        let uuid = 0x77_u128;
+        let path = dir.join(format!("users/{}.json", uuid_string(uuid)));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{\"roles\": [").unwrap();
+        load(Box::new(FsDisk(dir.clone())), Messages::default());
+        with(|s| {
+            assert!(s.user_broken(uuid).is_some());
+            s.user(uuid).prefix = Some("x".into());
+            assert!(s.save_user(uuid).is_err());
+            // /perm reload reads the file again; the fixed one loads.
+            std::fs::write(&path, "{\"roles\": []}").unwrap();
+            s.reload(Messages::default()).unwrap();
+            assert!(s.user_broken(uuid).is_none());
+        });
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"roles\": []}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

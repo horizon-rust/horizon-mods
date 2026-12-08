@@ -158,9 +158,11 @@ impl Config {
         Ok(config)
     }
 
-    pub fn write(&self) -> String {
-        let body = toml::to_string_pretty(self).unwrap_or_default();
-        format!("{HEADER}\n{body}")
+    /// The file's text; an error when the roles can't be written, so no file is replaced by a
+    /// header alone.
+    pub fn write(&self) -> Result<String, String> {
+        let body = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
+        Ok(format!("{HEADER}\n{body}"))
     }
 
     /// The four roles and the `staff` track a server starts with (phase 0's list).
@@ -376,7 +378,7 @@ mod tests {
         helper
             .meta
             .insert("smp.title".into(), MetaValue::Text("&eHelper".into()));
-        let written = config.write();
+        let written = config.write().unwrap();
         assert!(written.contains("\"-smp.eco\""), "{written}");
         assert_eq!(Config::parse(&written).unwrap(), config);
 

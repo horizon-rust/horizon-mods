@@ -127,18 +127,32 @@ pub fn resolve_bool(
     best.map(|(_, _, value)| value)
 }
 
-/// The player's weight: the highest of their roles' weights. A player given no role weighs their
-/// operator level x 10; the `default` role, which is everyone's, isn't one given to them.
+/// The player's weight: the highest of the weights of the roles given to them (their temporary
+/// ones while they last). A player given no role weighs their operator level x 10; neither the
+/// `default` role, which is everyone's, nor a role only inherited counts as given.
 pub fn weight(roles: &BTreeMap<String, Role>, user: Option<&User>, op_level: u8, now: u64) -> i64 {
-    let given = user.is_some_and(|u| {
-        u.roles
-            .iter()
-            .any(|m| m.live(now) && roles.contains_key(&m.role))
-    });
-    match held(roles, user, now).first() {
-        Some(h) if given => h.role.weight,
-        _ => i64::from(op_level) * 10,
-    }
+    user.into_iter()
+        .flat_map(|u| u.roles.iter())
+        .filter(|m| m.live(now))
+        .filter_map(|m| roles.get(&m.role))
+        .map(|r| r.weight)
+        .max()
+        .unwrap_or_else(|| i64::from(op_level) * 10)
+}
+
+/// Whether the player holds `pattern` themselves, so may give it on: a node they hold, or a
+/// wildcard they hold as that very wildcard (`*` covers `smp.*`; `smp.eco` doesn't). `by_level`
+/// is the node's operator-level default met by the player's own level, for a node name (a
+/// pattern with a `*` is never held by level).
+pub fn holds(
+    roles: &BTreeMap<String, Role>,
+    user: Option<&User>,
+    pattern: &str,
+    by_level: bool,
+    now: u64,
+) -> bool {
+    // As `answer` does for a node: roles never take away what the operator level gives.
+    resolve_bool(roles, user, pattern, now) == Some(true) || (by_level && !pattern.ends_with('*'))
 }
 
 /// The player's prefix (or suffix): their own, else the highest-weight role's that sets one.
@@ -253,6 +267,9 @@ impl Actor {
         }
     }
 }
+
+/// The longest a temporary role or node may last: 100 years.
+pub const MAX_TEMPORARY: u64 = 100 * 365 * 86_400;
 
 /// A duration as plugins write it, `1w2d3h4m5s` (any of them, in any order), in seconds.
 pub fn parse_duration(written: &str) -> Option<u64> {
@@ -470,6 +487,69 @@ mod tests {
         assert!(u.prune(NOW + 10));
         assert_eq!(u.permissions.len(), 0);
         assert_eq!(u.roles.len(), 1);
+    }
+
+    #[test]
+    fn a_weight_is_the_highest_role_given_not_one_inherited_or_everyones() {
+        let mut roles = Config::defaults().roles;
+        // A role everyone has, heavier than what a player was given.
+        roles.insert(DEFAULT_ROLE.into(), role(50, &[], &[]));
+        // Given `mod`(20), who inherits `helper`(10); an op level of 3 doesn't count with a role.
+        assert_eq!(weight(&roles, Some(&user(&["mod"], &[])), 3, NOW), 20);
+        // Given only a light role that inherits a heavy one: the weight is the given role's.
+        roles.insert("trainee".into(), role(5, &["admin"], &[]));
+        assert_eq!(weight(&roles, Some(&user(&["trainee"], &[])), 0, NOW), 5);
+        // No role given: the level x 10, whatever `default` weighs.
+        assert_eq!(weight(&roles, Some(&user(&[], &[])), 3, NOW), 30);
+        assert_eq!(weight(&roles, None, 0, NOW), 0);
+        // A role that no longer exists isn't given.
+        assert_eq!(weight(&roles, Some(&user(&["gone"], &[])), 2, NOW), 20);
+    }
+
+    #[test]
+    fn a_player_can_only_give_on_what_they_hold() {
+        let roles = Config::defaults().roles;
+        let moderator = user(&["mod"], &[]);
+        // A Mod inherits Helper's nodes and holds their own, but not `*` or the purge nodes.
+        assert!(holds(
+            &roles,
+            Some(&moderator),
+            "punishments.warn",
+            false,
+            NOW
+        ));
+        assert!(holds(
+            &roles,
+            Some(&moderator),
+            "punishments.ban",
+            false,
+            NOW
+        ));
+        assert!(!holds(&roles, Some(&moderator), "*", false, NOW));
+        assert!(!holds(&roles, Some(&moderator), "smp.*", false, NOW));
+        assert!(!holds(
+            &roles,
+            Some(&moderator),
+            "blocklog.purge",
+            false,
+            NOW
+        ));
+        // `smp.*` covers `smp.eco`, but holding `smp.eco` doesn't give `smp.*`.
+        let admin = user(&["admin"], &[]);
+        assert!(holds(&roles, Some(&admin), "smp.*", false, NOW));
+        assert!(holds(&roles, Some(&admin), "smp.eco", false, NOW));
+        assert!(!holds(&roles, Some(&admin), "*", false, NOW));
+        let one = user(&[], &["smp.eco"]);
+        assert!(holds(&roles, Some(&one), "smp.eco", false, NOW));
+        assert!(!holds(&roles, Some(&one), "smp.*", false, NOW));
+        // The owner holds `*`.
+        assert!(holds(&roles, Some(&user(&["owner"], &[])), "*", false, NOW));
+        // A roleless operator holds a node of their level, never a wildcard.
+        let op = user(&[], &[]);
+        assert!(holds(&roles, Some(&op), "punishments.kick", true, NOW));
+        assert!(!holds(&roles, Some(&op), "*", true, NOW));
+        assert!(!holds(&roles, Some(&op), "smp.*", true, NOW));
+        assert!(!holds(&roles, Some(&op), "punishments.kick", false, NOW));
     }
 
     #[test]

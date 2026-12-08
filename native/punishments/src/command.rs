@@ -375,7 +375,17 @@ pub fn punish(
         ));
     }
     let by = actor_name(host, source);
-    let until = req.millis.map(|m| now + m);
+    let mut until = req.millis.map(|m| now + m);
+    let reason = req.reason.as_deref();
+    // A ban is the engine's first: its accepted entry, written to vanilla's list, is the ban the
+    // login check enforces, so the record is made from it, and only once it is there. (The
+    // engine's own kick then goes first; the mod's screen shows at the next login.)
+    if req.kind == Kind::Ban {
+        match host.ban_player(who.uuid, &who.name, reason, &by, until) {
+            Ok(entry) => until = entry.expires,
+            Err(e) => return Err(message("failed", &[("error", &format!("{e:?}"))])),
+        }
+    }
     // The address their last login came from (`player_logged_in` keeps it).
     let address =
         store::with(|s| s.data.seen(who.uuid).and_then(|seen| seen.address.clone())).flatten();
@@ -394,18 +404,21 @@ pub fn punish(
         lifted: None,
         imported: false,
     };
-    let id = store::with(|s| s.data.add(record)).ok_or_else(|| message("not-dedicated", &[]))?;
-    let reason = req.reason.as_deref();
+    // Saved before anything else happens: a mute, warning or kick that wasn't saved isn't made.
+    let id = match store::with(|s| s.commit(|data| data.add(record))) {
+        Some(Ok(id)) => id,
+        Some(Err(e)) if req.kind == Kind::Ban => {
+            // The ban stands in vanilla's list; only its history is missing.
+            return Err(message("ban-unrecorded", &[("player", &who.name), ("error", &e)]));
+        }
+        Some(Err(e)) => return Err(message("failed", &[("error", &e)])),
+        None => return Err(message("not-dedicated", &[])),
+    };
     match req.kind {
         Kind::Ban => {
-            // The ban screen first: the ban's own kick then finds the player already leaving.
             if let Some(player) = who.online {
                 let screen = ban_screen(false, Some(id), reason, until);
                 let _ = player.disconnect(host, text::line(&screen));
-            }
-            if let Err(e) = host.ban_player(who.uuid, &who.name, reason, &by, until) {
-                store::with(|s| s.data.records.retain(|r| r.id != id));
-                return Err(message("failed", &[("error", &format!("{e:?}"))]));
             }
         }
         Kind::Kick => {
@@ -435,7 +448,6 @@ pub fn punish(
         }
         Kind::IpBan => unreachable!("address bans go through ban_ip"),
     }
-    save(host);
     let public = message(
         &format!("public-{}", req.kind.name()),
         &[
@@ -449,9 +461,12 @@ pub fn punish(
     Ok(())
 }
 
-fn save(host: &mut dyn ServerHost) {
-    if let Some(Err(e)) = store::with(|s| s.save()) {
-        say(host, "failed", &[("error", &e)]);
+/// Saves `change` to the data (staged, kept only once written); the line refusing it otherwise.
+fn commit<R>(change: impl FnOnce(&mut model::Data) -> R) -> Result<R, String> {
+    match store::with(|s| s.commit(change)) {
+        Some(Ok(out)) => Ok(out),
+        Some(Err(e)) => Err(message("failed", &[("error", &e)])),
+        None => Err(message("not-dedicated", &[])),
     }
 }
 
@@ -627,8 +642,16 @@ fn ban_ip(
         return Err(message("already-ip-banned", &[("address", &address)]));
     }
     let now = duration::now();
-    let until = millis.map(|m| now + m);
     let by = actor_name(host, source);
+    // The engine's ban first: it keeps the canonical address and kicks everyone on it, in any
+    // spelling. The record takes the address and end of the entry it wrote.
+    if let Err(e) = host.ban_ip(&address, reason.as_deref(), &by, millis.map(|m| now + m)) {
+        return Err(message("failed", &[("error", &format!("{e:?}"))]));
+    }
+    let (address, until) = match host.ip_ban_entry(&address) {
+        Some(entry) => (entry.address, entry.expires),
+        None => (address.clone(), millis.map(|m| now + m)),
+    };
     let record = Record {
         id: 0,
         kind: Kind::IpBan,
@@ -646,18 +669,13 @@ fn ban_ip(
         lifted: None,
         imported: false,
     };
-    let id = store::with(|s| s.data.add(record)).ok_or_else(|| message("not-dedicated", &[]))?;
-    let screen = ban_screen(true, Some(id), reason.as_deref(), until);
-    for player in host.players().server_players() {
-        if player.address(host).as_deref() == Some(address.as_str()) {
-            let _ = player.disconnect(host, text::line(&screen));
+    let id = match store::with(|s| s.commit(|data| data.add(record))) {
+        Some(Ok(id)) => id,
+        Some(Err(e)) => {
+            return Err(message("ban-unrecorded", &[("player", &address), ("error", &e)]));
         }
-    }
-    if let Err(e) = host.ban_ip(&address, reason.as_deref(), &by, until) {
-        store::with(|s| s.data.records.retain(|r| r.id != id));
-        return Err(message("failed", &[("error", &format!("{e:?}"))]));
-    }
-    save(host);
+        None => return Err(message("not-dedicated", &[])),
+    };
     let shown = who.as_ref().map_or(address.as_str(), |w| w.name.as_str());
     let public = message(
         "public-ip-ban",
@@ -771,11 +789,10 @@ fn unban(
         return Err(message("not-banned", &[("player", &shown)]));
     }
     let lift = lifted(host, source, rest);
-    store::with(|s| {
-        s.data
-            .lift(Kind::Ban, Target::Player(uuid), &lift, duration::now())
-    });
-    save(host);
+    // The engine's list is lifted already: a history that can't be saved is told, not hidden.
+    if let Err(e) = commit(|data| data.lift(Kind::Ban, Target::Player(uuid), &lift, duration::now())) {
+        say(host, "lift-unrecorded", &[("player", &shown), ("error", &e)]);
+    }
     let public = message("public-unban", &[("player", &shown), ("staff", &lift.by)]);
     announce(host, source, None, silent, &public);
     Ok(())
@@ -805,15 +822,16 @@ fn unban_ip(
         return Err(message("not-ip-banned", &[("address", address)]));
     }
     let lift = lifted(host, source, rest);
-    store::with(|s| {
-        s.data.lift(
+    if let Err(e) = commit(|data| {
+        data.lift(
             Kind::IpBan,
             Target::Address(address),
             &lift,
             duration::now(),
         )
-    });
-    save(host);
+    }) {
+        say(host, "lift-unrecorded", &[("player", address), ("error", &e)]);
+    }
     let public = message(
         "public-unban-ip",
         &[("player", address), ("staff", &lift.by)],
@@ -843,15 +861,13 @@ fn unmute(
         return Err(message("rank-lift", &[("player", &who.name)]));
     }
     let lift = lifted(host, source, rest);
-    let count = store::with(|s| {
-        s.data
-            .lift(Kind::Mute, Target::Player(who.uuid), &lift, duration::now())
-    })
-    .unwrap_or(0);
+    // Saved first: an unmute a restart would undo isn't made.
+    let count = commit(|data| {
+        data.lift(Kind::Mute, Target::Player(who.uuid), &lift, duration::now())
+    })?;
     if count == 0 {
         return Err(message("not-muted", &[("player", &who.name)]));
     }
-    save(host);
     if let Some(player) = who.online {
         let _ = player.tell(host, text::line(&message("you-unmuted", &[])));
     }
@@ -1149,8 +1165,7 @@ fn purge(host: &mut dyn ServerHost, words: &[String]) -> Result<(), String> {
         return Err(message("usage", &[("usage", &usage_of("punishments"))]));
     };
     let who = find(host, name).ok_or_else(|| message("unknown-player", &[("player", name)]))?;
-    let count = store::with(|s| s.data.purge(who.uuid)).unwrap_or(0);
-    save(host);
+    let count = commit(|data| data.purge(who.uuid))?;
     say(
         host,
         "purged",

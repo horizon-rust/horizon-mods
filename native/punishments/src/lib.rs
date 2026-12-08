@@ -500,6 +500,51 @@ mod tests {
     }
 
     #[test]
+    fn a_mute_or_unmute_that_cannot_be_saved_changes_nothing() {
+        let _serial = store::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = store::scratch("unsaved-mute");
+        let mut state = store::State::open(&dir, Default::default(), Default::default());
+        state.dedicated = true;
+        store::set(Some(state));
+        let mut host = FakeHost::new();
+        let mut login = mod_api::PlayerLoggedInEvent {
+            player: 7,
+            name: "Steve",
+        };
+        Mod.player_logged_in(&mut host, &mut login);
+        let console = CommandSource::Console {
+            permission: PermissionLevel::Owners,
+        };
+        let line = |root: &str, rest: &[(&str, &str)]| {
+            CommandInvocation::new(
+                vec![root.into()],
+                rest.iter().map(|(n, v)| word(n, v)).collect(),
+                DimensionKey::OVERWORLD,
+                [0.0; 3],
+            )
+        };
+        // A mute made: then the folder can't be written any more.
+        let mute = line("mute", &[("player", "Steve")]);
+        assert!(command::run(&mut host, &console, &mute));
+        assert_eq!(lets(&mut host, 7, "msg Alex hi"), [false, false]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, "").unwrap();
+        // The unmute isn't saved, so it doesn't take effect: a restart would bring the mute back.
+        assert!(command::run(&mut host, &console, &line("unmute", &[("player", "Steve")])));
+        assert_eq!(lets(&mut host, 7, "msg Alex hi"), [false, false]);
+        // Nor does a mute of someone else that isn't saved.
+        let mut login = mod_api::PlayerLoggedInEvent {
+            player: 8,
+            name: "Alex",
+        };
+        Mod.player_logged_in(&mut host, &mut login);
+        assert!(command::run(&mut host, &console, &line("mute", &[("player", "Alex")])));
+        assert_eq!(lets(&mut host, 8, "msg Steve hi"), [true, true]);
+        let _ = std::fs::remove_file(&dir);
+        store::set(None);
+    }
+
+    #[test]
     fn the_consoles_tempmute_blocks_chat_and_private_messages_after_a_restart() {
         let _serial = store::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = store::scratch("tempmute");

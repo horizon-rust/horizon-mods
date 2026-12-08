@@ -51,6 +51,14 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
     ),
     ("cap-too-long", "&cYou can {kind} for at most {max}."),
     (
+        "ban-unrecorded",
+        "&c{player} is banned, but the ban couldn't be added to the history: {error}",
+    ),
+    (
+        "lift-unrecorded",
+        "&cThe ban of {player} is lifted, but the history couldn't be saved: {error}",
+    ),
+    (
         "cap-unreadable",
         "&cYour time limit to {kind} couldn't be read, so nothing was done.",
     ),

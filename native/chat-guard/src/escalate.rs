@@ -83,10 +83,12 @@ impl Outcome {
 /// A mute through the punishments mod. Its command's answer proves nothing (a mod that handles a
 /// command it refuses answers the same, and its saved file may hold a mute it doesn't enforce),
 /// and the mod API has no way yet to ask it: a mute it took is unconfirmed, one it refused failed.
-pub fn mute_outcome(command: &Result<(), String>) -> Outcome {
+/// None: the command was never sent (no punishments mod, or a name that can't go into it), so
+/// nothing muted: failed.
+pub fn mute_outcome(command: Option<&Result<(), String>>) -> Outcome {
     match command {
-        Ok(()) => Outcome::Unconfirmed,
-        Err(_) => Outcome::Failed,
+        Some(Ok(())) => Outcome::Unconfirmed,
+        Some(Err(_)) | None => Outcome::Failed,
     }
 }
 
@@ -155,8 +157,9 @@ mod tests {
 
     #[test]
     fn a_handled_mute_is_unconfirmed_never_verified() {
-        assert_eq!(mute_outcome(&Ok(())), Outcome::Unconfirmed);
-        assert_eq!(mute_outcome(&Err("refused".into())), Outcome::Failed);
+        assert_eq!(mute_outcome(Some(&Ok(()))), Outcome::Unconfirmed);
+        assert_eq!(mute_outcome(Some(&Err("refused".into()))), Outcome::Failed);
+        assert_eq!(mute_outcome(None), Outcome::Failed, "a mute never sent");
         assert_eq!(Outcome::Unconfirmed.label("mute"), "mute unconfirmed");
         assert_eq!(Outcome::Verified.label("ban"), "ban verified");
     }

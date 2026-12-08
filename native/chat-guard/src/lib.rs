@@ -564,24 +564,28 @@ impl ChatGuard {
         }
         if let Some(until) = penalty.mute_until {
             // The engine has no mutes of its own: without the punishments mod nothing mutes.
-            if punishments {
+            let command = punishments.then(|| {
                 let line = escalate::mute_line(name, at, until, messages::punishment(category));
-                let command = escalate::run(host, &line);
-                let result = escalate::mute_outcome(&command);
-                match &command {
-                    Ok(()) => console(
-                        host,
-                        ConsoleLevel::Info,
-                        &format!(
-                            "asked the punishments mod to mute {name} ({}, hit {}); unconfirmed",
-                            reason.name(),
-                            penalty.level
-                        ),
+                escalate::run(host, &line)
+            });
+            match &command {
+                Some(Ok(())) => console(
+                    host,
+                    ConsoleLevel::Info,
+                    &format!(
+                        "asked the punishments mod to mute {name} ({}, hit {}); unconfirmed",
+                        reason.name(),
+                        penalty.level
                     ),
-                    Err(error) => failed(host, "mute", error),
+                ),
+                Some(Err(error)) => failed(host, "mute", error),
+                None if escalate::plain_name(name) => {
+                    failed(host, "mute", "skipped: no punishments mod takes /tempmute");
                 }
-                outcome(host, result.label("mute"));
+                None => failed(host, "mute", "skipped: the name can't go into a command"),
             }
+            let result = escalate::mute_outcome(command.as_ref());
+            outcome(host, result.label("mute"));
             // Never confirmed: the player keeps the refusal notice, and their hits keep counting
             // as if unmuted, so a mute that didn't hold is asked for again.
             self.with(|g| {
@@ -590,7 +594,8 @@ impl ChatGuard {
                     Category::Spam => g.state.settings.punish.spam.window_minutes,
                     Category::Ads => g.state.settings.punish.ads.window_minutes,
                 };
-                g.levels.not_muted(player, category, window, at);
+                let handled = result == Outcome::Unconfirmed;
+                g.levels.after_mute(player, category, handled, window, at);
             });
         }
         if penalty.kick {
@@ -599,7 +604,8 @@ impl ChatGuard {
                 .unwrap_or(false)
             {
                 done(host, "kicked");
-                outcome(host, Outcome::Verified.label("kick"));
+                // The server took the disconnect; nothing checks it after, so it isn't "verified".
+                outcome(host, "kicked".to_owned());
                 return None;
             }
             failed(host, "kick", "the server refused it");

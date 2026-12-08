@@ -177,6 +177,28 @@ impl Levels {
         }
     }
 
+    /// After a mute `strike` gave was asked for. Either way the player isn't taken as muted, so a
+    /// mute that didn't hold is asked for again at the next hit. A `handled` request (one the
+    /// punishments mod took) keeps the window from the requested mute's end, as `strike` set it:
+    /// a mute that held kept the player from chatting, and that time doesn't count. One that
+    /// failed runs the window from `now`.
+    pub fn after_mute(
+        &mut self,
+        player: u128,
+        category: Category,
+        handled: bool,
+        window_minutes: u32,
+        now: i64,
+    ) {
+        if handled {
+            if let Some(level) = self.0.get_mut(&(player, category)) {
+                level.muted_until = 0;
+            }
+        } else {
+            self.not_muted(player, category, window_minutes, now);
+        }
+    }
+
     /// Forgets a player's levels, as when an operator lifts their mute.
     pub fn forget(&mut self, player: u128) {
         self.0.retain(|(who, _), _| *who != player);
@@ -240,6 +262,33 @@ mod tests {
         assert!(
             words(&mut levels, 3, second + 8 * MINUTE)
                 .ban_until
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_handled_mute_keeps_its_window_and_is_asked_for_again() {
+        let mut levels = Levels::default();
+        words(&mut levels, 4, NOW);
+        let second = NOW + MINUTE;
+        let until = words(&mut levels, 4, second).mute_until.expect("the mute");
+        levels.after_mute(4, Category::Words, true, 10, second);
+        assert!(!levels.muted(4, second + MINUTE), "an unconfirmed mute is no mute");
+        // 8 minutes after the requested mute ended is still within the window: the ban.
+        assert!(
+            words(&mut levels, 4, until + 8 * MINUTE)
+                .ban_until
+                .is_some()
+        );
+        // A ladder with no ban asks for the mute again at the next hit.
+        let no_ban = Ladder { ban: 0, ..Ladder::WORDS };
+        levels.strike(5, Category::Words, &no_ban, NOW);
+        assert!(levels.strike(5, Category::Words, &no_ban, second).mute_until.is_some());
+        levels.after_mute(5, Category::Words, true, 10, second);
+        assert!(
+            levels
+                .strike(5, Category::Words, &no_ban, second + MINUTE)
+                .mute_until
                 .is_some()
         );
     }

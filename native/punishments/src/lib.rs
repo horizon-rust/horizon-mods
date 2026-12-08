@@ -149,6 +149,7 @@ fn import_from(file: &std::path::Path, bans: &[mod_api::BanEntry], now: i64) -> 
             (read.mutes, complete)
         }
     };
+    let permanent = bans.iter().filter(|b| b.expires.is_none()).count();
     let bans = if needs_bans {
         model::import_bans(bans, now)
     } else {
@@ -176,6 +177,13 @@ fn import_from(file: &std::path::Path, bans: &[mod_api::BanEntry], now: i64) -> 
             return None;
         }
     };
+    if needs_bans {
+        log::info!(
+            "[punishments] {permanent} permanent ban(s) and every address ban of the ban lists stay \
+             in force, listed and liftable, but get no record or ID; bans that already ended \
+             aren't imported"
+        );
+    }
     if complete && file.exists() {
         archive(file);
     }

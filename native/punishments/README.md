@@ -129,6 +129,10 @@ engine's startup warning about it stops. A file that doesn't read, or a mute in 
 leaves the file in place: fix it and restart, and it is imported then. Each old mute is imported once, however many
 starts see it.
 
+Only those get a record and an ID. Permanent player bans and every address ban (timed ones included) already in the
+ban lists stay in force, show in the ban lists and can be lifted, but have no history record or ID; bans that had
+already ended aren't imported. The log says so at the import. Vanilla's ban lists stay what is enforced.
+
 ## Licence
 
 LGPL-3.0-or-later (`LICENSE`, with the GPL-3.0 it builds on in `COPYING`): it carries code ported from the Horizon

@@ -6,7 +6,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
-use mod_api::{ConfigFileError, ConfigFiles, ConfigPath, NodeDefault, PermissionValueType};
+use mod_api::{
+    ConfigFileError, ConfigFiles, ConfigPath, NodeDefault, PermissionError, PermissionNode,
+    PermissionValue, PermissionValueType,
+};
 
 use crate::messages::Messages;
 use crate::model::{Config, User, parse_uuid, uuid_string};
@@ -185,7 +188,9 @@ pub fn load(disk: Box<dyn Disk>, messages: Messages) {
         Ok(Some(config)) => (config, None),
         Ok(None) => (Config::defaults(), None),
         Err(e) => {
-            eprintln!("[permissions] {CONFIG}: {e}; no roles apply until it loads");
+            eprintln!(
+                "[permissions] {CONFIG}: {e}; every permission query fails until it loads"
+            );
             (Config::default(), Some(e))
         }
     };
@@ -203,6 +208,31 @@ pub fn load(disk: Box<dyn Disk>, messages: Messages) {
         menus: HashMap::new(),
         ticks: 0,
     });
+}
+
+/// The handler's answer for the player `uuid` and `node`, from the loaded state. A policy that
+/// can't be read (`permissions.toml` or the player's own file didn't load, or the state isn't
+/// there) fails the query: what is left of it would answer without a negation or a role it
+/// holds, and the operator levels alone would grant what the policy may take away.
+pub fn answer(
+    uuid: u128,
+    node: &PermissionNode,
+    default: &NodeDefault,
+    op_level: u8,
+    now: u64,
+) -> Result<PermissionValue, PermissionError> {
+    with(|s| {
+        s.asked = true;
+        s.seen
+            .entry((node.name.clone(), node.value_type))
+            .or_insert_with(|| default.clone());
+        if s.broken.is_some() || s.user_broken(uuid).is_some() {
+            return Err(PermissionError::HandlerFailed);
+        }
+        let (config, user) = s.view(uuid);
+        crate::resolve::answer(&config.roles, Some(user), node, default, op_level, now)
+    })
+    .unwrap_or(Err(PermissionError::HandlerFailed))
 }
 
 /// The state over the calling mod's SDK data files.
@@ -250,7 +280,7 @@ impl State {
                 Ok(user) => user.unwrap_or_default(),
                 Err(e) => {
                     eprintln!(
-                        "[permissions] {path}: {e}; the player is read as having nothing, and nothing of theirs is changed until the file is fixed and /perm reload run"
+                        "[permissions] {path}: {e}; the player's permission queries fail, and nothing of theirs is changed, until the file is fixed and /perm reload run"
                     );
                     self.broken_users.insert(uuid, e);
                     User::default()
@@ -528,6 +558,40 @@ mod tests {
             assert!(s.user_broken(uuid).is_none());
         });
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"roles\": []}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_policy_that_did_not_load_fails_the_query_instead_of_answering() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let node = PermissionNode::new("smp.eco", PermissionValueType::Boolean);
+        let everyone = NodeDefault::Level(mod_api::PermissionLevel::from_level(0));
+        // A broken permissions.toml: the defaults and operator levels don't answer for it.
+        let dir = scratch("broken-answer");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(CONFIG), "[roles.x]\nweight = \"heavy\"").unwrap();
+        load(Box::new(FsDisk(dir.clone())), Messages::default());
+        assert_eq!(
+            answer(1, &node, &everyone, 4, 0),
+            Err(PermissionError::HandlerFailed)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        // A player's broken file, which may hold the negation that takes `smp.eco` away.
+        let dir = scratch("broken-user-answer");
+        let uuid = 0x99_u128;
+        let path = dir.join(format!("users/{}.json", uuid_string(uuid)));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{\"permissions\": [\"-smp.eco\"").unwrap();
+        load(Box::new(FsDisk(dir.clone())), Messages::default());
+        assert_eq!(
+            answer(uuid, &node, &everyone, 0, 0),
+            Err(PermissionError::HandlerFailed)
+        );
+        // Another player still answers.
+        assert_eq!(
+            answer(2, &node, &everyone, 0, 0),
+            Ok(PermissionValue::Boolean(true))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

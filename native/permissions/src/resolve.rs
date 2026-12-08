@@ -248,18 +248,19 @@ pub fn answer(
         | PermissionValueType::Text)
             if node.name == PREFIX || node.name == SUFFIX =>
         {
+            // A value that is set but can't be the node's type is refused: the default is for
+            // a value that isn't set.
             match affix(roles, user, node.name == SUFFIX, now) {
-                Some(written) => {
-                    typed(&MetaValue::Text(written.to_owned()), ty).map_or_else(fallback, Ok)
-                }
+                Some(written) => typed(&MetaValue::Text(written.to_owned()), ty)
+                    .ok_or(PermissionError::WrongType),
                 None => fallback(),
             }
         }
         ty @ (PermissionValueType::Integer
         | PermissionValueType::String
         | PermissionValueType::Text) => {
-            match meta(roles, user, &node.name, now).and_then(|v| typed(v, ty)) {
-                Some(value) => Ok(value),
+            match meta(roles, user, &node.name, now) {
+                Some(value) => typed(value, ty).ok_or(PermissionError::WrongType),
                 None => fallback(),
             }
         }
@@ -624,6 +625,35 @@ mod tests {
         let int = PermissionNode::new("smp.homes", PermissionValueType::Integer);
         assert_eq!(
             answer(&roles, Some(&owner), &int, &level(0), 4, NOW),
+            Err(PermissionError::WrongType)
+        );
+    }
+
+    #[test]
+    fn a_configured_value_that_does_not_convert_is_refused_not_defaulted() {
+        let mut roles = Config::defaults().roles;
+        roles
+            .get_mut("helper")
+            .unwrap()
+            .meta
+            .insert("punishments.max-mute".into(), MetaValue::Text("an hour".into()));
+        let int = PermissionNode::new("punishments.max-mute", PermissionValueType::Integer);
+        let unset = NodeDefault::Value(PermissionValue::Integer(-1));
+        // A damaged cap would otherwise read as the default: no cap at all.
+        assert_eq!(
+            answer(&roles, Some(&user(&["helper"], &[])), &int, &unset, 0, NOW),
+            Err(PermissionError::WrongType)
+        );
+        // Nothing set: the default.
+        assert_eq!(
+            answer(&roles, Some(&user(&[], &[])), &int, &unset, 0, NOW),
+            Ok(PermissionValue::Integer(-1))
+        );
+        // A prefix asked as an integer.
+        let prefix = PermissionNode::new(PREFIX, PermissionValueType::Integer);
+        let zero = NodeDefault::Value(PermissionValue::Integer(0));
+        assert_eq!(
+            answer(&roles, Some(&user(&["helper"], &[])), &prefix, &zero, 0, NOW),
             Err(PermissionError::WrongType)
         );
     }

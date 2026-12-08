@@ -35,6 +35,10 @@ Without that line the mod keeps its roles but the server's built-in handler answ
   tree and Tab name again at that moment.
 - A role named `default`, when you make one, is everyone's without being given (as LuckPerms' `default` group).
 - No contexts (per world or per server): every node applies everywhere.
+- A policy that doesn't load answers no query: while `permissions.toml` doesn't parse, every permission query fails
+  (the engine refuses what it gates, never grants), and while a player's own file doesn't parse, that player's
+  queries fail. A value that is set but isn't of the node's type fails its query too; a node's default applies only
+  when nothing sets it. Fix the file and run `/perm reload` from the console.
 
 ## Rank protection
 

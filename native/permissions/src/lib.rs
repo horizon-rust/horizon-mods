@@ -56,23 +56,13 @@ impl Hooks for Mod {
             return None;
         }
         let op_level = host.operator_level(event.uuid).unwrap_or(0);
-        let now = resolve::now();
-        let answer = store::with(|s| {
-            s.asked = true;
-            s.seen
-                .entry((event.node.name.clone(), event.node.value_type))
-                .or_insert_with(|| event.default.clone());
-            let (config, user) = s.view(event.uuid);
-            resolve::answer(
-                &config.roles,
-                Some(user),
-                event.node,
-                event.default,
-                op_level,
-                now,
-            )
-        });
-        Some(answer.unwrap_or(Err(PermissionError::NotInitialized)))
+        Some(store::answer(
+            event.uuid,
+            event.node,
+            event.default,
+            op_level,
+            resolve::now(),
+        ))
     }
 
     fn register_node_commands(

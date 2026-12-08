@@ -112,13 +112,16 @@ Holders of `punishments.notify` hear it with the ID instead, and also hear silen
 - `horizon-mod-data/punishments/punishments.json`: every punishment, the next ID, and each player's last name and
   address (for `/ban-ip <player>` and offline lookups). A file fails to load when it isn't valid JSON or when a
   ban or mute in it that wasn't lifted names no readable player (or address, for an address ban). A file that fails to
-  load is never written over: a copy is kept
-  beside it as `punishments.json.broken-<n>`, it is logged, and until it is fixed and the server restarted no
+  load is never written over: a copy is kept beside it as `punishments.json.broken-<n>` (one per distinct content,
+  at most 16: past that no new copy is made, the file itself is still left as it is, and the log says so; remove
+  copies you no longer need to make room), it is logged, and until it is fixed and the server restarted no
   mute or warning is made or lifted, and `/history`, `/punish` and purges are refused (the actor is told why, and
   holders of `punishments.notify` are warned when they join and when someone tries). Kicks, bans, address bans and
   their lifting still reach the engine, so staff can act; they aren't recorded in the history, and the actor is told
-  so. The same holds for a kick or ban whose record can't be written. Meanwhile the mutes of `punishments.json.last-good`, the copy made at the last start the file
-  loaded, are enforced; changes made since that start are missing from it. With no such copy, mutes aren't enforced.
+  so. The same holds for a kick or ban whose record can't be written. Meanwhile the mutes of
+  `punishments.json.last-good`, the copy made at the last start the file loaded, are enforced; changes made since that
+  start are missing from it. With no such copy, mutes aren't enforced. To recover, fix `punishments.json` by hand (or
+  replace it with `punishments.json.last-good` or a `broken-<n>` copy you repaired) and restart.
 - `config/punishments/punishments.toml`: the settings and templates.
 - `config/punishments/messages.toml`: any line, by key, overrides the English default (see `src/messages.rs`).
 

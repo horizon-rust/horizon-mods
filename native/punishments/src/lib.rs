@@ -81,40 +81,136 @@ fn read_messages(host: &dyn ServerHost) -> messages::Messages {
     }
 }
 
-/// The first start's import: the engine's old mutes and the temporary bans still running (the
-/// old `/tempban`'s; vanilla's own commands make none). Once, then remembered in the data file.
+/// The import of the engine's former data: the old mutes and the temporary bans still running (the
+/// old `/tempban`'s; vanilla's own commands make none).
 fn import(host: &mut dyn ServerHost) {
-    if store::with(|s| s.data.imported || s.broken.is_some()) != Some(false) {
-        return;
-    }
-    let now = duration::now();
     let file = host.instance_dir().join(OLD_MUTES);
-    let mutes = match std::fs::read_to_string(&file) {
-        Ok(json) => model::import_mutes(&json, now).unwrap_or_else(|e| {
-            log::error!("[punishments] {}: {e}; no mutes imported", file.display());
-            Vec::new()
-        }),
-        Err(_) => Vec::new(),
+    let bans = host.bans();
+    if let Some(line) = import_from(&file, &bans, duration::now()) {
+        log::info!("[punishments] {line}");
+    }
+}
+
+/// What reading the old mutes file found.
+enum OldFile {
+    /// No file: nothing to import.
+    Missing,
+    Read(model::OldMutes),
+    /// The file is there but couldn't be read or isn't the engine's.
+    Failed(String),
+}
+
+/// The import from the old mutes file `file` and the ban list `bans`; the line saying what it did.
+///
+/// The bans are imported once. The mutes are imported whenever the file is there, each once
+/// (`Data::add_imported_mutes`), and the file is moved to `<file>.imported` only after an import
+/// that read every row that may still run was saved: a file that didn't read, or a row that
+/// didn't, leaves it in place, to be repaired and taken up at the next start, and a move that
+/// failed is tried again then. Nothing is kept that wasn't saved.
+fn import_from(file: &std::path::Path, bans: &[mod_api::BanEntry], now: i64) -> Option<String> {
+    let needs_bans = store::with(|s| s.broken.is_none() && !s.data.bans_imported)?;
+    if store::with(|s| s.broken.is_some()) != Some(false) {
+        return None;
+    }
+    let old = match std::fs::read_to_string(file) {
+        Ok(json) => match model::import_mutes(&json, now) {
+            Ok(read) => OldFile::Read(read),
+            Err(e) => OldFile::Failed(e),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => OldFile::Missing,
+        Err(e) => OldFile::Failed(e.to_string()),
     };
-    let bans = model::import_bans(&host.bans(), now);
-    let (m, b) = (mutes.len(), bans.len());
+    if matches!(old, OldFile::Missing) && !needs_bans {
+        return None;
+    }
+    let shown = file.display();
+    let (mutes, complete) = match old {
+        OldFile::Missing => (Vec::new(), true),
+        OldFile::Failed(e) => {
+            log::error!(
+                "[punishments] {shown}: {e}; no mutes imported. The file is left in place: fix it \
+                 and restart, and its mutes are imported then"
+            );
+            (Vec::new(), false)
+        }
+        OldFile::Read(read) => {
+            for row in &read.skipped {
+                log::error!("[punishments] {shown}: {row}; not imported");
+            }
+            if !read.skipped.is_empty() {
+                log::error!(
+                    "[punishments] {shown}: {} mute(s) that may still run couldn't be read; the file \
+                     is left in place: fix them and restart, and they are imported then (the others \
+                     are imported now, each once)",
+                    read.skipped.len()
+                );
+            }
+            let complete = read.skipped.is_empty();
+            (read.mutes, complete)
+        }
+    };
+    let bans = if needs_bans {
+        model::import_bans(bans, now)
+    } else {
+        Vec::new()
+    };
+    let committed = store::with(|s| {
+        s.commit(|data| {
+            let m = data.add_imported_mutes(mutes);
+            let b = bans.len();
+            for record in bans {
+                data.add(record);
+            }
+            data.bans_imported = true;
+            data.mutes_imported = complete;
+            (m, b)
+        })
+    })?;
+    let (m, b) = match committed {
+        Ok(counts) => counts,
+        Err(e) => {
+            log::error!(
+                "[punishments] couldn't save the import ({e}); nothing was imported, and it is tried \
+                 again at the next start"
+            );
+            return None;
+        }
+    };
+    if complete && file.exists() {
+        archive(file);
+    }
     let line = store::with(|s| {
-        for record in mutes.into_iter().chain(bans) {
-            s.data.add(record);
-        }
-        s.data.imported = true;
-        if let Err(e) = s.save() {
-            log::error!("[punishments] couldn't save the import: {e}");
-        }
         s.say(
             "imported",
             &[("mutes", &m.to_string()), ("bans", &b.to_string())],
         )
     });
-    if m + b > 0
-        && let Some(line) = line
-    {
-        log::info!("[punishments] {line}");
+    line.filter(|_| m + b > 0)
+}
+
+/// Moves the imported old mutes file to `<file>.imported` (`.imported-2`... when taken), so the
+/// engine stops warning about it and it is read no more.
+fn archive(file: &std::path::Path) {
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let target = (1..1000).map(|n| {
+        let suffix = if n == 1 { String::new() } else { format!("-{n}") };
+        file.with_file_name(format!("{name}.imported{suffix}"))
+    });
+    let Some(target) = target.into_iter().find(|t| !t.exists()) else {
+        log::error!("[punishments] {}: no free name to move it to", file.display());
+        return;
+    };
+    match std::fs::rename(file, &target) {
+        Ok(()) => log::info!(
+            "[punishments] {} imported and moved to {}",
+            file.display(),
+            target.display()
+        ),
+        Err(e) => log::error!(
+            "[punishments] {} was imported but couldn't be moved ({e}); it is tried again at the \
+             next start, and imports nothing twice",
+            file.display()
+        ),
     }
 }
 
@@ -329,8 +425,83 @@ mod tests {
         ]
     }
 
+    /// A started state over a fresh scratch folder, with the old mutes file `old` beside it.
+    fn started(name: &str, old: Option<&str>) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = store::scratch(name);
+        let data = dir.join("data");
+        let mut state = store::State::open(&data, Default::default(), Default::default());
+        state.dedicated = true;
+        store::set(Some(state));
+        let file = dir.join(OLD_MUTES);
+        if let Some(old) = old {
+            std::fs::write(&file, old).unwrap();
+        }
+        (data, file)
+    }
+
+    fn muted(uuid: u128, now: i64) -> bool {
+        store::with(|s| s.data.mute(uuid, now).is_some()) == Some(true)
+    }
+
+    const ANN: &str = r#"{"uuid":"00000000-0000-0000-0000-000000000007","name":"Ann","until":null}"#;
+
+    #[test]
+    fn a_mutes_file_that_does_not_parse_is_imported_once_it_is_repaired() {
+        let _serial = store::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (data, file) = started("import-broken", Some(r#"{"mutes":[ {"uuid": "#));
+        import_from(&file, &[], 1_000);
+        assert!(file.exists(), "a file that didn't import stays where it is");
+        assert!(!muted(7, 1_000));
+        // Repaired, and the server started again.
+        std::fs::write(&file, format!(r#"{{"mutes":[{ANN}]}}"#)).unwrap();
+        store::set(Some(store::State::open(&data, Default::default(), Default::default())));
+        import_from(&file, &[], 1_000);
+        assert!(muted(7, 1_000), "the repaired file's mute holds");
+        store::set(None);
+    }
+
+    #[test]
+    fn a_row_that_cannot_be_read_keeps_the_file_and_the_import_open() {
+        let _serial = store::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let bad = r#"{"uuid":"not-a-uuid","name":"Bob","until":null}"#;
+        let (data, file) = started("import-row", Some(&format!(r#"{{"mutes":[{ANN},{bad}]}}"#)));
+        import_from(&file, &[], 1_000);
+        assert!(muted(7, 1_000), "the readable row is imported");
+        assert!(file.exists(), "the skipped row is still in the file");
+        // Bob's row repaired: the next start imports it, and Ann only once.
+        let good = r#"{"uuid":"00000000-0000-0000-0000-000000000008","name":"Bob","until":null}"#;
+        std::fs::write(&file, format!(r#"{{"mutes":[{ANN},{good}]}}"#)).unwrap();
+        store::set(Some(store::State::open(&data, Default::default(), Default::default())));
+        import_from(&file, &[], 1_000);
+        assert!(muted(8, 1_000));
+        let anns = store::with(|s| s.data.records.iter().filter(|r| r.uuid == Some(7)).count());
+        assert_eq!(anns, Some(1), "a retry adds no second record");
+        assert!(!file.exists(), "a complete import moves the file away");
+        store::set(None);
+    }
+
+    #[test]
+    fn an_import_that_cannot_be_saved_changes_nothing() {
+        let _serial = store::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = store::scratch("import-unsaved");
+        let data = dir.join("data");
+        let mut state = store::State::open(&data, Default::default(), Default::default());
+        state.dedicated = true;
+        store::set(Some(state));
+        // Once loaded, the data folder's place is taken by a file: nothing can be saved there.
+        std::fs::write(&data, "").unwrap();
+        let file = dir.join(OLD_MUTES);
+        std::fs::write(&file, format!(r#"{{"mutes":[{ANN}]}}"#)).unwrap();
+        import_from(&file, &[], 1_000);
+        assert!(!muted(7, 1_000), "nothing holds that a restart would lose");
+        assert!(file.exists());
+        assert_eq!(store::with(|s| s.data.records.len()), Some(0));
+        store::set(None);
+    }
+
     #[test]
     fn the_consoles_tempmute_blocks_chat_and_private_messages_after_a_restart() {
+        let _serial = store::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = store::scratch("tempmute");
         let mut state = store::State::open(&dir, Default::default(), Default::default());
         state.dedicated = true;

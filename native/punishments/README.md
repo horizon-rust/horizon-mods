@@ -114,9 +114,12 @@ Holders of `punishments.notify` hear it with the ID instead, and also hear silen
 
 ## Moving from the engine's mutes and `/tempban`
 
-At the first start the mod imports the mutes still running from `chat-filter-mutes.json` and the temporary bans still
-running from `banned-players.json` (the old `/tempban`'s), each with an ID. The files are left as they are; the
-engine's startup warning about them stops once the mod is installed.
+At the first start the mod imports the temporary bans still running from `banned-players.json` (the old `/tempban`'s),
+each with an ID, and at each start while `chat-filter-mutes.json` is there, the mutes in it still running. Once every
+mute that may still run was read and the import saved, the file is moved to `chat-filter-mutes.json.imported` and the
+engine's startup warning about it stops. A file that doesn't read, or a mute in it that doesn't, is told in the log and
+leaves the file in place: fix it and restart, and it is imported then. Each old mute is imported once, however many
+starts see it.
 
 ## Licence
 

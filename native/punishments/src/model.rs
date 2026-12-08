@@ -90,9 +90,14 @@ pub struct Data {
     pub next_id: u64,
     #[serde(default)]
     pub records: Vec<Record>,
-    /// Whether the first start's import ran.
+    /// Whether the running temporary bans of the ban list were imported (once). A file from
+    /// before the mutes had their own mark names it `imported`.
+    #[serde(default, alias = "imported")]
+    pub bans_imported: bool,
+    /// Whether the old mutes file was imported in full and moved away. The import runs while the
+    /// file is there, so a repaired file or an interrupted move is taken up at the next start.
     #[serde(default)]
-    pub imported: bool,
+    pub mutes_imported: bool,
     /// Each player's last name and address, by UUID (hex), for offline lookups and `/ban-ip`.
     #[serde(default)]
     pub players: BTreeMap<String, Seen>,
@@ -173,6 +178,23 @@ impl Data {
         let id = record.id;
         self.records.push(record);
         id
+    }
+
+    /// Adds the imported mutes not already here; how many. An imported mute is known by its
+    /// player and end (an old mute's identity), whatever became of it since (lifted, ended or
+    /// still running), so a retried import never adds one twice.
+    pub fn add_imported_mutes(&mut self, mutes: Vec<Record>) -> usize {
+        let mut added = 0;
+        for record in mutes {
+            let known = self.records.iter().any(|r| {
+                r.imported && r.kind == Kind::Mute && r.uuid == record.uuid && r.until == record.until
+            });
+            if !known {
+                self.add(record);
+                added += 1;
+            }
+        }
+        added
     }
 
     /// The newest record of `kind` that still holds for this player.
@@ -371,13 +393,8 @@ pub fn first_protected(actor: i64, targets: &[(String, Option<i64>)]) -> Option<
         .map(|(name, _)| name.as_str())
 }
 
-/// `chat-filter-mutes.json`, as the engine's mutes wrote it before they moved here.
-#[derive(Deserialize)]
-struct OldMutes {
-    #[serde(default)]
-    mutes: Vec<OldMute>,
-}
-
+/// One mute of `chat-filter-mutes.json` (`{"mutes": [...]}`), as the engine's mutes wrote it
+/// before they moved here.
 #[derive(Deserialize)]
 struct OldMute {
     uuid: String,
@@ -389,32 +406,70 @@ struct OldMute {
     reason: Option<String>,
 }
 
-/// The mutes of an old `chat-filter-mutes.json` still running at `now`, as records (IDs given by
-/// `Data::add`).
-pub fn import_mutes(json: &str, now: i64) -> Result<Vec<Record>, String> {
-    let old: OldMutes = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    Ok(old
-        .mutes
-        .into_iter()
-        .filter(|m| m.until.is_none_or(|end| end > now))
-        .filter_map(|m| {
-            Some(Record {
-                id: 0,
-                kind: Kind::Mute,
-                uuid: Some(parse_uuid(&m.uuid)?),
-                name: m.name,
-                address: None,
-                reason: m.reason,
-                by: m.by.unwrap_or_else(|| "Server".to_owned()),
-                created: now,
-                until: m.until,
-                template: None,
-                silent: false,
-                lifted: None,
-                imported: true,
-            })
-        })
-        .collect())
+/// What an old `chat-filter-mutes.json` holds: the mutes still running, as records (IDs given by
+/// `Data::add`), and the rows of mutes that may still run but couldn't be read, each with why.
+#[derive(Debug, Default)]
+pub struct OldMutes {
+    pub mutes: Vec<Record>,
+    pub skipped: Vec<String>,
+}
+
+/// Whether a row of the old file may still hold a mute at `now`, read as the engine's warning
+/// reads it: no end, an end that isn't a number, or an end not yet reached.
+fn may_run(row: &serde_json::Value, now: i64) -> bool {
+    match row.get("until") {
+        None | Some(serde_json::Value::Null) => true,
+        Some(until) => until.as_i64().is_none_or(|end| end > now),
+    }
+}
+
+/// The mutes of an old `chat-filter-mutes.json` still running at `now`. A file that isn't the
+/// engine's (not JSON, or no `mutes` list) is an error; each row that may still run and can't be
+/// read is skipped and told, and ended rows are left out.
+pub fn import_mutes(json: &str, now: i64) -> Result<OldMutes, String> {
+    let file: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let rows = file
+        .get("mutes")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("no \"mutes\" list")?;
+    let mut out = OldMutes::default();
+    for (i, row) in rows.iter().enumerate() {
+        if !may_run(row, now) {
+            continue;
+        }
+        let mute = match OldMute::deserialize(row) {
+            Ok(mute) => mute,
+            Err(e) => {
+                out.skipped.push(format!("row {}: {e}", i + 1));
+                continue;
+            }
+        };
+        let Some(uuid) = parse_uuid(&mute.uuid) else {
+            out.skipped.push(format!(
+                "row {} ({}): \"{}\" is not a UUID",
+                i + 1,
+                mute.name,
+                mute.uuid
+            ));
+            continue;
+        };
+        out.mutes.push(Record {
+            id: 0,
+            kind: Kind::Mute,
+            uuid: Some(uuid),
+            name: mute.name,
+            address: None,
+            reason: mute.reason,
+            by: mute.by.unwrap_or_else(|| "Server".to_owned()),
+            created: now,
+            until: mute.until,
+            template: None,
+            silent: false,
+            lifted: None,
+            imported: true,
+        });
+    }
+    Ok(out)
 }
 
 /// The temporary bans of the ban list still running at `now` (the old `/tempban`'s), as records.
@@ -609,7 +664,7 @@ mod tests {
             {"uuid":"00000000-0000-0000-0000-000000000008","name":"Bob","until":2000,"by":"Op","reason":"caps"},
             {"uuid":"00000000-0000-0000-0000-000000000009","name":"Cid","until":500}
         ]}"#;
-        let mutes = import_mutes(json, 1_000).unwrap();
+        let mutes = import_mutes(json, 1_000).unwrap().mutes;
         let named: Vec<(&str, Option<i64>, &str)> = mutes
             .iter()
             .map(|m| (m.name.as_str(), m.until, m.by.as_str()))
@@ -622,6 +677,17 @@ mod tests {
         assert_eq!(mutes[1].uuid, Some(8));
         assert_eq!(mutes[1].reason.as_deref(), Some("caps"));
         assert!(import_mutes("not json", 0).is_err());
+        assert!(import_mutes("{}", 0).is_err(), "no mutes list");
+        // A row that may still run and can't be read is told; an ended one is left out.
+        let rows = r#"{"mutes":[
+            {"uuid":"x","name":"Odd","until":null},
+            {"name":"NoId","until":5000},
+            {"uuid":"x","name":"Old","until":10}
+        ]}"#;
+        let read = import_mutes(rows, 1_000).unwrap();
+        assert!(read.mutes.is_empty());
+        assert_eq!(read.skipped.len(), 2, "{:?}", read.skipped);
+        assert!(read.skipped[0].contains("Odd"));
 
         let ban = |uuid, expires| {
             mod_api::BanEntry::new(uuid, "P".into(), 10, "Op".into(), expires, Some("x".into()))

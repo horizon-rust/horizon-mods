@@ -83,11 +83,27 @@ impl State {
 
     /// Writes the data file.
     pub fn save(&self) -> Result<(), String> {
+        self.write(&self.data)
+    }
+
+    /// Writes `data` as the data file, for a change staged on a copy: it is kept only once it is
+    /// on disk.
+    pub fn write(&self, data: &Data) -> Result<(), String> {
         if let Some(e) = &self.broken {
             return Err(format!("{FILE} didn't load ({e})"));
         }
-        let text = serde_json::to_string_pretty(&self.data).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
         write_atomic(&self.dir.join(FILE), text.as_bytes())
+    }
+
+    /// Stages `change` on a copy of the data, writes it, and keeps it only when it was written:
+    /// what a restart would read back is what holds.
+    pub fn commit<R>(&mut self, change: impl FnOnce(&mut Data) -> R) -> Result<R, String> {
+        let mut staged = self.data.clone();
+        let out = change(&mut staged);
+        self.write(&staged)?;
+        self.data = staged;
+        Ok(out)
     }
 
     pub fn say(&self, key: &str, args: &[(&str, &str)]) -> String {
@@ -133,6 +149,10 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
+
+/// The tests share the one state.
+#[cfg(test)]
+pub static SERIAL: Mutex<()> = Mutex::new(());
 
 /// A fresh folder for a test.
 #[cfg(test)]

@@ -2963,6 +2963,16 @@ pub(crate) fn tick(game: &mut Game<'_>) {
             smp.standing.insert(b.uuid, b.at);
         }
     }
+    // A player who left with a `/sell` menu open: its items are settled (mailed, as they can't be given).
+    let gone: Vec<u128> = LEFT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|l| l.0)
+        .collect();
+    for uuid in gone {
+        sell::closed(game, smp, uuid);
+    }
     note_leavers(smp);
     note_spawns(smp);
     // `/vanish`, once a second: the game told who is hidden (after a

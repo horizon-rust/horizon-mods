@@ -434,3 +434,10 @@ exports a standalone dedicated-server engine into `./smp-engine` (point `[engine
 prebuilt game of the commit `horizon-mod.toml` pins. It reads and changes no instance; `--instance` is the other
 route, for a client instance's build, and the two flags can't be combined. When to deploy it on the official
 server is the owners' decision.
+
+## Changes
+
+### 0.37.0
+
+- `/sell` opens a chest menu to put items in; what the market buys is sold when it closes and the rest comes back
+  (see the `/sell` row above). Other changes of 0.37.0 are added to this list.

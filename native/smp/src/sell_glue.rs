@@ -118,11 +118,10 @@ pub(super) fn clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32)
                 && let Some((stack, whole)) = cell.take()
             {
                 let count = stack.count();
-                *cell = game.native_give_stack(uuid, stack).map(|rest| {
-                    let mut w = whole;
-                    w.count = rest.count();
-                    (rest, w)
-                });
+                *cell = game
+                    .native_give_stack(uuid, stack)
+                    .and_then(|rest| Some((rest_whole(game, whole, &rest, count)?, rest)))
+                    .map(|(w, rest)| (rest, w));
                 if cell.as_ref().is_some_and(|(rest, _)| rest.count() == count) {
                     out.push(Out::Error("Your inventory is full.".into()));
                 }
@@ -195,20 +194,25 @@ fn finish(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, b: SellBox) {
         }
     }
     let (mut given, mut thrown, mut mailed) = (0u32, 0u32, 0u32);
-    for (stack, mut whole) in back {
+    for (stack, whole) in back {
         let count = stack.count();
         let Some(rest) = game.native_give_stack(uuid, stack) else {
             given += count;
             continue;
         };
         given += count - rest.count();
-        whole.count = rest.count();
-        let Some(rest) = game.native_drop_stack(uuid, rest) else {
-            thrown += whole.count;
+        let Some(whole) = rest_whole(game, whole, &rest, count) else {
             continue;
         };
-        whole.count = rest.count();
-        mailed += whole.count;
+        let left = rest.count();
+        let Some(rest) = game.native_drop_stack(uuid, rest) else {
+            thrown += left;
+            continue;
+        };
+        let Some(whole) = rest_whole(game, whole, &rest, left) else {
+            continue;
+        };
+        mailed += rest.count();
         mail(smp, uuid, whole);
     }
     if given > 0 {
@@ -227,6 +231,29 @@ fn finish(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, b: SellBox) {
     if player.is_some() {
         tell(game, uuid, out);
     }
+}
+
+/// The whole of `rest`, what is left of a stack of `was` items after part of it was given: the old whole itself when
+/// nothing left it, else `rebuilt` (the encoding of `rest`: `Whole.data` holds the count, so lowering `count` alone
+/// would let the mail return the full stack). `None` when it can't be rebuilt: those items are logged as lost.
+fn rest_whole_from(old: Whole, rest_count: u32, was: u32, rebuilt: Option<Whole>) -> Option<Whole> {
+    if rest_count == was {
+        return Some(old);
+    }
+    if rebuilt.is_none() {
+        log::error!(
+            "[smp] the sell menu lost {rest_count} {}: what was left can't be encoded",
+            old.item
+        );
+    }
+    rebuilt
+}
+
+fn rest_whole(game: &Game<'_>, old: Whole, rest: &ItemStack, was: u32) -> Option<Whole> {
+    let rebuilt = (rest.count() != was)
+        .then(|| whole_of(game, rest))
+        .flatten();
+    rest_whole_from(old, rest.count(), was, rebuilt)
 }
 
 /// A stack to `uuid`'s auction-house mail; logged as lost when there is no auction house to keep it.
@@ -248,5 +275,36 @@ pub(super) fn mail_open(smp: &mut Smp) {
         for (_, whole) in b.slots.into_iter().flatten() {
             mail(smp, uuid, whole);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn whole(count: u32, data: &str) -> Whole {
+        Whole {
+            item: "minecraft:stone".into(),
+            count,
+            data: data.into(),
+        }
+    }
+
+    #[test]
+    fn a_partial_give_keeps_the_rebuilt_data_not_the_full_stack() {
+        let kept = rest_whole_from(whole(64, "full"), 34, 64, Some(whole(34, "thirty-four")));
+        let kept = kept.unwrap();
+        assert_eq!((kept.count, kept.data.as_str()), (34, "thirty-four"));
+    }
+
+    #[test]
+    fn nothing_given_keeps_the_whole_as_it_was() {
+        let kept = rest_whole_from(whole(64, "full"), 64, 64, None).unwrap();
+        assert_eq!((kept.count, kept.data.as_str()), (64, "full"));
+    }
+
+    #[test]
+    fn a_rest_that_cannot_be_encoded_is_not_kept_with_the_full_data() {
+        assert!(rest_whole_from(whole(64, "full"), 34, 64, None).is_none());
     }
 }

@@ -115,7 +115,8 @@ Holders of `punishments.notify` hear it with the ID instead, and also hear silen
   load is never written over: a copy is kept
   beside it as `punishments.json.broken-<n>`, it is logged, and until it is fixed and the server restarted no
   punishment is made or lifted (the actor is told why, and holders of `punishments.notify` are warned when they join
-  and when someone tries). Mutes aren't enforced meanwhile, because the history can't be read.
+  and when someone tries). Meanwhile the mutes of `punishments.json.last-good`, the copy made at the last start the file
+  loaded, are enforced; changes made since that start are missing from it. With no such copy, mutes aren't enforced.
 - `config/punishments/punishments.toml`: the settings and templates.
 - `config/punishments/messages.toml`: any line, by key, overrides the English default (see `src/messages.rs`).
 

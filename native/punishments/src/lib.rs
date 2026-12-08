@@ -310,11 +310,13 @@ impl Hooks for Mod {
         };
         // A file that didn't load is left alone: nothing is recorded or saved over it. Staff are
         // told when they join.
-        if let Some(error) = store::with(|s| s.broken.clone()).flatten() {
+        if let Some((error, key)) =
+            store::with(|s| s.broken.clone().map(|e| (e, s.broken_notice()))).flatten()
+        {
             if perm::has(host, event.player, perm::NOTIFY)
                 && let Some(player) = host.player(event.player)
             {
-                let line = command::message("broken-notice", &[("error", &error)]);
+                let line = command::message(key, &[("error", &error)]);
                 let _ = player.tell(host, text::line(&line));
             }
             return;

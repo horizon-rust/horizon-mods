@@ -49,6 +49,10 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
         "broken-notice",
         "&c[Punishments] punishments.json didn't load ({error}): mutes aren't enforced and nothing can be punished or lifted until it is fixed and the server restarted. A copy of it was kept beside it.",
     ),
+    (
+        "broken-notice-last-good",
+        "&c[Punishments] punishments.json didn't load ({error}): the mutes of the last file that loaded are enforced, and nothing can be punished or lifted until it is fixed and the server restarted. A copy of it was kept beside it.",
+    ),
     ("cap-too-long", "&cYou can {kind} for at most {max}."),
     (
         "ban-unrecorded",

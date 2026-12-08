@@ -13,6 +13,8 @@ use crate::messages::Messages;
 use crate::model::Data;
 
 pub const FILE: &str = "punishments.json";
+/// A copy of the data file made at each start it loads: what is enforced while it doesn't.
+pub const LAST_GOOD: &str = "punishments.json.last-good";
 
 /// An open `/punish` menu: its window and whom it punishes.
 #[derive(Clone, Debug)]
@@ -30,6 +32,8 @@ pub struct State {
     pub dedicated: bool,
     /// A file that didn't load: nothing is written over it.
     pub broken: Option<String>,
+    /// Whether `data` is the last file that loaded (`LAST_GOOD`), enforced while `broken`.
+    pub last_good: bool,
     pub menus: HashMap<u128, MenuView>,
 }
 
@@ -50,9 +54,14 @@ impl State {
     /// Reads the data file in `dir`; a missing one is an empty history.
     pub fn open(dir: &Path, config: Config, messages: Messages) -> Self {
         let mut text = None;
-        let (data, broken) = match std::fs::read_to_string(dir.join(FILE)) {
+        let (mut data, broken) = match std::fs::read_to_string(dir.join(FILE)) {
             Ok(read) => match load(&read) {
-                Ok(data) => (data, None),
+                Ok(data) => {
+                    if let Err(e) = write_atomic(&dir.join(LAST_GOOD), read.as_bytes()) {
+                        log::warn!("[punishments] couldn't copy {FILE} to {LAST_GOOD}: {e}");
+                    }
+                    (data, None)
+                }
                 Err(e) => {
                     text = Some(read);
                     (Data::default(), Some(e))
@@ -61,11 +70,26 @@ impl State {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Data::default(), None),
             Err(e) => (Data::default(), Some(e.to_string())),
         };
+        let mut last_good = false;
         if let Some(e) = &broken {
             let kept = text.and_then(|t| keep_aside(dir, &t));
+            let fallback = std::fs::read_to_string(dir.join(LAST_GOOD))
+                .map_err(|e| e.to_string())
+                .and_then(|t| load(&t));
+            let enforced = match fallback {
+                Ok(good) => {
+                    data = good;
+                    last_good = true;
+                    format!(
+                        "the mutes of {LAST_GOOD}, the last file that loaded, are enforced \
+                         (changes made since it was copied are missing)"
+                    )
+                }
+                Err(_) => "mutes aren't enforced".to_owned(),
+            };
             log::error!(
-                "[punishments] {}: {e}. It is left as it is{}; mutes aren't enforced, and no \
-                 punishment is made or lifted until it loads again",
+                "[punishments] {}: {e}. It is left as it is{}; {enforced}, and no punishment is \
+                 made or lifted until it loads again",
                 dir.join(FILE).display(),
                 kept.map_or_else(String::new, |k| format!(" and copied to {}", k.display())),
             );
@@ -77,6 +101,7 @@ impl State {
             messages,
             dedicated: false,
             broken,
+            last_good,
             menus: HashMap::new(),
         }
     }
@@ -116,6 +141,15 @@ impl State {
 
     pub fn say(&self, key: &str, args: &[(&str, &str)]) -> String {
         self.messages.get(key, args)
+    }
+
+    /// The key of the line warning staff that the file didn't load.
+    pub fn broken_notice(&self) -> &'static str {
+        if self.last_good {
+            "broken-notice-last-good"
+        } else {
+            "broken-notice"
+        }
     }
 }
 
@@ -225,6 +259,21 @@ mod tests {
         let state = State::open(&dir, Config::default(), Messages::default());
         assert!(state.broken.is_none());
         assert!(state.data.mute(7, 1).is_some());
+    }
+
+    #[test]
+    fn a_file_that_does_not_load_enforces_the_last_one_that_did() {
+        let dir = scratch("last-good");
+        let good = mute_of(r#""00000000-0000-0000-0000-000000000007""#);
+        std::fs::write(dir.join(FILE), good).unwrap();
+        assert!(State::open(&dir, Config::default(), Messages::default()).broken.is_none());
+        std::fs::write(dir.join(FILE), "{ not json").unwrap();
+        for _ in 0..2 {
+            let state = State::open(&dir, Config::default(), Messages::default());
+            assert!(state.broken.is_some(), "still refused: nothing is made or lifted");
+            assert!(state.save().is_err());
+            assert!(state.data.mute(7, 1).is_some(), "the last good file's mute holds");
+        }
     }
 
     #[test]

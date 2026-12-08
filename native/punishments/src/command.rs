@@ -296,8 +296,8 @@ pub struct Request {
 /// When the data file didn't load: tells the other holders of `punishments.notify` that someone
 /// tried, and gives the line that refuses the actor. None when the file is fine.
 fn broken_refusal(host: &mut dyn ServerHost, source: &CommandSource) -> Option<String> {
-    let error = store::with(|s| s.broken.clone()).flatten()?;
-    let notice = message("broken-notice", &[("error", &error)]);
+    let (error, key) = store::with(|s| s.broken.clone().map(|e| (e, s.broken_notice()))).flatten()?;
+    let notice = message(key, &[("error", &error)]);
     let actor = source_uuid(source);
     for uuid in perm::holders(host, perm::NOTIFY) {
         if Some(uuid) != actor

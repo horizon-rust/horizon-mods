@@ -491,7 +491,18 @@ impl ChatGuard {
         if let Some(until) = penalty.mute_until {
             let muted = if punishments {
                 let line = escalate::mute_line(name, at, until, messages::punishment(category));
-                escalate::run(host, &line)
+                // A handled command isn't a mute: the punishments mod's saved record is.
+                escalate::run(host, &line).and_then(|()| {
+                    let saved = escalate::read_punishments(&host.instance_dir());
+                    if saved.is_some_and(|json| escalate::mute_recorded(&json, player, until, now())) {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "its command made no mute that {} holds",
+                            escalate::PUNISHMENTS_FILE
+                        ))
+                    }
+                })
             } else {
                 // The engine has no mutes of its own: nothing to mute with.
                 Err("the punishments mod isn't installed, so there is no mute".to_owned())

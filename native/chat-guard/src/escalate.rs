@@ -46,6 +46,42 @@ pub fn ban_holds(entry: Option<&mod_api::BanEntry>, until: i64) -> bool {
     entry.is_some_and(|ban| ban.expires.is_none_or(|end| end >= until - 1000))
 }
 
+/// The punishments mod's saved records, beside the server: read only, to see a mute took effect.
+/// A stopgap until the SDK lets one mod ask another (or a command answer with a result): the mod
+/// saves a mute before it holds, so a mute in its file is one that holds.
+pub const PUNISHMENTS_FILE: &str = "horizon-mod-data/punishments/punishments.json";
+
+/// The most this mod reads of that file: past it, a mute isn't taken as made.
+const PUNISHMENTS_MAX: u64 = 64 << 20;
+
+/// `PUNISHMENTS_FILE` under the server's folder, when it can be read within `PUNISHMENTS_MAX`.
+pub fn read_punishments(directory: &std::path::Path) -> Option<Vec<u8>> {
+    let path = directory.join(PUNISHMENTS_FILE);
+    let size = std::fs::metadata(&path).ok()?.len();
+    (size <= PUNISHMENTS_MAX).then(|| std::fs::read(&path).ok()).flatten()
+}
+
+/// Whether the punishments mod's saved records (`punishments.json`, as `json`) hold a mute of
+/// `player` running at `now` and lasting at least to `until`. Anything in doubt is no mute.
+pub fn mute_recorded(json: &[u8], player: u128, until: i64, now: i64) -> bool {
+    let Ok(file) = serde_json::from_slice::<serde_json::Value>(json) else {
+        return false;
+    };
+    let Some(records) = file.get("records").and_then(serde_json::Value::as_array) else {
+        return false;
+    };
+    let id = |text: &str| u128::from_str_radix(&text.replace('-', ""), 16).ok();
+    records.iter().any(|r| {
+        r.get("kind").and_then(serde_json::Value::as_str) == Some("mute")
+            && r.get("uuid").and_then(serde_json::Value::as_str).and_then(id) == Some(player)
+            && r.get("lifted").is_none_or(serde_json::Value::is_null)
+            && match r.get("until") {
+                None | Some(serde_json::Value::Null) => true,
+                Some(end) => end.as_i64().is_some_and(|end| end > now && end >= until - 1000),
+            }
+    })
+}
+
 /// Runs `line` as the console does. The error is what the command said.
 pub fn run(host: &mut dyn ServerHost, line: &str) -> Result<(), String> {
     let result = host.commands().run_command_with_output(line);
@@ -98,6 +134,30 @@ mod tests {
         assert!(ban_holds(Some(&entry(None)), until));
         // An older, shorter ban is not this one.
         assert!(!ban_holds(Some(&entry(Some(NOW + 60_000))), until));
+    }
+
+    #[test]
+    fn a_mute_counts_only_when_the_punishments_mod_saved_it() {
+        let until = NOW + 600_000;
+        let file = |records: &str| format!(r#"{{"next_id":9,"records":[{records}]}}"#);
+        let mute = |uuid: &str, end: &str, extra: &str| {
+            format!(r#"{{"id":1,"kind":"mute","uuid":"{uuid}","name":"A","by":"Server","created":0,"until":{end}{extra}}}"#)
+        };
+        let alice = "00000000-0000-0000-0000-000000000007";
+        let ok = file(&mute(alice, &until.to_string(), ""));
+        assert!(mute_recorded(ok.as_bytes(), 7, until, NOW));
+        assert!(mute_recorded(file(&mute(alice, "null", "")).as_bytes(), 7, until, NOW));
+        // Someone else's, a lifted one, an older shorter one, an ended one: not this mute.
+        assert!(!mute_recorded(ok.as_bytes(), 8, until, NOW));
+        let lifted = mute(alice, "null", r#","lifted":{"by":"Op","at":1}"#);
+        assert!(!mute_recorded(file(&lifted).as_bytes(), 7, until, NOW));
+        let short = file(&mute(alice, &(NOW + 1_000).to_string(), ""));
+        assert!(!mute_recorded(short.as_bytes(), 7, until, NOW));
+        let warn = ok.replace("\"mute\"", "\"warn\"");
+        assert!(!mute_recorded(warn.as_bytes(), 7, until, NOW));
+        // Anything it can't read is no mute.
+        assert!(!mute_recorded(b"{ not json", 7, until, NOW));
+        assert!(!mute_recorded(b"{}", 7, until, NOW));
     }
 
     #[test]

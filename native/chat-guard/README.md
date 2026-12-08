@@ -85,7 +85,10 @@ from `config/chat_guard.toml` as the server starts: change it and restart (a rel
   The console names who was muted, kicked or banned, never the text.
 - `horizon-mod-data/chat_guard/ignores.json`: the ignore lists.
 - Mutes and bans are the punishments mod's (its ID, history and `/mutelist`), reasoned "... (Chat Guard)". Without it
-  a ban is in `banned-players.json` with `chat_guard` as who.
+  a ban is in `banned-players.json` with `chat_guard` as who. A ban counts once `banned-players.json` holds it (else
+  the server's own ban is made), and a mute once the punishments mod saved it in
+  `horizon-mod-data/punishments/punishments.json`, which Chat Guard reads for that alone (the mod API has no way yet
+  for one mod to ask another); a mute that didn't take is logged and the player's hits keep counting.
 
 A file the mod refuses at start is logged and the defaults apply, so a typo does not leave the server unfiltered;
 a refused `/chatguard reload` keeps the running settings. A list it can't read turns the built-in one on.

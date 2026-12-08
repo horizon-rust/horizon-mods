@@ -123,21 +123,18 @@ fn reads(rest: &[&str]) -> bool {
     )
 }
 
-/// Whether `source` holds the Boolean node `name`. Without the permission service the operator
-/// level decides, as the node's default; a failure is never a grant.
+/// Whether `source` holds the Boolean node `name`: a player as the selected handler answers it
+/// (any failure, an undeclared node included, is no grant), any other source by its permission
+/// level, as the engine gates a source with no player.
 pub fn allowed(host: &mut dyn ServerHost, source: &CommandSource, name: &str) -> bool {
     match source {
-        CommandSource::Player { player, permission } => {
-            match player.permission_bool(host, &bool_node(name)) {
-                Ok(granted) => granted,
-                Err(PermissionError::NotInitialized | PermissionError::Unregistered) => {
-                    permission.level() >= 3
-                }
-                Err(_) => false,
-            }
-        }
+        CommandSource::Player { player, .. } => granted(player.permission_bool(host, &bool_node(name))),
         other => other.permission().level() >= 3,
     }
+}
+
+fn granted(answer: Result<bool, PermissionError>) -> bool {
+    answer == Ok(true)
 }
 
 pub fn message(key: &str, args: &[(&str, &str)]) -> String {
@@ -1311,6 +1308,19 @@ mod tests {
             parse_spec("smp.eco soon", true).unwrap_err().key,
             "bad-duration"
         );
+    }
+
+    #[test]
+    fn only_the_handlers_yes_grants_a_node() {
+        assert!(granted(Ok(true)));
+        for failed in [
+            Ok(false),
+            Err(PermissionError::NotInitialized),
+            Err(PermissionError::Unregistered),
+            Err(PermissionError::HandlerFailed),
+        ] {
+            assert!(!granted(failed), "{failed:?}");
+        }
     }
 
     #[test]

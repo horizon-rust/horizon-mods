@@ -24,7 +24,11 @@ struct Mod;
 const CONFIG: &str = "alts/alts.toml";
 const MESSAGES: &str = "alts/messages.toml";
 const DEFAULT_CONFIG: &str = "# Days an address is kept after the player last used it. 0 keeps addresses for good.\n\
-     retention-days = 90\n";
+     retention-days = 90\n\
+     # Accounts examined per player on a lookup or login, the most recently seen first. A shared address (a carrier or VPN) can have thousands. 0 examines all.\n\
+     max-alts-per-address = 50\n\
+     # Most player files kept. Past it the least recently seen are removed, with a log line. 0 keeps all.\n\
+     max-accounts = 100000\n";
 const DAY: i64 = 86_400_000;
 /// How often addresses past their retention are removed while the server runs.
 const PURGE_EVERY: i64 = 3_600_000;
@@ -32,20 +36,36 @@ const PURGE_EVERY: i64 = 3_600_000;
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 struct Config {
+    #[serde(default = "default_retention")]
     retention_days: u32,
+    #[serde(default = "default_max_alts")]
+    max_alts_per_address: usize,
+    #[serde(default = "default_max_accounts")]
+    max_accounts: usize,
 }
 
-/// The days addresses are kept, 0 for good.
-fn parse_retention(source: &str) -> Result<u32, String> {
-    toml::from_str::<Config>(source)
-        .map(|c| c.retention_days)
-        .map_err(|e| e.to_string())
+fn default_retention() -> u32 {
+    90
+}
+
+fn default_max_alts() -> usize {
+    50
+}
+
+fn default_max_accounts() -> usize {
+    100_000
+}
+
+fn parse_config(source: &str) -> Result<Config, String> {
+    toml::from_str::<Config>(source).map_err(|e| e.to_string())
 }
 
 struct State {
     history: History,
     messages: Messages,
     retention_days: u32,
+    /// Accounts examined per lookup or login, 0 for all.
+    max_alts: usize,
     next_purge: i64,
 }
 
@@ -94,20 +114,23 @@ fn read_file(host: &dyn ServerHost, name: &str) -> Option<Result<String, String>
     Some(String::from_utf8(bytes).map_err(|e| e.to_string()))
 }
 
-/// `retention-days`, writing the default file at the first start. A file that doesn't read keeps
+/// The config, writing the default file at the first start. A file that doesn't read keeps
 /// every address: a typo must not delete what a longer retention was meant to keep.
-fn read_retention(host: &dyn ServerHost) -> u32 {
+fn read_config(host: &dyn ServerHost) -> Config {
     let Some(text) = read_file(host, CONFIG) else {
         if let Ok(path) = mod_api::ConfigPath::new(CONFIG)
             && let Err(e) = host.config_files().write(&path, DEFAULT_CONFIG.as_bytes())
         {
             eprintln!("[alts] couldn't write config/{CONFIG}: {e:?}");
         }
-        return 90;
+        return parse_config("").expect("the defaults parse");
     };
-    text.and_then(|t| parse_retention(&t)).unwrap_or_else(|e| {
+    text.and_then(|t| parse_config(&t)).unwrap_or_else(|e| {
         eprintln!("[alts] config/{CONFIG}: {e}; no address is removed until it reads");
-        0
+        Config {
+            retention_days: 0,
+            ..parse_config("").expect("the defaults parse")
+        }
     })
 }
 
@@ -139,7 +162,7 @@ fn joined(host: &mut dyn ServerHost, uuid: u128, name: &str) {
         let since = s.since(now);
         (
             s.history.account(uuid, since),
-            s.history.sharing(uuid, since),
+            s.history.sharing(uuid, since, s.max_alts),
             s.messages.clone(),
         )
     }) else {
@@ -226,10 +249,14 @@ impl Hooks for Mod {
             .join("horizon-mod-data")
             .join("alts")
             .join("players");
+        let config = read_config(host);
+        let mut history = History::open(&dir);
+        history.limit_accounts(config.max_accounts);
         let mut state = State {
-            history: History::open(&dir),
+            history,
             messages: read_messages(host),
-            retention_days: read_retention(host),
+            retention_days: config.retention_days,
+            max_alts: config.max_alts_per_address,
             next_purge: 0,
         };
         state.expire(now());
@@ -274,8 +301,12 @@ mod tests {
         PermissionLevel,
     };
 
+    /// The tests that use the global state take turns.
+    static TURN: Mutex<()> = Mutex::new(());
+
     #[test]
     fn the_consoles_purge_removes_a_players_history_from_disk() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let dir = history::scratch("purge");
         let mut history = History::open(&dir);
         history.record(7, "Steve", "203.0.113.9", now()).unwrap();
@@ -284,6 +315,7 @@ mod tests {
             history,
             messages: Messages::default(),
             retention_days: 90,
+            max_alts: 50,
             next_purge: i64::MAX,
         }));
         let mut host = FakeHost::new();
@@ -304,8 +336,47 @@ mod tests {
         set(None);
         let after = History::open(&dir);
         assert_eq!(after.account(7, i64::MIN), None);
-        assert_eq!(after.sharing(8, i64::MIN), []);
+        assert_eq!(after.sharing(8, i64::MIN, 0), []);
         assert!(after.account(8, i64::MIN).is_some(), "only Steve's");
+    }
+
+    #[test]
+    fn purge_by_a_shared_name_lists_the_players_and_removes_nobody() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = history::scratch("purge-ambiguous");
+        let mut history = History::open(&dir);
+        history.record(7, "Steve", "203.0.113.9", now()).unwrap();
+        history.record(8, "steve", "203.0.113.10", now()).unwrap();
+        set(Some(State {
+            history,
+            messages: Messages::default(),
+            retention_days: 90,
+            max_alts: 50,
+            next_purge: i64::MAX,
+        }));
+        let mut host = FakeHost::new();
+        let purge = |who: &str| {
+            CommandInvocation::new(
+                vec!["alts".into(), "purge".into()],
+                vec![CommandArgument::new(
+                    "player".into(),
+                    CommandArgumentValue::String(who.into()),
+                )],
+                DimensionKey::OVERWORLD,
+                [0.0; 3],
+            )
+        };
+        let console = CommandSource::Console {
+            permission: PermissionLevel::Owners,
+        };
+        assert!(command::run(&mut host, &console, &purge("steve")));
+        assert_eq!(History::open(&dir).find_names("steve").len(), 2);
+        let uuid = history::uuid_dashed(8);
+        assert!(command::run(&mut host, &console, &purge(&uuid)));
+        set(None);
+        let after = History::open(&dir);
+        assert_eq!(after.find_names("steve").len(), 1);
+        assert!(after.account(7, i64::MIN).is_some());
     }
 
     #[test]
@@ -319,8 +390,14 @@ mod tests {
 
     #[test]
     fn retention_reads_from_the_config() {
-        assert_eq!(parse_retention(DEFAULT_CONFIG), Ok(90));
-        assert_eq!(parse_retention("retention-days = 7"), Ok(7));
-        assert!(parse_retention("retention-day = 7").is_err());
+        let default = parse_config(DEFAULT_CONFIG).unwrap();
+        assert_eq!(default.retention_days, 90);
+        assert_eq!(default.max_alts_per_address, 50);
+        assert_eq!(default.max_accounts, 100_000);
+        assert_eq!(
+            parse_config("retention-days = 7").unwrap().retention_days,
+            7
+        );
+        assert!(parse_config("retention-day = 7").is_err());
     }
 }

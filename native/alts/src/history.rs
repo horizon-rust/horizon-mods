@@ -5,7 +5,9 @@
 //! it is read at start and indexed by address in memory, which stays small because addresses past
 //! their retention are removed.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
+use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -67,7 +69,7 @@ pub fn uuid_dashed(uuid: u128) -> String {
     )
 }
 
-fn parse_uuid(text: &str) -> Option<u128> {
+pub fn parse_uuid(text: &str) -> Option<u128> {
     let hex: String = text.chars().filter(|&c| c != '-').collect();
     (hex.len() == 32)
         .then(|| u128::from_str_radix(&hex, 16).ok())
@@ -81,6 +83,8 @@ pub struct History {
     by_address: HashMap<String, BTreeSet<u128>>,
     /// Players whose file didn't read: nothing is written over it.
     broken: HashSet<u128>,
+    /// Most player files kept, 0 for no limit.
+    max_accounts: usize,
 }
 
 impl History {
@@ -149,8 +153,55 @@ impl History {
         let text = serde_json::to_string(account).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        // Flushed before the rename, so a crash leaves the old file or the whole new one.
+        let mut file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        file.write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|e| e.to_string())?;
+        drop(file);
         std::fs::rename(tmp, path).map_err(|e| e.to_string())
+    }
+
+    /// Sets the most player files kept, 0 for no limit.
+    pub fn limit_accounts(&mut self, max: usize) {
+        self.max_accounts = max;
+    }
+
+    /// The last time an account used any address.
+    fn last_seen(account: &Account) -> i64 {
+        account
+            .addresses
+            .iter()
+            .map(|a| a.last)
+            .max()
+            .unwrap_or(i64::MIN)
+    }
+
+    /// Makes room for one more player file when the limit is reached: removes the least recently
+    /// seen accounts (a hundredth of the limit at once, so a flood of new names doesn't scan every
+    /// account on each login), and says so in the log.
+    fn make_room(&mut self) {
+        if self.max_accounts == 0 || self.accounts.len() < self.max_accounts {
+            return;
+        }
+        let evict = (self.max_accounts / 100).max(1).min(self.accounts.len());
+        let mut seen: Vec<(i64, u128)> = self
+            .accounts
+            .iter()
+            .map(|(&uuid, a)| (Self::last_seen(a), uuid))
+            .collect();
+        seen.select_nth_unstable(evict - 1);
+        let mut failed = 0;
+        for &(_, uuid) in &seen[..evict] {
+            if self.purge(uuid).is_err() {
+                failed += 1;
+            }
+        }
+        eprintln!(
+            "[alts] {} player files reached max-accounts ({}): removed the {evict} least recently seen ({failed} failed)",
+            seen.len(),
+            self.max_accounts
+        );
     }
 
     /// A login of `uuid` from `address`.
@@ -163,6 +214,9 @@ impl History {
     ) -> Result<(), String> {
         if self.broken.contains(&uuid) {
             return Err("their file didn't read".into());
+        }
+        if !self.accounts.contains_key(&uuid) {
+            self.make_room();
         }
         let account = self.accounts.entry(uuid).or_default();
         account.name = name.to_owned();
@@ -240,36 +294,87 @@ impl History {
         (!account.addresses.is_empty()).then_some(account)
     }
 
-    /// The other accounts that used an address this player used, both since `since`. Direct
-    /// sharing only: an alt's other addresses don't tie more accounts in.
-    pub fn sharing(&self, uuid: u128, since: i64) -> Vec<Sharing> {
+    /// The other accounts that used an address this player used, both since `since`, at most
+    /// `limit` of them, the most recently seen first (0 for no limit). Direct sharing only: an
+    /// alt's other addresses don't tie more accounts in. An address with thousands of accounts
+    /// (a carrier or VPN) is scanned without copying them, and only the kept ones are built.
+    pub fn sharing(&self, uuid: u128, since: i64, limit: usize) -> Vec<Sharing> {
         let Some(own) = self.account(uuid, since) else {
             return Vec::new();
         };
-        let mut others: BTreeSet<u128> = own
-            .addresses
-            .iter()
-            .filter_map(|a| self.by_address.get(&a.address))
-            .flatten()
-            .copied()
-            .collect();
-        others.remove(&uuid);
-        others
-            .into_iter()
-            .filter_map(|other| {
-                let account = self.account(other, since)?;
-                let shared: Vec<Address> = account
+        let mine = |address: &str| own.addresses.iter().any(|o| o.address == address);
+        let mut seen = HashSet::new();
+        // Min-heap of the `limit` latest (last use of a shared address, account).
+        let mut best: BinaryHeap<Reverse<(i64, Reverse<u128>)>> = BinaryHeap::new();
+        let mut all = Vec::new();
+        for address in &own.addresses {
+            for &other in self.by_address.get(&address.address).into_iter().flatten() {
+                if other == uuid || !seen.insert(other) {
+                    continue;
+                }
+                let Some(account) = self.accounts.get(&other) else {
+                    continue;
+                };
+                let Some(last) = account
                     .addresses
-                    .into_iter()
-                    .filter(|a| own.addresses.iter().any(|o| o.address == a.address))
+                    .iter()
+                    .filter(|a| a.last >= since && mine(&a.address))
+                    .map(|a| a.last)
+                    .max()
+                else {
+                    continue;
+                };
+                if limit == 0 {
+                    all.push((last, Reverse(other)));
+                } else {
+                    best.push(Reverse((last, Reverse(other))));
+                    if best.len() > limit {
+                        best.pop();
+                    }
+                }
+            }
+        }
+        let mut picked: Vec<(i64, Reverse<u128>)> = if limit == 0 {
+            all
+        } else {
+            best.into_iter().map(|Reverse(x)| x).collect()
+        };
+        picked.sort_unstable_by(|a, b| b.cmp(a));
+        picked
+            .into_iter()
+            .filter_map(|(_, Reverse(other))| {
+                let account = self.accounts.get(&other)?;
+                let mut shared: Vec<Address> = account
+                    .addresses
+                    .iter()
+                    .filter(|a| a.last >= since && mine(&a.address))
+                    .cloned()
                     .collect();
-                (!shared.is_empty()).then_some(Sharing {
+                shared.sort_by(|a, b| b.last.cmp(&a.last).then(a.address.cmp(&b.address)));
+                Some(Sharing {
                     uuid: other,
-                    name: account.name,
+                    name: account.name.clone(),
                     shared,
                 })
             })
             .collect()
+    }
+
+    /// Every player seen under `name`, in any case, the most recently seen first.
+    pub fn find_names(&self, name: &str) -> Vec<(u128, String, i64)> {
+        let mut found: Vec<_> = self
+            .accounts
+            .iter()
+            .filter(|(_, a)| a.name.eq_ignore_ascii_case(name))
+            .map(|(&uuid, a)| (uuid, a.name.clone(), Self::last_seen(a)))
+            .collect();
+        found.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+        found
+    }
+
+    /// The name a player was last seen under.
+    pub fn name_of(&self, uuid: u128) -> Option<String> {
+        self.accounts.get(&uuid).map(|a| a.name.clone())
     }
 
     /// The player last seen under `name`, in any case.
@@ -316,9 +421,9 @@ mod tests {
             history.record(uuid, name, address, 1000).unwrap();
         }
         for history in [&history, &History::open(&dir)] {
-            assert_eq!(names(&history.sharing(1, 0)), ["Ben"]);
-            assert_eq!(names(&history.sharing(2, 0)), ["Anne", "Cleo"]);
-            assert_eq!(names(&history.sharing(4, 0)), [""; 0]);
+            assert_eq!(names(&history.sharing(1, 0, 0)), ["Ben"]);
+            assert_eq!(names(&history.sharing(2, 0, 0)), ["Anne", "Cleo"]);
+            assert_eq!(names(&history.sharing(4, 0, 0)), [""; 0]);
         }
         let mapped = normalize("::ffff:198.51.100.1");
         assert_eq!(mapped.as_deref(), Some("198.51.100.1"));
@@ -333,7 +438,7 @@ mod tests {
         history.record(1, "Anne", "198.51.100.2", 900).unwrap();
         history.record(2, "Ben", "198.51.100.1", 100).unwrap();
         // A lookup leaves them out before they are removed.
-        assert_eq!(history.sharing(1, 500), []);
+        assert_eq!(history.sharing(1, 500, 0), []);
         assert_eq!(history.expire(500), Ok(2));
         let history = History::open(&dir);
         let anne = history.account(1, i64::MIN).unwrap();
@@ -347,5 +452,39 @@ mod tests {
         );
         assert_eq!(history.account(2, i64::MIN), None);
         assert!(!dir.join(format!("{}.json", uuid_dashed(2))).exists());
+    }
+
+    #[test]
+    fn a_crowded_address_lists_only_the_most_recent_accounts() {
+        let dir = scratch("crowded");
+        let mut history = History::open(&dir);
+        for uuid in 1..=30u128 {
+            history
+                .record(uuid, &format!("P{uuid}"), "100.64.0.1", uuid as i64 * 10)
+                .unwrap();
+        }
+        let found = history.sharing(1, 0, 3);
+        assert_eq!(names(&found), ["P30", "P29", "P28"]);
+        assert_eq!(history.sharing(1, 0, 0).len(), 29);
+    }
+
+    #[test]
+    fn past_the_account_cap_the_least_recently_seen_files_go() {
+        let dir = scratch("cap");
+        let mut history = History::open(&dir);
+        history.limit_accounts(200);
+        for uuid in 1..=200u128 {
+            history
+                .record(uuid, "Bot", &format!("10.0.{uuid}.1"), uuid as i64)
+                .unwrap();
+        }
+        history.record(500, "New", "10.1.0.1", 1000).unwrap();
+        let after = History::open(&dir);
+        // A hundredth of 200 is two: the two oldest made room.
+        assert_eq!(after.account(1, i64::MIN), None);
+        assert_eq!(after.account(2, i64::MIN), None);
+        assert!(after.account(3, i64::MIN).is_some());
+        assert!(after.account(500, i64::MIN).is_some());
+        assert_eq!(after.find_names("bot").len(), 198);
     }
 }

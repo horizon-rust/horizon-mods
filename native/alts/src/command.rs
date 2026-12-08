@@ -4,7 +4,7 @@ use mod_api::{
     Command, CommandArgumentValue, CommandInvocation, CommandSource, NodeCommand, ServerHost,
 };
 
-use crate::history::now;
+use crate::history::{self, now};
 use crate::messages::{self, Messages};
 use crate::{perm, report, with};
 
@@ -65,11 +65,43 @@ pub fn run(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvoc
     let Some(CommandArgumentValue::String(name)) = inv.argument("player") else {
         return true;
     };
-    let Some((uuid, name)) = find(host, name) else {
-        say(host, &m, "unknown-player", &[("player", name)]);
-        return true;
-    };
     if what == "purge" {
+        // A UUID names one player; a name shared by several players must be given as a UUID.
+        let (uuid, name) = match history::parse_uuid(name) {
+            Some(uuid) => {
+                let shown = with(|s| s.history.name_of(uuid)).flatten();
+                (uuid, shown.unwrap_or_else(|| history::uuid_dashed(uuid)))
+            }
+            None => {
+                let candidates = with(|s| s.history.find_names(name)).unwrap_or_default();
+                if candidates.len() > 1 {
+                    say(
+                        host,
+                        &m,
+                        "purge-ambiguous",
+                        &[("player", name), ("count", &candidates.len().to_string())],
+                    );
+                    for (uuid, shown, last) in candidates {
+                        say(
+                            host,
+                            &m,
+                            "purge-candidate",
+                            &[
+                                ("uuid", &history::uuid_dashed(uuid)),
+                                ("player", &shown),
+                                ("date", &report::date(last)),
+                            ],
+                        );
+                    }
+                    return true;
+                }
+                let Some(found) = find(host, name) else {
+                    say(host, &m, "unknown-player", &[("player", name)]);
+                    return true;
+                };
+                found
+            }
+        };
         if !perm::may_act_on(host, source, uuid) {
             say(host, &m, "rank", &[("player", &name)]);
             return true;
@@ -86,6 +118,10 @@ pub fn run(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvoc
         }
         return true;
     }
+    let Some((uuid, name)) = find(host, name) else {
+        say(host, &m, "unknown-player", &[("player", name)]);
+        return true;
+    };
     let page = match inv.argument("page") {
         Some(&CommandArgumentValue::Integer(page)) => usize::try_from(page).unwrap_or(1).max(1),
         _ => 1,
@@ -107,7 +143,7 @@ fn lookup(
         let since = s.since(now());
         s.history
             .account(uuid, since)
-            .map(|account| (account, s.history.sharing(uuid, since)))
+            .map(|account| (account, s.history.sharing(uuid, since, s.max_alts)))
     })
     .flatten();
     let Some((account, sharing)) = found else {

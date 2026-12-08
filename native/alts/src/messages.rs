@@ -76,6 +76,14 @@ const DEFAULTS: &[(&str, &str)] = &[
         "&cYou can't remove {player}'s history: their rank isn't below yours.",
     ),
     ("purge-failed", "&cCouldn't remove the history: {error}."),
+    (
+        "purge-ambiguous",
+        "&c{count} players are named {player}. Run the command again with the UUID of the one:",
+    ),
+    (
+        "purge-candidate",
+        "&7/alts purge {uuid} &8({player}, last seen {date})",
+    ),
 ];
 
 /// The lines, after `messages.toml`.

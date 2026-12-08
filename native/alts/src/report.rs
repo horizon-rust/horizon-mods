@@ -209,14 +209,14 @@ pub fn alert(
         } else {
             "alert-account"
         };
-        lines.push(m.get(
-            key,
-            &[
-                ("player", player),
-                ("accounts", &accounts),
-                ("addresses", &addresses.join(", ")),
-            ],
-        ));
+        // The addresses go in only for a viewer who may see them: a template of the other kind
+        // that names `{addresses}` must not leak them.
+        let addresses = addresses.join(", ");
+        let mut args = vec![("player", player), ("accounts", accounts.as_str())];
+        if show_ip {
+            args.push(("addresses", addresses.as_str()));
+        }
+        lines.push(m.get(key, &args));
     }
     if !banned_addresses.is_empty() {
         let key = if show_ip {
@@ -224,13 +224,12 @@ pub fn alert(
         } else {
             "alert-address"
         };
-        lines.push(m.get(
-            key,
-            &[
-                ("player", player),
-                ("addresses", &banned_addresses.join(", ")),
-            ],
-        ));
+        let addresses = banned_addresses.join(", ");
+        let mut args = vec![("player", player)];
+        if show_ip {
+            args.push(("addresses", addresses.as_str()));
+        }
+        lines.push(m.get(key, &args));
     }
     lines
 }
@@ -294,5 +293,24 @@ mod tests {
         );
         let shown = everything(true);
         assert!(shown.iter().all(|l| l.contains("203.0.113.9")), "{shown:?}");
+    }
+
+    #[test]
+    fn a_template_naming_addresses_leaks_none_to_a_viewer_who_may_not_see_them() {
+        let m = Messages::parse(
+            "alert-account = \"{player} shares with {accounts} at {addresses}\"\n\
+             alert-address = \"{player} used {addresses}\"",
+        )
+        .unwrap();
+        let banned = alts(
+            vec![sharing(3, "Mallory", "203.0.113.9", 5000)],
+            |_| true,
+            |_| false,
+        );
+        let hidden = alert(&m, "Bob", &banned, &["203.0.113.9".into()], false);
+        assert!(
+            hidden.iter().all(|l| !l.contains("203.0.113.9")),
+            "{hidden:?}"
+        );
     }
 }

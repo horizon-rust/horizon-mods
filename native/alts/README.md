@@ -47,6 +47,9 @@ An address is removed once the player hasn't used it for `retention-days` (defau
 hourly. Lookups leave an address out from the moment it is that old.
 
 - `config/alts/alts.toml`: `retention-days`; 0 keeps addresses for good. While the file doesn't read, nothing is removed.
+  `max-alts-per-address` (default 50) bounds the accounts examined per lookup or login, the most recently seen first, so a
+  carrier or VPN address with thousands of accounts stays cheap. `max-accounts` (default 100000) bounds the player files:
+  past it the least recently seen are removed, with a log line. 0 turns either limit off.
 - `config/alts/messages.toml`: any line, by key, overrides the English default (see `src/messages.rs`).
 - `horizon-mod-data/alts/players/<uuid>.json`: one file per player, with their last name and their addresses, in plain
   text.

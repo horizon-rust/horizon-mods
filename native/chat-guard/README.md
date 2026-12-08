@@ -81,7 +81,7 @@ from `config/chat_guard.toml` as the server starts: change it and restart (a rel
 - `config/chat_guard.toml`: settings. Your own word lists are paths relative to the server folder, in the format
   the top of [src/rules/slurs.rs](src/rules/slurs.rs) explains.
 - `logs/chat-guard.log`: one line per refused text (and per `alert` match), with its wording, for operators:
-  `2026-12-02T18:05:39Z <name> <uuid> chat slur hit 2 muted: <text>`. An anvil name typed over writes one line.
+  `2026-12-02T18:05:39Z <name> <uuid> chat slur hit 2 muted: <text>`. An anvil name typed over writes one line. At 8 MiB the log moves to `chat-guard.log.1` (replacing the older one) and a new one starts.
   The console names who was muted, kicked or banned, never the text.
 - `horizon-mod-data/chat_guard/ignores.json`: the ignore lists.
 - Mutes and bans are the punishments mod's (its ID, history and `/mutelist`), reasoned "... (Chat Guard)". Without it

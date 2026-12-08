@@ -59,10 +59,19 @@ impl Entry<'_> {
     }
 }
 
-/// Appends a line to the log at `path`, making its folder.
+/// The size at which the log is moved to `<name>.1` (replacing the older one) and a new one starts.
+const ROTATE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Appends a line to the log at `path`, making its folder. A log past `ROTATE_BYTES` becomes
+/// `<path>.1` first, so the log and its one predecessor are all that is kept.
 pub fn append(path: &Path, line: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
+    }
+    if std::fs::metadata(path).is_ok_and(|m| m.len() >= ROTATE_BYTES) {
+        let mut old = path.as_os_str().to_owned();
+        old.push(".1");
+        std::fs::rename(path, old)?;
     }
     let mut file = std::fs::OpenOptions::new()
         .create(true)

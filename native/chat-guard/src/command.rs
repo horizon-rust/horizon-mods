@@ -55,6 +55,8 @@ fn argument(text: &str) -> (&str, &str) {
 /// The message of `command`, when it is one of `commands` and has one.
 pub fn message<'a>(command: &'a str, commands: &[MessageCommand]) -> Option<Message<'a>> {
     let (root, mut rest) = command.split_once(' ')?;
+    // `/minecraft:msg` runs the same command as `/msg`.
+    let root = root.strip_prefix("minecraft:").unwrap_or(root);
     let known = commands.iter().find(|c| c.name == root)?;
     let mut target = None;
     for _ in 0..known.skip {
@@ -84,6 +86,7 @@ mod tests {
             of(r#"w @a[name="a ] b",limit=1] hi"#),
             Some((Some(r#"@a[name="a ] b",limit=1]"#), "hi"))
         );
+        assert_eq!(of("minecraft:msg Bob hello"), Some((Some("Bob"), "hello")));
         assert_eq!(of("me waves"), Some((None, "waves")));
         assert_eq!(of("tm go now"), Some((None, "go now")));
         for other in ["msg Bob", "gamemode creative", "me", "messages hi"] {

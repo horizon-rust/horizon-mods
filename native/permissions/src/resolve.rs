@@ -100,9 +100,11 @@ pub fn resolve_bool(
     node: &str,
     now: u64,
 ) -> Option<bool> {
-    // (specificity, holder rank: lower decides first, value)
-    let mut best: Option<(u32, (u8, i64, usize), bool)> = None;
-    let mut consider = |grants: &[Grant], rank: (u8, i64, usize)| {
+    // (specificity, holder rank: lower decides first, value). The weight is compared reversed,
+    // never negated: `-i64::MIN` overflows.
+    type Rank = (u8, std::cmp::Reverse<i64>, usize);
+    let mut best: Option<(u32, Rank, bool)> = None;
+    let mut consider = |grants: &[Grant], rank: Rank| {
         for grant in grants.iter().filter(|g| g.live(now)) {
             let Some(s) = specificity(&grant.node, node) else {
                 continue;
@@ -119,10 +121,13 @@ pub fn resolve_bool(
         }
     };
     if let Some(user) = user {
-        consider(&user.permissions, (0, 0, 0));
+        consider(&user.permissions, (0, std::cmp::Reverse(0), 0));
     }
     for h in held(roles, user, now) {
-        consider(&h.role.permissions, (1, -h.role.weight, h.depth));
+        consider(
+            &h.role.permissions,
+            (1, std::cmp::Reverse(h.role.weight), h.depth),
+        );
     }
     best.map(|(_, _, value)| value)
 }
@@ -534,6 +539,29 @@ mod tests {
         assert_eq!(
             resolve_bool(&roles, Some(&user(&["low", "high"], &[])), "smp.eco", NOW),
             Some(false)
+        );
+    }
+
+    #[test]
+    fn the_extreme_weights_order_without_overflow() {
+        let roles: BTreeMap<String, Role> = [
+            ("floor".to_owned(), role(i64::MIN, &[], &["smp.eco"])),
+            ("ceiling".to_owned(), role(i64::MAX, &[], &["-smp.eco"])),
+        ]
+        .into();
+        // The heavier role decides, at either end of the range.
+        assert_eq!(
+            resolve_bool(&roles, Some(&user(&["floor", "ceiling"], &[])), "smp.eco", NOW),
+            Some(false)
+        );
+        let roles: BTreeMap<String, Role> = [
+            ("floor".to_owned(), role(i64::MIN, &[], &["-smp.eco"])),
+            ("zero".to_owned(), role(0, &[], &["smp.eco"])),
+        ]
+        .into();
+        assert_eq!(
+            resolve_bool(&roles, Some(&user(&["floor", "zero"], &[])), "smp.eco", NOW),
+            Some(true)
         );
     }
 

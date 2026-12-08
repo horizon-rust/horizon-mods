@@ -34,6 +34,8 @@ pub struct State {
     pub broken: Option<String>,
     /// Whether `data` is the last file that loaded (`LAST_GOOD`), enforced while `broken`.
     pub last_good: bool,
+    /// A login's change (`Data::saw`) not written yet: the next login tries again.
+    pub unsaved_login: bool,
     pub menus: HashMap<u128, MenuView>,
 }
 
@@ -103,11 +105,13 @@ impl State {
             dedicated: false,
             broken,
             last_good,
+            unsaved_login: false,
             menus: HashMap::new(),
         }
     }
 
     /// Writes the data file.
+    #[cfg(test)]
     pub fn save(&self) -> Result<(), String> {
         self.write(&self.data)
     }
@@ -137,7 +141,23 @@ impl State {
         let out = change(&mut staged)?;
         self.write(&staged)?;
         self.data = staged;
+        // What a login changed was written with it.
+        self.unsaved_login = false;
         Ok(out)
+    }
+
+    /// Keeps a login (`Data::saw`) and writes the file when it changed what the file decides, or
+    /// when an earlier login's change is still unwritten.
+    pub fn saw(&mut self, uuid: u128, seen: crate::model::Seen) -> Result<(), String> {
+        if self.data.saw(uuid, seen) {
+            self.unsaved_login = true;
+        }
+        if !self.unsaved_login {
+            return Ok(());
+        }
+        self.write(&self.data)?;
+        self.unsaved_login = false;
+        Ok(())
     }
 
     pub fn say(&self, key: &str, args: &[(&str, &str)]) -> String {
@@ -303,6 +323,28 @@ mod tests {
             assert!(state.save().is_err());
             assert!(state.data.mute(7, 1).is_some(), "the last good file's mute holds");
         }
+    }
+
+    #[test]
+    fn a_login_change_that_could_not_be_written_is_written_at_the_next_login() {
+        let dir = scratch("login-retry");
+        let mut state = State::open(&dir, Config::default(), Messages::default());
+        let seen = |name: &str, at| crate::model::Seen {
+            name: name.into(),
+            address: Some("10.0.0.1".into()),
+            last_login: at,
+        };
+        state.saw(1, seen("Ann", 1)).unwrap();
+        // The folder can't be written for a while: the new name isn't saved.
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, "").unwrap();
+        assert!(state.saw(1, seen("Anna", 2)).is_err());
+        std::fs::remove_file(&dir).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        // The next login is unchanged, and still writes what the last one couldn't.
+        state.saw(1, seen("Anna", 3)).unwrap();
+        let back = State::open(&dir, Config::default(), Messages::default());
+        assert_eq!(back.data.seen(1).map(|s| s.name.as_str()), Some("Anna"));
     }
 
     #[test]

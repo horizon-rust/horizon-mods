@@ -329,10 +329,9 @@ impl Hooks for Mod {
             }
             return;
         }
-        // Only a new name or address is written: the login time alone doesn't rewrite the file.
-        if store::with(|s| s.data.saw(event.player, seen)) == Some(true)
-            && let Some(Err(e)) = store::with(|s| s.save())
-        {
+        // Only a login that changes what the file decides is written (and one that follows a
+        // change that couldn't be).
+        if let Some(Err(e)) = store::with(|s| s.saw(event.player, seen)) {
             log::error!("[punishments] couldn't save: {e}");
         }
     }

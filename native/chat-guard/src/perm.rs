@@ -82,16 +82,16 @@ fn declare_levels(nodes: &mut dyn PermissionNodes) {
     }
 }
 
-/// Whether the player `uuid` holds the node. Without the permission service their operator level
-/// decides, as the node's default; a handler's failure is never a grant.
+/// Whether the player `uuid` holds the node, as the selected handler answers it (the built-in
+/// one from the node's default level). Any failure, an undeclared node or a server that hasn't
+/// gathered its nodes included, is never a grant.
 pub fn has(host: &mut dyn ServerHost, uuid: u128, name: &str) -> bool {
-    match host.permission_query(&node(name), uuid, &[]) {
-        Ok(PermissionValue::Boolean(granted)) => granted,
-        Err(PermissionError::NotInitialized | PermissionError::Unregistered) => {
-            host.operator_level(uuid).unwrap_or(0) >= level(name)
-        }
-        _ => false,
-    }
+    granted(&host.permission_query(&node(name), uuid, &[]))
+}
+
+/// Whether a handler's answer grants a Boolean node; `by_level` whether the operator level would.
+fn granted(answer: &Result<PermissionValue, PermissionError>) -> bool {
+    matches!(answer, Ok(PermissionValue::Boolean(true)))
 }
 
 /// Whether a command's source holds the node: a player through `has`, anyone else by their
@@ -150,6 +150,21 @@ mod tests {
                     .any(|d| d.0 == name && d.1 == boolean && d.2 == default),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn only_the_handlers_yes_grants_a_node() {
+        assert!(granted(&Ok(PermissionValue::Boolean(true))));
+        assert!(!granted(&Ok(PermissionValue::Boolean(false))));
+        // An undeclared node or a server that hasn't gathered its nodes is no grant, whatever
+        // the operator level.
+        for failed in [
+            PermissionError::NotInitialized,
+            PermissionError::Unregistered,
+            PermissionError::HandlerFailed,
+        ] {
+            assert!(!granted(&Err(failed)), "{failed:?}");
         }
     }
 

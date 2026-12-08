@@ -310,6 +310,22 @@ fn broken_refusal(host: &mut dyn ServerHost, source: &CommandSource) -> Option<S
     Some(message("broken", &[("error", &error)]))
 }
 
+/// Whether a command runs while the history can't be read or written: the ones the engine carries
+/// out (its ban lists and kicks), so staff can still act; what they do is then unrecorded, and
+/// they are told. Mutes, warnings, the history and the menu live only in the mod's file.
+fn runs_while_broken(node: &str) -> bool {
+    matches!(
+        node,
+        perm::KICK | perm::BAN | perm::BAN_IP | perm::UNBAN | perm::UNBAN_IP | perm::BANLIST
+    )
+}
+
+/// Whether a punishment of this kind happens even when its record can't be saved: a kick or ban
+/// is the engine's, a mute or warning exists only as the record.
+fn acts_unrecorded(kind: Kind) -> bool {
+    matches!(kind, Kind::Kick | Kind::Ban)
+}
+
 /// Checks and applies a punishment of a player; the line to answer when refused.
 pub fn punish(
     host: &mut dyn ServerHost,
@@ -317,7 +333,9 @@ pub fn punish(
     req: Request,
 ) -> Result<(), String> {
     let who = &req.who;
-    if let Some(line) = broken_refusal(host, source) {
+    if !acts_unrecorded(req.kind)
+        && let Some(line) = broken_refusal(host, source)
+    {
         return Err(line);
     }
     if req.silent && !perm::allowed(host, source, perm::SILENT) {
@@ -404,20 +422,22 @@ pub fn punish(
         lifted: None,
         imported: false,
     };
-    // Saved before anything else happens: a mute, warning or kick that wasn't saved isn't made.
-    let id = match store::with(|s| s.try_commit(|data| data.add(record))) {
-        Some(Ok(id)) => id,
+    // Saved before anything else happens: a mute or warning that wasn't saved isn't made. A ban
+    // stands in vanilla's list and a kick goes ahead; only their history is missing, and told.
+    let (id, unrecorded) = match store::with(|s| s.try_commit(|data| data.add(record))) {
+        Some(Ok(id)) => (Some(id), None),
         Some(Err(e)) if req.kind == Kind::Ban => {
-            // The ban stands in vanilla's list; only its history is missing.
+            log::warn!("[punishments] {} is banned, unrecorded: {e}", who.name);
             return Err(message("ban-unrecorded", &[("player", &who.name), ("error", &e)]));
         }
+        Some(Err(e)) if acts_unrecorded(req.kind) => (None, Some(e)),
         Some(Err(e)) => return Err(message("failed", &[("error", &e)])),
         None => return Err(message("not-dedicated", &[])),
     };
     match req.kind {
         Kind::Ban => {
             if let Some(player) = who.online {
-                let screen = ban_screen(false, Some(id), reason, until);
+                let screen = ban_screen(false, id, reason, until);
                 let _ = player.disconnect(host, text::line(&screen));
             }
         }
@@ -440,7 +460,7 @@ pub fn punish(
                         ("time", &time_text(req.millis)),
                         ("staff", &by),
                         ("reason", &reason_text(reason)),
-                        ("id", &id.to_string()),
+                        ("id", &id.map(|i| i.to_string()).unwrap_or_default()),
                     ],
                 );
                 let _ = player.tell(host, text::line(&line));
@@ -457,7 +477,11 @@ pub fn punish(
             ("reason", &reason_text(reason)),
         ],
     );
-    announce(host, source, Some(id), req.silent, &public);
+    announce(host, source, id, req.silent, &public);
+    if let Some(e) = unrecorded {
+        log::warn!("[punishments] {} was kicked, unrecorded: {e}", who.name);
+        say(host, "kick-unrecorded", &[("player", &who.name), ("error", &e)]);
+    }
     Ok(())
 }
 
@@ -484,9 +508,9 @@ pub fn run(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvoc
         say(host, "not-dedicated", &[]);
         return true;
     }
-    // Without its file the history is empty, and a punishment made now would be lost: only vanilla's
-    // own list still tells the truth.
-    if node != perm::BANLIST
+    // Without its file a mute or warning made now would be lost, so only the engine's own actions
+    // run (unrecorded, and said so).
+    if !runs_while_broken(node)
         && let Some(line) = broken_refusal(host, source)
     {
         reply(host, &line);
@@ -1178,6 +1202,24 @@ fn purge(host: &mut dyn ServerHost, words: &[String]) -> Result<(), String> {
 mod tests {
     use super::*;
     use mod_api::{CommandArgument, DimensionKey};
+
+    #[test]
+    fn the_engines_own_actions_run_while_the_history_is_broken() {
+        for node in [perm::KICK, perm::BAN, perm::BAN_IP, perm::UNBAN, perm::UNBAN_IP, perm::BANLIST] {
+            assert!(runs_while_broken(node), "{node}");
+        }
+        for node in [perm::MUTE, perm::UNMUTE, perm::WARN, perm::HISTORY, perm::PURGE] {
+            assert!(!runs_while_broken(node), "{node}");
+        }
+        // A kick or ban that can't be recorded still happens; a mute or warning lives only in
+        // the history, so it isn't made.
+        for kind in [Kind::Kick, Kind::Ban] {
+            assert!(acts_unrecorded(kind), "{kind:?}");
+        }
+        for kind in [Kind::Mute, Kind::Warn] {
+            assert!(!acts_unrecorded(kind), "{kind:?}");
+        }
+    }
 
     #[test]
     fn only_a_lower_case_standalone_dash_s_makes_a_punishment_silent() {

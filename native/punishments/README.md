@@ -114,8 +114,10 @@ Holders of `punishments.notify` hear it with the ID instead, and also hear silen
   ban or mute in it that wasn't lifted names no readable player (or address, for an address ban). A file that fails to
   load is never written over: a copy is kept
   beside it as `punishments.json.broken-<n>`, it is logged, and until it is fixed and the server restarted no
-  punishment is made or lifted (the actor is told why, and holders of `punishments.notify` are warned when they join
-  and when someone tries). Meanwhile the mutes of `punishments.json.last-good`, the copy made at the last start the file
+  mute or warning is made or lifted, and `/history`, `/punish` and purges are refused (the actor is told why, and
+  holders of `punishments.notify` are warned when they join and when someone tries). Kicks, bans, address bans and
+  their lifting still reach the engine, so staff can act; they aren't recorded in the history, and the actor is told
+  so. The same holds for a kick or ban whose record can't be written. Meanwhile the mutes of `punishments.json.last-good`, the copy made at the last start the file
   loaded, are enforced; changes made since that start are missing from it. With no such copy, mutes aren't enforced.
 - `config/punishments/punishments.toml`: the settings and templates.
 - `config/punishments/messages.toml`: any line, by key, overrides the English default (see `src/messages.rs`).

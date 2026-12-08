@@ -88,8 +88,9 @@ impl State {
                 Err(_) => "mutes aren't enforced".to_owned(),
             };
             log::error!(
-                "[punishments] {}: {e}. It is left as it is{}; {enforced}, and no punishment is \
-                 made or lifted until it loads again",
+                "[punishments] {}: {e}. It is left as it is{}; {enforced}, and no mute or \
+                 warning is made or lifted until it loads again (kicks and bans go ahead, \
+                 unrecorded)",
                 dir.join(FILE).display(),
                 kept.map_or_else(String::new, |k| format!(" and copied to {}", k.display())),
             );

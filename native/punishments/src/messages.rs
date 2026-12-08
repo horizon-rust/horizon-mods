@@ -43,20 +43,24 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
     ),
     (
         "broken",
-        "&cThe punishments file didn't load ({error}), so nothing can be punished or lifted until it is fixed and the server restarted. A copy of it was kept beside it.",
+        "&cThe punishments file didn't load ({error}), so no mute or warning can be made or lifted until it is fixed and the server restarted. A copy of it was kept beside it. Kicks and bans still work, unrecorded.",
     ),
     (
         "broken-notice",
-        "&c[Punishments] punishments.json didn't load ({error}): mutes aren't enforced and nothing can be punished or lifted until it is fixed and the server restarted. A copy of it was kept beside it.",
+        "&c[Punishments] punishments.json didn't load ({error}): mutes aren't enforced and no mute or warning can be made or lifted until it is fixed and the server restarted. A copy of it was kept beside it. Kicks and bans still work, unrecorded.",
     ),
     (
         "broken-notice-last-good",
-        "&c[Punishments] punishments.json didn't load ({error}): the mutes of the last file that loaded are enforced, and nothing can be punished or lifted until it is fixed and the server restarted. A copy of it was kept beside it.",
+        "&c[Punishments] punishments.json didn't load ({error}): the mutes of the last file that loaded are enforced, and no mute or warning can be made or lifted until it is fixed and the server restarted. A copy of it was kept beside it. Kicks and bans still work, unrecorded.",
     ),
     ("cap-too-long", "&cYou can {kind} for at most {max}."),
     (
         "ban-unrecorded",
         "&c{player} is banned, but the ban couldn't be added to the history: {error}",
+    ),
+    (
+        "kick-unrecorded",
+        "&c{player} is kicked, but the kick couldn't be added to the history: {error}",
     ),
     (
         "lift-unrecorded",

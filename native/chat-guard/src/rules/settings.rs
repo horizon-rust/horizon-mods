@@ -180,6 +180,9 @@ section!(Commands {
     .to_vec(),
 });
 
+pub const MAX_SIMILAR_LINES: usize = 50;
+pub const MAX_SIMILAR_SECONDS: u32 = 3600;
+
 impl Settings {
     pub fn parse(text: &str) -> Result<Self, String> {
         let settings: Self = toml::from_str(text).map_err(|error| error.to_string())?;
@@ -194,6 +197,14 @@ impl Settings {
         }
         if !(self.similar.threshold > 0.0 && self.similar.threshold <= 1.0) {
             return Err("similar.threshold must be above 0 and at most 1".into());
+        }
+        // Each line is compared with the player's remembered lines, and the server's recent
+        // lines are kept this long: the bounds keep both small.
+        if self.similar.lines > MAX_SIMILAR_LINES {
+            return Err(format!("similar.lines must be at most {MAX_SIMILAR_LINES}"));
+        }
+        if self.similar.seconds > MAX_SIMILAR_SECONDS {
+            return Err(format!("similar.seconds must be at most {MAX_SIMILAR_SECONDS}"));
         }
         Ok(())
     }
@@ -210,5 +221,17 @@ impl Settings {
                 .map_err(|error| format!("punish.{name}: {error}"))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Settings;
+
+    #[test]
+    fn what_is_remembered_for_repeats_is_bounded() {
+        assert!(Settings::parse("[similar]\nlines = 50\nseconds = 3600").is_ok());
+        assert!(Settings::parse("[similar]\nlines = 1000000").is_err());
+        assert!(Settings::parse("[similar]\nseconds = 4000000000").is_err());
     }
 }

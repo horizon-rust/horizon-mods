@@ -22,10 +22,10 @@ per_seconds = 5
 [similar]
 enabled = true
 threshold = 0.9 # trigram similarity that counts as the same line (1: identical)
-lines = 4       # compared with the player's last 4 lines...
+lines = 4       # compared with the player's last 4 lines (at most 50)...
 repeats = 2     # ...refused when 2 of them are alike (0: off)
 players = 4     # refused when this many players say the same line (0: off)
-seconds = 60    # how long a line is remembered
+seconds = 60    # how long a line is remembered (at most 3600)
 min_chars = 8   # shorter lines ("gg") are anyone's to repeat
 
 [caps] # chat only: sent in lower case

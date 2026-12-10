@@ -164,9 +164,11 @@ pub fn read_json_or_salvage<T: serde::de::DeserializeOwned + serde::Serialize + 
         })
         .find(|p| !p.exists())
         .expect("an unused name");
-    fs::rename(path, &aside).map_err(|e| {
+    // Copied aside, not moved: if the salvaged file can't be written below, the damaged one stays
+    // in place and the next start salvages it again instead of finding nothing.
+    fs::copy(path, &aside).map_err(|e| {
         format!(
-            "{} can't be read ({parse_error}) and can't be moved aside: {e}",
+            "{} can't be read ({parse_error}) and can't be copied aside: {e}",
             path.display()
         )
     })?;

@@ -46,6 +46,16 @@ fn smp_staff_log(smp: &Path, dir: &Path) -> Result<Option<usize>, String> {
     }
     let to = dir.join(STAFF_LOG);
     match std::fs::read(&to) {
+        // Merged already, by a start that died before its marker was written: not twice.
+        Ok(own)
+            if String::from_utf8_lossy(&own)
+                .lines()
+                .next()
+                .and_then(|l| serde_json::from_str::<Entry>(l).ok())
+                .is_some_and(|e| e.action == "smp-staff") =>
+        {
+            return Ok(Some(0));
+        }
         Ok(own) => out.push_str(&String::from_utf8_lossy(&own)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("{}: {e}", to.display())),
@@ -172,5 +182,10 @@ mod tests {
         std::fs::remove_file(dir.join("vanish.json")).unwrap();
         assert!(from_smp(&smp, &dir).unwrap().is_empty());
         assert!(!dir.join("vanish.json").exists());
+        // A start that died before its marker was written doesn't merge the SMP's log again.
+        std::fs::remove_file(dir.join(MARKER)).unwrap();
+        from_smp(&smp, &dir).unwrap();
+        let log = crate::log::StaffLog::new(&dir).page(None, 1);
+        assert_eq!(log.rows.len(), 2);
     }
 }

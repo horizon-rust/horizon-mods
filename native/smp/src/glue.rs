@@ -799,40 +799,6 @@ impl smp_auction::Hand for GameBag<'_, '_> {
     }
 }
 
-#[cfg(test)]
-mod auction_provenance_tests {
-    use super::*;
-
-    #[test]
-    fn removal_refuses_holds_and_partial_tracked_listings() {
-        let err = check_listing_removal(true, 8, 8, || true).unwrap_err();
-        assert!(err.contains("quarantined"));
-        let err = check_listing_removal(false, 8, 7, || true).unwrap_err();
-        assert!(err.contains("whole tracked stack"));
-        assert_eq!(check_listing_removal(false, 8, 8, || true), Ok(()));
-        assert_eq!(check_listing_removal(false, 8, 7, || false), Ok(()));
-    }
-
-    #[test]
-    fn tracked_delivery_uses_the_component_stack_limit() {
-        use mod_api::Tag;
-        let raised = Tag::compound([("minecraft:max_stack_size", Tag::Byte(32))]);
-        let removed = Tag::compound([("!minecraft:max_stack_size", Tag::Compound(Default::default()))]);
-        assert_eq!(delivery_stack_limit(Some(&raised), || Some(16)), Some(32));
-        assert_eq!(delivery_stack_limit(Some(&removed), || Some(16)), Some(1));
-        assert_eq!(delivery_stack_limit(None, || Some(16)), Some(16));
-    }
-
-    #[test]
-    fn tracked_delivery_requires_an_empty_player_slot() {
-        let mut slots = vec![Some("matching stack"); 36];
-        slots.push(None);
-        assert_eq!(empty_delivery_slot(&slots), None);
-        slots[7] = None;
-        assert_eq!(empty_delivery_slot(&slots), Some(7));
-    }
-}
-
 const COMMANDS: [&str; 16] = [
     "balance", "bal", "pay", "baltop", "eco", "money", "worth", "sell", "buy", "shop", "market",
     "trade", "coinflip", "lottery", "ah", "casino",
@@ -3541,4 +3507,38 @@ pub fn closed() {
         save_now(smp);
     }
     *state = None;
+}
+
+#[cfg(test)]
+mod auction_provenance_tests {
+    use super::*;
+
+    #[test]
+    fn removal_refuses_holds_and_partial_tracked_listings() {
+        let err = check_listing_removal(true, 8, 8, || true).unwrap_err();
+        assert!(err.contains("quarantined"));
+        let err = check_listing_removal(false, 8, 7, || true).unwrap_err();
+        assert!(err.contains("whole tracked stack"));
+        assert_eq!(check_listing_removal(false, 8, 8, || true), Ok(()));
+        assert_eq!(check_listing_removal(false, 8, 7, || false), Ok(()));
+    }
+
+    #[test]
+    fn tracked_delivery_uses_the_component_stack_limit() {
+        use mod_api::Tag;
+        let raised = Tag::compound([("minecraft:max_stack_size", Tag::Byte(32))]);
+        let removed = Tag::compound([("!minecraft:max_stack_size", Tag::Compound(Default::default()))]);
+        assert_eq!(delivery_stack_limit(Some(&raised), || Some(16)), Some(32));
+        assert_eq!(delivery_stack_limit(Some(&removed), || Some(16)), Some(1));
+        assert_eq!(delivery_stack_limit(None, || Some(16)), Some(16));
+    }
+
+    #[test]
+    fn tracked_delivery_requires_an_empty_player_slot() {
+        let mut slots = vec![Some("matching stack"); 36];
+        slots.push(None);
+        assert_eq!(empty_delivery_slot(&slots), None);
+        slots[7] = None;
+        assert_eq!(empty_delivery_slot(&slots), Some(7));
+    }
 }

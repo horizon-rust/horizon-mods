@@ -1,0 +1,33 @@
+id = "cobblemon"
+kind = "native-mod"
+name = "Cobblemon"
+summary = "Pokémon in Minecraft: catch, battle, evolve and trade them. A native Rust port of Cobblemon 1.8.4."
+description = """
+**Cobblemon 1.8.4, ported to Horizon as a native Rust mod.** Pokémon spawn in the world; you catch them with Poké Balls, keep a party and a PC, battle wild Pokémon, trainers and other players, and watch them evolve.
+
+- **Catch** with the full set of Poké Balls, crafted from Apricorns.
+- **Battle** with turn-based battles and the real move set.
+- **Grow** your Pokémon: levels, evolutions, natures, EVs and IVs, shinies.
+- **Build** with berries, Apricorn trees, fossils and revival machines, healing machines, PCs, cooking pots and more.
+
+Native source mod: install it on the launcher's Mods page, press Build there, and confirm the native-code warning. The launcher compiles it against the Horizon build it is pinned to, named in each version's changelog. It runs with your account's permissions.
+
+**Network:** the pause menu has a *Report bug* button. Only when the player presses *Send* does it upload the game log to mclo.gs (the launcher's own share-log path), and it opens this mod's GitHub issues page. Nothing is sent otherwise.
+
+Port of [Cobblemon](https://gitlab.com/cable-mc/cobblemon) by The Cobblemon Team, under its MPL 2.0 licence. Port by Jean Vitor and MNS Tech. 24 languages."""
+authors = ["The Cobblemon Team", "Jean Vitor", "MNS Tech"]
+owners = ["mnstechbr"]
+owner_ids = [293702222]
+license = "MPL-2.0"
+source = "https://github.com/mnstechbr/cobblemon-horizon"
+icon = "icons/cobblemon.png"
+categories = ["adventure", "mobs"]
+tags = ["pokemon", "cobblemon", "creatures", "battles", "port"]
+
+[[versions]]
+version = "1.8.4-horizon.2"
+published = "2026-12-09"
+game = "26.3"
+file = "cobblemon.hmod"
+sha256 = "aa00f19c0552334cb5c816403526ee751b29cbb6b49e261bc638303028a73ec1"
+changelog = "First release on Horizon. Self-contained: Cobblemon's sounds ship inside the package, nothing else is downloaded. Battle move animations and effects, safe Pokémon placement, Pokémon light. Pinned to Nightly 2026-12-06 (11cd443)."

@@ -11,7 +11,8 @@ pub const DEFAULT_SKIP_COMMANDS: [&str; 5] = ["login", "register", "l", "reg", "
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Config {
-    /// Days a row is kept; 0 keeps everything (CoreProtect's default).
+    /// Days a row is kept; 0 keeps everything (CoreProtect's default). 30 by default: a busy
+    /// server writes hundreds of megabytes a day.
     pub retention_days: u32,
     /// Command roots logged without arguments.
     pub skip_commands: Vec<String>,
@@ -37,7 +38,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            retention_days: 0,
+            retention_days: 30,
             skip_commands: DEFAULT_SKIP_COMMANDS.map(str::to_owned).to_vec(),
             log_blocks: true,
             log_containers: true,

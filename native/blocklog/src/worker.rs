@@ -3,7 +3,7 @@
 //! them and, at each tick's end, collects the answers.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -80,7 +80,16 @@ pub struct Worker {
     writer_ended: Arc<AtomicBool>,
     /// Whether the dead writer has been logged yet.
     reported: AtomicBool,
+    /// Records sent and not yet taken by the writer.
+    queued: Arc<AtomicUsize>,
+    /// Records dropped because the queue was full, since the last report of them.
+    dropped: AtomicU64,
 }
+
+/// The most records that wait for the writer. A writer slower than the game (a slow disk, a long
+/// purge) would otherwise grow the queue without end; past this the newest records are dropped
+/// and counted, and the game thread never waits.
+const MAX_QUEUED: usize = 250_000;
 
 /// Sets its flag when dropped, so a writer that panics is noticed.
 struct EndFlag(Arc<AtomicBool>);
@@ -103,6 +112,7 @@ impl Worker {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
+        let queued = Arc::new(AtomicUsize::new(0));
         let mut write = Connection::open(path).map_err(|e| e.to_string())?;
         store::open(&write).map_err(|e| e.to_string())?;
         let read = Connection::open_with_flags(
@@ -119,12 +129,13 @@ impl Worker {
         let out = answers.clone();
         let writer_ended = Arc::new(AtomicBool::new(false));
         let end = EndFlag(writer_ended.clone());
+        let taken = queued.clone();
         threads.push(
             std::thread::Builder::new()
                 .name("blocklog writer".into())
                 .spawn(move || {
                     let _end = end;
-                    write_loop(&mut write, &writes, &out, tuning);
+                    write_loop(&mut write, &writes, &out, &taken, tuning);
                 })
                 .map_err(|e| e.to_string())?,
         );
@@ -142,6 +153,8 @@ impl Worker {
             threads,
             writer_ended,
             reported: AtomicBool::new(false),
+            queued,
+            dropped: AtomicU64::new(0),
         })
     }
 
@@ -151,6 +164,19 @@ impl Worker {
     }
 
     pub fn record(&self, record: Record) {
+        if self.queued.load(Ordering::Relaxed) >= MAX_QUEUED {
+            if self.dropped.fetch_add(1, Ordering::Relaxed) == 0 {
+                eprintln!(
+                    "[blocklog] the writer is {MAX_QUEUED} records behind: new records are dropped until it catches up"
+                );
+            }
+            return;
+        }
+        let dropped = self.dropped.swap(0, Ordering::Relaxed);
+        if dropped > 0 {
+            eprintln!("[blocklog] the writer caught up; {dropped} records were dropped");
+        }
+        self.queued.fetch_add(1, Ordering::Relaxed);
         if self.writer.send(ToWriter::Record(record)).is_err()
             && !self.reported.swap(true, Ordering::SeqCst)
         {
@@ -226,6 +252,7 @@ fn write_loop(
     conn: &mut Connection,
     rx: &Receiver<ToWriter>,
     answers: &Mutex<Vec<Answer>>,
+    queued: &AtomicUsize,
     tuning: Tuning,
 ) {
     let mut ids = Ids::default();
@@ -252,7 +279,10 @@ fn write_loop(
         let mut stop = false;
         while let Some(message) = next.take() {
             match message {
-                ToWriter::Record(record) => batch.push(record),
+                ToWriter::Record(record) => {
+                    queued.fetch_sub(1, Ordering::Relaxed);
+                    batch.push(record);
+                }
                 ToWriter::Purge { to, before } => {
                     flush(conn, &mut ids, &mut batch, &mut failed);
                     let result = store::purge(conn, before).map_err(|e| e.to_string());

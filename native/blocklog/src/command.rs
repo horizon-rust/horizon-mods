@@ -329,8 +329,8 @@ fn lookup(host: &mut dyn ServerHost, source: &CommandSource, words: &str) {
     ask(host, to, Shown::Lookup, filter, page);
 }
 
-/// Sends a lookup to the reader. The console's runs here and now, so its answer reaches the
-/// console while its command still runs.
+/// Sends a lookup to the reader thread; its answer comes at a tick's end (the console's in the
+/// server log). A lookup never runs on the server thread: one over the whole log can take seconds.
 fn ask(host: &mut dyn ServerHost, to: Asker, shown: Shown, filter: Filter, page: u32) {
     let per_page = match shown {
         Shown::Menu => MENU_ROWS,
@@ -338,23 +338,6 @@ fn ask(host: &mut dyn ServerHost, to: Asker, shown: Shown, filter: Filter, page:
     };
     if shown != Shown::Menu || matches!(to, Asker::Console) {
         glue::with(|s| s.last.insert(to, filter.clone()));
-    }
-    if to == Asker::Console {
-        let db = glue::with(|s| s.db.clone()).flatten();
-        let result = db
-            .ok_or_else(|| LookupError::Database("no database".into()))
-            .and_then(|db| {
-                rusqlite::Connection::open_with_flags(
-                    &db,
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-                )
-                .map_err(LookupError::from)
-            })
-            .and_then(|conn| crate::store::lookup(&conn, &filter, page, per_page));
-        for line in page_lines(&result, shown) {
-            reply(host, &line);
-        }
-        return;
     }
     let sent = glue::with(|s| {
         s.worker()
@@ -620,11 +603,19 @@ pub fn deliver(host: &mut dyn ServerHost) {
             }
         }
     }
+    glue::tick_ended();
 }
 
-/// Whether `player` is inspecting.
-pub fn inspecting(player: u128) -> bool {
-    glue::with(|s| s.inspecting.contains(&player)).unwrap_or(false)
+/// Whether `player` is inspecting and still holds `blocklog.inspect`; one who lost it stops.
+pub fn inspecting(host: &mut dyn ServerHost, player: u128) -> bool {
+    if !glue::with(|s| s.inspecting.contains(&player)).unwrap_or(false) {
+        return false;
+    }
+    if player_allowed(host, player, INSPECT) {
+        return true;
+    }
+    glue::with(|s| s.inspecting.remove(&player));
+    false
 }
 
 #[cfg(test)]

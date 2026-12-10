@@ -61,7 +61,8 @@ CoreProtect's syntax, any order:
 `config/blocklog/config.toml` beside `server.properties` (every key optional):
 
 ```toml
-retention-days = 0          # days a row is kept; 0 keeps everything (CoreProtect's default)
+retention-days = 30         # days a row is kept; 0 keeps everything (CoreProtect's default). A row takes
+                            # about 130 bytes: 5 million changes a day are about 650 MB a day
 skip-commands = ["login", "register", "l", "reg", "changepassword"]   # logged without their arguments
 log-blocks = true
 log-containers = true

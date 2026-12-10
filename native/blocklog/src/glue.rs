@@ -3,7 +3,6 @@
 //! never held across a host call that could run another hook.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -44,7 +43,6 @@ struct Pending {
 
 pub struct State {
     worker: Option<Worker>,
-    pub db: Option<PathBuf>,
     /// Why the log isn't running, when it isn't.
     pub error: Option<String>,
     pub config: Config,
@@ -149,7 +147,6 @@ pub fn start(host: &mut dyn ServerHost) {
         .unwrap_or_else(|e| e.into_inner())
         .replace(State {
             worker,
-            db: Some(db),
             error,
             config,
             messages,
@@ -491,6 +488,12 @@ pub fn dying(host: &dyn ServerHost, entity: u32, kind: &str, causing: i32) {
                 .insert(entity, change(actor, place, Action::Kill, kind));
         }
     });
+}
+
+/// The tick ended: a death `living_death_post` didn't confirm in it (a totem, a mod that
+/// cancelled it) didn't happen.
+pub fn tick_ended() {
+    with(|s| s.kills.clear());
 }
 
 /// The death went through.

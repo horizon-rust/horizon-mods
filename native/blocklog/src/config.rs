@@ -35,7 +35,8 @@ pub struct Config {
     pub log_mob_changes: bool,
     /// Leaves decaying, trees and crops growing, ice melting, grass and vines spreading.
     pub log_natural: bool,
-    /// Falling blocks (sand, gravel) landing: `#falling_block`, kept apart from `log-mob-changes`.
+    /// Falling blocks (sand, gravel) landing: `#falling_block`. Off when this or `log-mob-changes`
+    /// is off, so a configuration written before this key logs as it did.
     pub log_falling_blocks: bool,
     /// Block changes the engine names no cause for (`#unknown`). On new terrain these are most of
     /// the log (water turning into bubble columns, plants placed as chunks generate); without
@@ -127,7 +128,8 @@ impl Config {
             Kind::Natural => self.log_natural,
             Kind::Command => self.log_command_changes,
             Kind::Mod => self.log_mod_changes,
-            Kind::FallingBlock => self.log_falling_blocks,
+            // Under `log-mob-changes` before this key, which still turns them off with it.
+            Kind::FallingBlock => self.log_mob_changes && self.log_falling_blocks,
         }
     }
 
@@ -421,6 +423,11 @@ mod tests {
         assert!(!off.logs(falling));
         assert!(off.logs(player), "a player's change is kept");
         assert!(off.logs(enderman), "other mobs stay under log-mob-changes");
+        let no_mobs = Config::parse("log-mob-changes = false").unwrap();
+        assert!(
+            !no_mobs.logs(falling),
+            "an older config without mob changes stays as it was"
+        );
     }
 
     #[test]

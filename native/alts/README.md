@@ -52,7 +52,8 @@ hourly. Lookups leave an address out from the moment it is that old.
   past it the least recently seen are removed, with a log line. 0 turns either limit off.
 - `config/alts/messages.toml`: any line, by key, overrides the English default (see `src/messages.rs`).
 - `horizon-mod-data/alts/players/<uuid>.json`: one file per player, with their last name and their addresses, in plain
-  text.
+  text. On Linux and macOS the folder is the server user's alone (0700) and each file 0600. Back-ups of the server
+  folder carry these files too: keep them as private as the server.
 
 A file per player means a login rewrites only that player's few hundred bytes and a purge deletes one file, and the mod
 needs no bundled database. Everything is read at start and indexed by address in memory.

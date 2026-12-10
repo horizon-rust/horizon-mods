@@ -34,6 +34,31 @@ pub fn normalize(address: &str) -> Option<String> {
     )
 }
 
+/// Addresses are personal data: the folder is the server user's alone (0700), whatever the umask.
+fn private_dir(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
+            eprintln!("[alts] couldn't make {} private: {e}", dir.display());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+/// A new file only the server user reads (0600).
+fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 /// An address a player logged in from, first and last (milliseconds).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Address {
@@ -103,6 +128,8 @@ impl History {
                 return history;
             }
         };
+        // Files written before the folder was made private become unreadable to others too.
+        private_dir(dir);
         for path in entries.flatten().map(|e| e.path()) {
             if path.extension().is_none_or(|e| e != "json") {
                 continue;
@@ -152,9 +179,10 @@ impl History {
         };
         let text = serde_json::to_string(account).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        private_dir(&self.dir);
         let tmp = path.with_extension("json.tmp");
         // Flushed before the rename, so a crash leaves the old file or the whole new one.
-        let mut file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        let mut file = private_file(&tmp).map_err(|e| e.to_string())?;
         file.write_all(text.as_bytes())
             .and_then(|()| file.sync_all())
             .map_err(|e| e.to_string())?;
@@ -452,6 +480,19 @@ mod tests {
         );
         assert_eq!(history.account(2, i64::MIN), None);
         assert!(!dir.join(format!("{}.json", uuid_dashed(2))).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_and_files_are_the_server_users_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("private");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut history = History::open(&dir);
+        history.record(1, "Anne", "198.51.100.1", 1000).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join(format!("{}.json", uuid_dashed(1)))), 0o600);
     }
 
     #[test]

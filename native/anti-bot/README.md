@@ -60,7 +60,7 @@ configuration running; a refused file at server start leaves the mod off, with a
 The mod needs a Horizon build with the `connection_accepted` and `player_login_start` hooks, the `server_list_ping`
 address and an empty brand for a client that sends none
 ([horizon-rust/horizon#21256](https://github.com/horizon-rust/horizon/pull/21256), merged). The commit it targets is
-`[native] horizon` in `horizon-mod.toml`: for now a commit of the `staff/combined` branch, to become an `sdk-<commit>`
+`[native] horizon` in `horizon-mod.toml`: a commit of Horizon main, to become an `sdk-<commit>`
 release.
 
 For plain Cargo, the SDK API sources under `.horizon/sdk/api/` can be a worktree of a Horizon checkout:

@@ -176,7 +176,10 @@ fn finish(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, b: SellBox) {
             name: p.name.clone(),
             may: crate::smp_perm::Grants::NONE,
         };
-        out = smp.market.sell_box(economy, &me, &mut counts);
+        // The guard's playtime rule counts as for the menus' sales.
+        let played = smp.places.as_ref().map_or(0, |p| p.played_seconds(uuid));
+        let now = economy.now;
+        out = smp.market.sell_box(economy, &me, &mut counts, now, played);
     }
     // The plain items not sold, as stacks again.
     for (id, mut left) in counts.carried() {

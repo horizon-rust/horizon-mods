@@ -185,9 +185,9 @@ pub trait Hand: Bag {
     /// The main hand's stack (None: empty hand), or why it can't be sold.
     fn held_whole(&self) -> Option<Result<Whole, String>>;
     /// Takes `count` of the main hand's stack while it is still exactly
-    /// `held`: the part taken (the rest stays in the hand), or None and
-    /// nothing moved.
-    fn take_held(&mut self, held: &Whole, count: u32) -> Option<Whole>;
+    /// The part removed from the hand, or a player-facing reason it could
+    /// not be taken. The rest stays in the hand.
+    fn take_held(&mut self, held: &Whole, count: u32) -> Result<Whole, String>;
     /// Whether `stack` fits whole in the inventory.
     fn fits(&mut self, stack: &Whole) -> bool;
     /// Gives `stack` where it fits: what didn't fit (None: all of it given).
@@ -691,8 +691,9 @@ impl AuctionHouse {
         }
         // The stack leaves the hand before anything is written: from here
         // on it is either listed or given back, never both.
-        let Some(taken) = bag.take_held(&held, count) else {
-            return err("Those items couldn't be taken.".into());
+        let taken = match bag.take_held(&held, count) {
+            Ok(taken) => taken,
+            Err(why) => return err(why),
         };
         self.data.next_id += 1;
         let id = self.data.next_id;
@@ -801,18 +802,25 @@ impl AuctionHouse {
         if let Err(e) = economy.record(entry) {
             return err(e);
         }
-        // The listing leaves first: nothing can sell it twice.
+        // Hold the buyer's coins in escrow before removing the listing or giving items.
+        if let Err(e) = economy.to_pool("ah_hold", me.uuid, POOL, l.price, "") {
+            return err(e);
+        }
+        // The listing leaves next: nothing can sell it twice.
         self.data.listings.remove(i);
         self.dirty = true;
         let (given, rest) = Goods::of(&l).give(bag);
         if given == 0 {
-            self.data.listings.insert(i, l);
+            self.data.listings.insert(i, l.clone());
+            if let Err(e) = economy.from_pool("ah_hold_refund", POOL, me.uuid, l.price, "") {
+                self.problems.push(format!("auction house sale #{id} refund: {e}"));
+            }
             return err("The items couldn't be given: nothing was bought.".into());
         }
         if let Some(rest) = rest {
             self.post(&uuid_string(me.uuid), rest, "bought");
         }
-        if let Err(e) = Self::pay_seller(economy, Ok(me.uuid), seller, l.price) {
+        if let Err(e) = Self::pay_seller(economy, Err(()), seller, l.price) {
             self.problems.push(format!("auction house sale #{id}: {e}"));
         }
         self.record_sale(&l, l.price, now);
@@ -1374,21 +1382,22 @@ mod tests {
             self.held()
                 .map(|(item, n, _)| Ok(whole(&format!("{item}|{n}|"))))
         }
-        fn take_held(&mut self, held: &Whole, count: u32) -> Option<Whole> {
+        fn take_held(&mut self, held: &Whole, count: u32) -> Result<Whole, String> {
+            let changed = || "Those items couldn't be taken.".to_owned();
             if let Some(d) = self.hand_whole.clone() {
                 if d != held.data || count > held.count {
-                    return None;
+                    return Err(changed());
                 }
                 let left = held.count - count;
                 self.hand_whole = (left > 0).then(|| with_count(&d, left));
-                return Some(whole(&with_count(&d, count)));
+                return Ok(whole(&with_count(&d, count)));
             }
             let taken = self.take(&held.item, count);
             if taken != count {
                 self.give(&held.item, taken);
-                return None;
+                return Err(changed());
             }
-            Some(whole(&with_count(&held.data, count)))
+            Ok(whole(&with_count(&held.data, count)))
         }
         fn fits(&mut self, stack: &Whole) -> bool {
             if is_plain(&stack.data) {

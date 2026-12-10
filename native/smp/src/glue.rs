@@ -516,10 +516,48 @@ impl Bag for GameBag<'_, '_> {
 /// written books can hold megabytes; economy.json is written whole).
 const MAX_STACK_DATA: usize = 32 * 1024;
 
+/// The anti-dupe ledger's stack identity, where the engine has it (the
+/// `ledger` feature: the Season 3 engine's `to_saved_nbt`,
+/// `from_saved_nbt` and `provenance_flagged`). Without it stacks are kept
+/// as vanilla NBT and nothing is ever quarantined; a saved
+/// `horizon:provenance` key is read past.
+trait Provenance: Sized {
+    fn saved_nbt(&self, h: &dyn mod_api::Host) -> Option<mod_api::Compound>;
+    fn from_saved(h: &dyn mod_api::Host, tag: &mod_api::Compound) -> Option<Self>;
+    fn held_in_quarantine(&self) -> bool;
+}
+
+impl Provenance for ItemStack {
+    #[cfg(feature = "ledger")]
+    fn saved_nbt(&self, h: &dyn mod_api::Host) -> Option<mod_api::Compound> {
+        self.to_saved_nbt(h)
+    }
+    #[cfg(not(feature = "ledger"))]
+    fn saved_nbt(&self, h: &dyn mod_api::Host) -> Option<mod_api::Compound> {
+        self.to_nbt(h)
+    }
+    #[cfg(feature = "ledger")]
+    fn from_saved(h: &dyn mod_api::Host, tag: &mod_api::Compound) -> Option<Self> {
+        ItemStack::from_saved_nbt(h, tag)
+    }
+    #[cfg(not(feature = "ledger"))]
+    fn from_saved(h: &dyn mod_api::Host, tag: &mod_api::Compound) -> Option<Self> {
+        ItemStack::from_nbt(h, tag)
+    }
+    #[cfg(feature = "ledger")]
+    fn held_in_quarantine(&self) -> bool {
+        self.held_in_quarantine()
+    }
+    #[cfg(not(feature = "ledger"))]
+    fn held_in_quarantine(&self) -> bool {
+        false
+    }
+}
+
 /// A stack as the auction house keeps it: `ItemStack.CODEC`'s NBT (id,
 /// count, components), as the game saves it in player files, in hex.
 fn encode_stack(game: &Game<'_>, stack: &ItemStack) -> Option<String> {
-    let tag = stack.to_nbt(&*game.h)?;
+    let tag = stack.saved_nbt(&*game.h)?;
     let bytes = crate::nbt_codec::write_network(&mod_api::Tag::Compound(tag))?;
     Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
@@ -535,7 +573,7 @@ fn decode_stack(game: &Game<'_>, data: &str) -> Option<ItemStack> {
     let mod_api::Tag::Compound(tag) = crate::nbt_codec::read_network(&bytes)? else {
         return None;
     };
-    ItemStack::from_nbt(&*game.h, &tag)
+    ItemStack::from_saved(&*game.h, &tag)
 }
 
 fn whole_of(game: &Game<'_>, stack: &ItemStack) -> Option<smp_auction::Whole> {
@@ -549,6 +587,9 @@ fn whole_of(game: &Game<'_>, stack: &ItemStack) -> Option<smp_auction::Whole> {
 /// Why `stack` can't be listed whole, if it can't: only what comes back
 /// exactly as it went (every component read back the same) is taken.
 fn unsellable(game: &Game<'_>, stack: &ItemStack) -> Option<String> {
+    if stack.held_in_quarantine() {
+        return Some("That stack is quarantined and can't be listed.".into());
+    }
     if game.item_id(stack) == "minecraft:filled_map"
         && game.map_id(stack).is_some_and(|m| m >= CHART_MAPS)
     {
@@ -560,7 +601,11 @@ fn unsellable(game: &Game<'_>, stack: &ItemStack) -> Option<String> {
     if data.len() > 2 * MAX_STACK_DATA {
         return Some("That stack holds too much (books, contents...) to be listed.".into());
     }
-    if decode_stack(game, &data).as_ref() != Some(stack) {
+    if decode_stack(game, &data)
+        .and_then(|stack| encode_stack(game, &stack))
+        .as_deref()
+        != Some(data.as_str())
+    {
         return Some(
             "That stack can't be listed whole: some of its data wouldn't come back the same."
                 .into(),
@@ -589,6 +634,71 @@ fn fits_in(slots: &[Option<ItemStack>], stack: &ItemStack, max: u32) -> bool {
     room >= stack.count()
 }
 
+fn tracked_listing(game: &Game<'_>, stack: &ItemStack) -> bool {
+    stack
+        .saved_nbt(&*game.h)
+        .is_some_and(|tag| {
+            matches!(
+                mod_api::Tag::Compound(tag).get("horizon:provenance"),
+                Some(mod_api::Tag::LongArray(_))
+            )
+        })
+}
+
+fn check_listing_removal(
+    held: bool,
+    available: u32,
+    requested: u32,
+    tracked: impl FnOnce() -> bool,
+) -> Result<(), String> {
+    if held {
+        return Err("That stack is quarantined and can't be listed.".into());
+    }
+    if requested < available && tracked() {
+        return Err("List the whole tracked stack to keep its identity.".into());
+    }
+    Ok(())
+}
+
+fn empty_delivery_slot<T>(slots: &[Option<T>]) -> Option<usize> {
+    slots.iter().take(36).position(Option::is_none)
+}
+
+fn delivery_stack_limit(patch: Option<&mod_api::Tag>, prototype: impl FnOnce() -> Option<u32>) -> Option<u32> {
+    use mod_api::Tag;
+    if patch.is_some_and(|patch| patch.get("!minecraft:max_stack_size").is_some()) {
+        return Some(1);
+    }
+    let size = match patch.and_then(|patch| patch.get("minecraft:max_stack_size")) {
+        Some(Tag::Byte(n)) => i32::from(*n),
+        Some(Tag::Short(n)) => i32::from(*n),
+        Some(Tag::Int(n)) => *n,
+        Some(Tag::Long(n)) => *n as i32,
+        Some(Tag::Float(n)) => f32::from_bits(*n) as i32,
+        Some(Tag::Double(n)) => f64::from_bits(*n) as i32,
+        _ => return prototype(),
+    };
+    (1..=99).contains(&size).then_some(size as u32)
+}
+
+/// A tracked delivery must land intact with its identity in one empty slot.
+fn tracked_delivery_slot(game: &Game<'_>, uuid: u128, stack: &ItemStack) -> Option<usize> {
+    if game
+        .h
+        .players()
+        .acting_player()
+        .is_some_and(|actor| actor.uuid() != uuid)
+    {
+        return None;
+    }
+    let patch = stack.components().map(|patch| mod_api::Tag::Compound(patch.as_nbt().clone()));
+    let maximum = delivery_stack_limit(patch.as_ref(), || game.h.max_stack_size(stack.item()))?;
+    if stack.count() > maximum {
+        return None;
+    }
+    empty_delivery_slot(&game.native_player_stacks(uuid)?)
+}
+
 /// `native_give_stack` for the auction house: what didn't fit, encoded
 /// again (all of it when the data can't be read: it waits in the mail).
 fn give_whole_to(
@@ -600,6 +710,12 @@ fn give_whole_to(
         log::error!("[smp] auction house: a stack's data can't be read; it stays in the mail");
         return Some(w.clone());
     };
+    if tracked_listing(game, &stack) {
+        return match tracked_delivery_slot(game, uuid, &stack) {
+            Some(slot) if game.set_slot(uuid, slot, Some(stack)).is_ok() => None,
+            _ => Some(w.clone()),
+        };
+    }
     let rest = game.native_give_stack(uuid, stack)?;
     Some(whole_of(game, &rest).unwrap_or_else(|| w.clone()))
 }
@@ -616,32 +732,53 @@ impl smp_auction::Hand for GameBag<'_, '_> {
         }
         whole_of(self.0, s).map(Ok)
     }
-    fn take_held(&mut self, held: &smp_auction::Whole, count: u32) -> Option<smp_auction::Whole> {
-        let me = self.0.acting?;
-        let slot = self.0.player_ref(me)?.selected_slot(&*self.0.h)?;
-        let stacks = self.0.native_player_stacks(me)?;
-        let s = stacks.get(slot)?.as_ref()?;
+    fn take_held(
+        &mut self,
+        held: &smp_auction::Whole,
+        count: u32,
+    ) -> Result<smp_auction::Whole, String> {
+        let changed = || "Those items couldn't be taken.".to_owned();
+        let me = self.0.acting.ok_or_else(changed)?;
+        let slot = self
+            .0
+            .player_ref(me)
+            .and_then(|p| p.selected_slot(&*self.0.h))
+            .ok_or_else(changed)?;
+        let stacks = self.0.native_player_stacks(me).ok_or_else(changed)?;
+        let s = stacks
+            .get(slot)
+            .and_then(Option::as_ref)
+            .ok_or_else(changed)?;
+        check_listing_removal(s.held_in_quarantine(), s.count(), count, || {
+            tracked_listing(self.0, s)
+        })?;
         if count == 0
             || count > s.count()
             || encode_stack(self.0, s).as_deref() != Some(held.data.as_str())
         {
-            return None;
+            return Err(changed());
         }
         let mut taken = s.clone();
-        taken.set_count(count).ok()?;
-        let encoded = whole_of(self.0, &taken)?;
+        taken.set_count(count).map_err(|_| changed())?;
+        let encoded = whole_of(self.0, &taken).ok_or_else(changed)?;
         let rest = (count < s.count()).then(|| {
             let mut r = s.clone();
             let _ = r.set_count(s.count() - count);
             r
         });
-        self.0.set_slot(me, slot, rest).ok()?;
-        Some(encoded)
+        self.0.set_slot(me, slot, rest).map_err(|_| changed())?;
+        Ok(encoded)
     }
     fn fits(&mut self, w: &smp_auction::Whole) -> bool {
         let Some(stack) = decode_stack(self.0, &w.data) else {
             return false;
         };
+        if tracked_listing(self.0, &stack) {
+            return self
+                .0
+                .acting
+                .is_some_and(|uuid| tracked_delivery_slot(self.0, uuid, &stack).is_some());
+        }
         let max = self
             .0
             .max_stack_size(&self.0.item_id(&stack))
@@ -659,6 +796,40 @@ impl smp_auction::Hand for GameBag<'_, '_> {
             return Some(w.clone());
         };
         give_whole_to(self.0, me, w)
+    }
+}
+
+#[cfg(test)]
+mod auction_provenance_tests {
+    use super::*;
+
+    #[test]
+    fn removal_refuses_holds_and_partial_tracked_listings() {
+        let err = check_listing_removal(true, 8, 8, || true).unwrap_err();
+        assert!(err.contains("quarantined"));
+        let err = check_listing_removal(false, 8, 7, || true).unwrap_err();
+        assert!(err.contains("whole tracked stack"));
+        assert_eq!(check_listing_removal(false, 8, 8, || true), Ok(()));
+        assert_eq!(check_listing_removal(false, 8, 7, || false), Ok(()));
+    }
+
+    #[test]
+    fn tracked_delivery_uses_the_component_stack_limit() {
+        use mod_api::Tag;
+        let raised = Tag::compound([("minecraft:max_stack_size", Tag::Byte(32))]);
+        let removed = Tag::compound([("!minecraft:max_stack_size", Tag::Compound(Default::default()))]);
+        assert_eq!(delivery_stack_limit(Some(&raised), || Some(16)), Some(32));
+        assert_eq!(delivery_stack_limit(Some(&removed), || Some(16)), Some(1));
+        assert_eq!(delivery_stack_limit(None, || Some(16)), Some(16));
+    }
+
+    #[test]
+    fn tracked_delivery_requires_an_empty_player_slot() {
+        let mut slots = vec![Some("matching stack"); 36];
+        slots.push(None);
+        assert_eq!(empty_delivery_slot(&slots), None);
+        slots[7] = None;
+        assert_eq!(empty_delivery_slot(&slots), Some(7));
     }
 }
 
@@ -1436,11 +1607,8 @@ fn settle(game: &mut Game<'_>, smp: &mut Smp, uuid: u128) {
         "b": smp_store::uuid_string(b.uuid), "b_items": b_items, "b_money": b.money,
     })) {
         fail(e)
-    } else if let Err(e) = game.native_exchange_items(a.uuid, &a.offer, b.uuid, &b.offer) {
-        let _ = economy.record(serde_json::json!({ "kind": "trade_failed", "why": &e }));
-        fail(e)
     } else {
-        // The balances were checked above: only the log could refuse now.
+        // Settle net coins before moving items; refund if the item swap fails.
         let net = a.money - b.money;
         let paid = match net.signum() {
             1 => economy.transfer("trade_money", a.uuid, b.uuid, net),
@@ -1448,8 +1616,20 @@ fn settle(game: &mut Game<'_>, smp: &mut Smp, uuid: u128) {
             _ => Ok(()),
         };
         if let Err(e) = paid {
-            log::error!("[smp] a trade's money: {e}");
-        }
+            let _ = economy.record(serde_json::json!({ "kind": "trade_failed", "why": &e }));
+            fail(e)
+        } else if let Err(e) = game.native_exchange_items(a.uuid, &a.offer, b.uuid, &b.offer) {
+            let refund = match net.signum() {
+                1 => economy.transfer("trade_money_refund", b.uuid, a.uuid, net),
+                -1 => economy.transfer("trade_money_refund", a.uuid, b.uuid, -net),
+                _ => Ok(()),
+            };
+            if let Err(re) = refund {
+                log::error!("[smp] failed to refund trade money after item swap error: {re}");
+            }
+            let _ = economy.record(serde_json::json!({ "kind": "trade_failed", "why": &e }));
+            fail(e)
+        } else {
         let (_, acts) = smp.trades.end(uuid, "");
         // Ended as a success: the menus close, with their own line.
         for act in acts {
@@ -1468,8 +1648,9 @@ fn settle(game: &mut Game<'_>, smp: &mut Smp, uuid: u128) {
                 ),
             )
         };
-        show(game, vec![line(a, b), line(b, a)]);
-        return;
+            show(game, vec![line(a, b), line(b, a)]);
+            return;
+        }
     };
     // Not settled: both must confirm again.
     if let Some(t) = smp
@@ -1867,13 +2048,20 @@ impl smp_auction::Hand for MenuBag<'_, '_> {
     fn held_whole(&self) -> Option<Result<smp_auction::Whole, String>> {
         None
     }
-    fn take_held(&mut self, _held: &smp_auction::Whole, _count: u32) -> Option<smp_auction::Whole> {
-        None
+    fn take_held(
+        &mut self,
+        _held: &smp_auction::Whole,
+        _count: u32,
+    ) -> Result<smp_auction::Whole, String> {
+        Err("Those items couldn't be taken.".into())
     }
     fn fits(&mut self, w: &smp_auction::Whole) -> bool {
         let Some(stack) = decode_stack(self.game, &w.data) else {
             return false;
         };
+        if tracked_listing(self.game, &stack) {
+            return tracked_delivery_slot(self.game, self.uuid, &stack).is_some();
+        }
         let max = self
             .game
             .max_stack_size(&self.game.item_id(&stack))
@@ -2022,15 +2210,24 @@ fn shop_clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32, shift
             uuid,
             name: me.name.clone(),
         };
+        let played = smp.places.as_ref().map_or(0, |p| p.played_seconds(uuid));
+        let now = economy.now;
         out = match (sale, click) {
-            (Some((id, n)), _) => smp
-                .market
-                .sell(economy, &me, &mut bag, &[&id, &n.to_string()]),
+            (Some((id, n)), _) => smp.market.sell_guarded(
+                economy,
+                &me,
+                &mut bag,
+                &[&id, &n.to_string()],
+                now,
+                played,
+            ),
             (None, Click::Buy(id, n)) => {
                 smp.market
                     .buy(economy, &me, &mut bag, &[&id, &n.to_string()])
             }
-            _ => smp.market.sell(economy, &me, &mut bag, &["all"]),
+            _ => smp
+                .market
+                .sell_guarded(economy, &me, &mut bag, &["all"], now, played),
         };
         // The menu shows the balance.
         out.retain(|o| !matches!(o, Out::Reply(s) if s.starts_with("Balance: ")));
@@ -2314,15 +2511,23 @@ fn market_clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32) {
                 uuid,
                 name: me.name.clone(),
             };
+            let played = smp.places.as_ref().map_or(0, |p| p.played_seconds(uuid));
             out = match trade {
                 Click::Buy(id, n) => smp
                     .market
                     .buy(economy, &me, &mut bag, &[&id, &n.to_string()]),
-                Click::Sell(id, n) => {
+                Click::Sell(id, n) => smp.market.sell_guarded(
+                    economy,
+                    &me,
+                    &mut bag,
+                    &[&id, &n.to_string()],
+                    now,
+                    played,
+                ),
+                Click::SellAll(id) => {
                     smp.market
-                        .sell(economy, &me, &mut bag, &[&id, &n.to_string()])
+                        .sell_guarded(economy, &me, &mut bag, &[&id], now, played)
                 }
-                Click::SellAll(id) => smp.market.sell(economy, &me, &mut bag, &[&id]),
                 _ => Vec::new(),
             };
             out.retain(|o| !matches!(o, Out::Reply(s) if s.starts_with("Balance: ")));

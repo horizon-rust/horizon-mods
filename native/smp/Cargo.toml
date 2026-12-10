@@ -18,5 +18,10 @@ ureq = "2"
 flate2 = "1"
 log = "0.4"
 
+[features]
+# Build against an engine with the anti-dupe ledger's mod API (Season 3 line, `horizon-antidupe`): auction-house
+# listings keep each stack's identity and quarantined stacks can't be listed. Turn it on in the server kit.
+ledger = []
+
 [dev-dependencies]
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api", features = ["testing"] }

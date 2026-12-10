@@ -6,9 +6,8 @@ the authoritative blocks. Protection is off until enabled in the server configur
 
 ## Build and install
 
-This source targets Horizon engine and SDK commit `afec40c155ead62eb91303b3be28cd515f310750` (the `staff/combined` branch: the permission nodes of
-[Horizon PR #17831](https://github.com/horizon-rust/horizon/pull/17831) and the staff suite's follow-ups, a local
-combined build until they merge), Minecraft Java 26.3 and Rust 1.99.1.
+This source targets Horizon engine and SDK commit `f3464f7cd116a414e6f7905c5c05b7dd86594de9` (main, with the permission nodes of
+[Horizon PR #17831](https://github.com/horizon-rust/horizon/pull/17831) and the staff suite's follow-ups), Minecraft Java 26.3 and Rust 1.99.1.
 Keep the engine checkout separate from this repository. Prepare game resources from your own 26.3 install or server
 jar using that checkout's [hosting guide](https://github.com/horizon-rust/horizon/blob/main/docs/hosting.md#prepare-the-game-files).
 
@@ -20,7 +19,7 @@ release. To reproduce the Linux build from its exact source:
 ```sh
 MOD=$(pwd) # run from horizon-mods/native/anti-xray
 ENGINE=/absolute/path/to/separate/horizon-checkout
-REV=afec40c155ead62eb91303b3be28cd515f310750
+REV=f3464f7cd116a414e6f7905c5c05b7dd86594de9
 git -C "$ENGINE" fetch origin main
 git -C "$ENGINE" switch --detach "$REV"
 rustup toolchain install 1.99.1

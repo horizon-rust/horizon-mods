@@ -2,6 +2,9 @@
 //! changes the game through the mod API's `ServerHost` (`host.rs`, `glue.rs` and the `*_glue.rs` files), and the
 //! hooks below, which hand the game's moments to that glue.
 
+// A method that only calls itself aborts the whole server (a stack overflow is no panic).
+#![deny(unconditional_recursion)]
+
 pub mod host;
 mod util;
 pub(crate) use mod_api::profiling as spans;

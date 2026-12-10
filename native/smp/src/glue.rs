@@ -530,7 +530,7 @@ trait Provenance: Sized {
 impl Provenance for ItemStack {
     #[cfg(feature = "ledger")]
     fn saved_nbt(&self, h: &dyn mod_api::Host) -> Option<mod_api::Compound> {
-        self.to_saved_nbt(h)
+        ItemStack::to_saved_nbt(self, h)
     }
     #[cfg(not(feature = "ledger"))]
     fn saved_nbt(&self, h: &dyn mod_api::Host) -> Option<mod_api::Compound> {
@@ -546,7 +546,7 @@ impl Provenance for ItemStack {
     }
     #[cfg(feature = "ledger")]
     fn held_in_quarantine(&self) -> bool {
-        self.held_in_quarantine()
+        ItemStack::provenance_flagged(self)
     }
     #[cfg(not(feature = "ledger"))]
     fn held_in_quarantine(&self) -> bool {

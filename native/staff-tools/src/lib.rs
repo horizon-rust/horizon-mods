@@ -7,6 +7,9 @@
 //! staff mode, `freeze.rs` the freeze's rules. A frozen player and a staff member in staff mode
 //! can't touch the world: those hooks are the block "hands off" below.
 
+// A method that only calls itself aborts the whole server (a stack overflow is no panic).
+#![deny(unconditional_recursion)]
+
 mod actions;
 mod command;
 mod config;
@@ -142,7 +145,7 @@ impl Hooks for Mod {
             (
                 s.ticks % 20 == 0,
                 std::mem::take(&mut s.outbox),
-                std::mem::take(&mut s.give_back),
+                std::mem::take(&mut s.restock_due),
                 s.restores.iter().copied().collect::<Vec<_>>(),
             )
         }) else {
@@ -156,8 +159,10 @@ impl Hooks for Mod {
                 tell(host, q.to, q.line);
             }
         }
-        for (uuid, stack) in back {
-            modes::give(host, uuid, stack);
+        for uuid in back {
+            if state::with(|s| s.in_mode.contains(&uuid)) == Some(true) {
+                modes::restock(host, uuid);
+            }
         }
         command::open_menus(host);
         actions::pull_back(host);
@@ -237,17 +242,6 @@ impl Hooks for Mod {
     ) {
         let (uuid, name) = (event.player, event.name);
         invsee_glue::left(host, uuid);
-        let back = state::with(|s| {
-            let (mine, others) = std::mem::take(&mut s.give_back)
-                .into_iter()
-                .partition::<Vec<_>, _>(|(u, _)| *u == uuid);
-            s.give_back = others;
-            mine
-        })
-        .unwrap_or_default();
-        for (_, stack) in back {
-            modes::give(host, uuid, stack);
-        }
         if state::with(|s| s.in_mode.contains(&uuid)) == Some(true) {
             let actor = Actor::player(host, uuid);
             modes::leave(host, &actor, uuid, false);
@@ -698,17 +692,20 @@ impl Hooks for Mod {
         }
     }
 
-    /// A cancelled toss would destroy the stack, which has left the inventory already: it is
-    /// handed back at the tick's end.
+    /// A staff kit item never lands in the world: its toss is cancelled (which destroys the
+    /// tossed stack) and the kit is filled up again at the tick's end. Any other toss goes
+    /// through, a frozen player's too: handing a cancelled toss back would copy a stack another
+    /// mod drops through the API, which gets it back itself when the toss is refused.
     fn item_toss(&self, host: &mut dyn ServerHost, event: &mut mod_api::ItemTossEvent) -> Flow {
         let uuid = event.player;
-        if state::with(|s| s.dropping) == Some(true) || !held(uuid) {
+        let kit = event
+            .item
+            .stack(host)
+            .is_some_and(|stack| modes::tool_of(&stack).is_some());
+        if !kit {
             return Flow::Continue;
         }
-        let Some(stack) = event.item.stack(host) else {
-            return Flow::Continue;
-        };
-        state::with(|s| s.give_back.push((uuid, stack)));
+        state::with(|s| s.restock_due.insert(uuid));
         Flow::Cancel
     }
 

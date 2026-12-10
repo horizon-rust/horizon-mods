@@ -31,15 +31,15 @@ functions and level-4 operators pass.
 
 A frozen player can look around and fall, and nothing else: no walking or jumping, no breaking, placing, using or
 attacking, no clicking in their inventory or containers, no picking up, and no commands but the allowed ones
-(`/msg`, `/tell`, `/w`, `/r`, `/reply`, `/teammsg`, `/tm`, `/report`). What they press the drop key on stays theirs.
-Their inventory is never changed. They take no damage while frozen (`/kill` and the void still apply). The freeze
+(`/msg`, `/tell`, `/w`, `/r`, `/reply`, `/teammsg`, `/tm`, `/report`). What they press the drop key on drops as
+usual. The mod never changes their inventory. They take no damage while frozen (`/kill` and the void still apply). The freeze
 holds over leaving, rejoining and restarts until `/unfreeze`, and an offline player can be frozen.
 
 ## Staff mode
 
 `/staffmode` saves your inventory to disk and gives you the kit: vanish toggle, freeze (right-click a player),
 inventory (right-click a player) and random teleport. While in it you can't build, use blocks or entities, attack,
-pick up, drop or move items, and you take no damage. It also vanishes you (`[staff_mode] vanish`).
+pick up or move items, and you take no damage. A kit item you drop vanishes and comes back to its slot. It also vanishes you (`[staff_mode] vanish`).
 
 `/staffmode` again gives your inventory back. So does leaving the server. After a crash it comes back at your next
 join. If the server's own save of you turns out to be from before you entered, that save is kept as it is (it

@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use mod_api::{CommandSource, ItemStack, ServerHost, Text};
+use mod_api::{CommandSource, ServerHost, Text};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
@@ -58,10 +58,8 @@ pub struct State {
     pub in_mode: BTreeSet<u128>,
     /// Joined players whose saved inventory hasn't been looked at yet (they were dead).
     pub restores: BTreeSet<u128>,
-    /// Stacks a frozen or staff-mode player threw, to hand back at the tick's end.
-    pub give_back: Vec<(u128, ItemStack)>,
-    /// The mod itself is dropping a stack that fits nowhere: the toss guard lets it go.
-    pub dropping: bool,
+    /// Staff in staff mode who tossed a kit item: the kit is filled up at the tick's end.
+    pub restock_due: BTreeSet<u128>,
     /// The tick of each player's last kit use: one click can arrive as two packets.
     pub kit_used: HashMap<u128, u64>,
     /// Staff chat and social spy lines for the tick's end: a hook can't always reach players.
@@ -116,8 +114,7 @@ impl State {
             entities: HashMap::new(),
             in_mode: BTreeSet::new(),
             restores: BTreeSet::new(),
-            give_back: Vec::new(),
-            dropping: false,
+            restock_due: BTreeSet::new(),
             kit_used: HashMap::new(),
             outbox: Vec::new(),
             invsee: Invsee::default(),

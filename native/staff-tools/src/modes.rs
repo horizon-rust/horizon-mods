@@ -88,10 +88,7 @@ pub fn give(host: &mut dyn ServerHost, uuid: u128, mut stack: ItemStack) {
             return;
         }
     }
-    // Their own drop, which the toss guard must let through.
-    state::with(|s| s.dropping = true);
     let refused = player.drop_stack(host, stack, true);
-    state::with(|s| s.dropping = false);
     if !matches!(refused, Ok(None)) {
         eprintln!("[staff-tools] a stack of {uuid:032x} couldn't be handed back: {refused:?}");
     }
@@ -302,21 +299,22 @@ pub fn died(uuid: u128) {
     }
 }
 
-/// A respawn emptied a staff member's inventory: the kit again, in its empty slots.
+/// The kit again, each missing tool in its own slot when that is empty: after a respawn emptied
+/// a staff member's inventory, or a tossed kit item was destroyed.
 pub fn restock(host: &mut dyn ServerHost, uuid: u128) {
     let Ok(mut slots) = read_slots(host, uuid) else {
         return;
     };
-    if slots.iter().flatten().any(|s| tool_of(s).is_some()) {
-        return;
-    }
+    let held: Vec<Tool> = slots.iter().flatten().filter_map(tool_of).collect();
     let mut bag = HostBag { host, uuid };
+    let mut changed = false;
     for (slot, tool) in Tool::ALL.into_iter().enumerate() {
-        if slots[slot].is_none() {
+        if slots[slot].is_none() && !held.contains(&tool) {
             slots[slot] = bag.kit(tool);
+            changed = true;
         }
     }
-    if let Err(e) = bag.write(&slots) {
+    if changed && let Err(e) = bag.write(&slots) {
         eprintln!("[staff-tools] the staff kit wasn't given back: {e}");
     }
 }

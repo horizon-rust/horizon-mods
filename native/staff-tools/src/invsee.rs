@@ -1,23 +1,12 @@
-// `/invsee <player>` and `/endersee <player>`: an operator of level 3 sees
-// another player's inventory (main, hotbar, armour, off hand) or ender chest
-// in a chest menu, on or off the server, and moves stacks in and out: a click
-// on one of theirs takes it into the operator's inventory, a click on one of
-// the operator's own puts it into theirs. One stack moves at a time, and only
-// if it is still exactly what the menu showed (the game checks it and moves
-// it whole, or nothing): no copy, no loss, whatever the player does
-// meanwhile (moving items, leaving, joining, dying). Each move is in the
-// audit log; closing the menu writes a one-line summary for the staff. The
-// menu is read again once a second while it is open; nothing runs when no
-// menu is open. No game types: the stacks are a type parameter, the game
-// lends its inventories as a `World`. Added to the game as
-// `game::smp_invsee`; also a module of this crate, for its tests.
+//! `/invsee <player>` and `/endersee <player>`: another player's inventory (main, hotbar, armour,
+//! off hand) or ender chest in a chest menu, on or off the server. A click on one of theirs takes
+//! it, a click on one of your own puts it there. One stack moves at a time, and only if it is
+//! still exactly what the menu showed (the game checks it and moves it whole, or nothing): no
+//! copy, no loss, whatever the player does meanwhile. Ported from the SMP; `invsee_glue.rs`
+//! lends the game's inventories as a `World`.
 
-use super::smp_economy::{Out, Player};
 use std::collections::HashMap;
 
-pub const COMMANDS: [&str; 2] = ["invsee", "endersee"];
-/// The level that may look.
-pub const LEVEL: u8 = 3;
 pub const ROWS: u8 = 6;
 pub const SIZE: usize = 54;
 /// The bottom row's buttons.
@@ -81,8 +70,8 @@ pub enum Cell<S> {
         online: bool,
         busy: Option<String>,
     },
-    /// Above an armour or off-hand slot.
-    Label(&'static str),
+    /// Beside the off hand.
+    OffHandLabel,
     Close,
 }
 
@@ -133,51 +122,7 @@ impl<S> Default for Invsee<S> {
     }
 }
 
-/// What a command asks to open: the player (UUID, real name) and which inventory.
-pub type Open = Option<(u128, String, Kind)>;
-
 impl<S: Stack> Invsee<S> {
-    /// Runs `/invsee` or `/endersee`: the target named, to open at the next
-    /// tick (the game's inventories aren't reachable inside a command).
-    /// `find`: a player who has played here by name (UUID, real name).
-    pub fn command(
-        &mut self,
-        me: &Player,
-        find: &dyn Fn(&str) -> Option<(u128, String)>,
-        line: &str,
-    ) -> Option<(Vec<Out>, Open)> {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let (&name, args) = words.split_first()?;
-        let kind = match name {
-            "invsee" => Kind::Player,
-            "endersee" => Kind::Ender,
-            _ => return None,
-        };
-        if me.level < LEVEL {
-            return Some((
-                vec![Out::Error(format!("Only operators may use /{name}."))],
-                None,
-            ));
-        }
-        let [who] = args else {
-            return Some((vec![Out::Error(format!("Usage: /{name} <player>"))], None));
-        };
-        match find(who) {
-            // Your own inventory would move stacks into itself; your own
-            // ender chest is a second container, so an operator may open it.
-            Some((uuid, _)) if uuid == me.uuid && kind == Kind::Player => {
-                Some((vec![Out::Error("That is your own inventory.".into())], None))
-            }
-            Some((uuid, real)) => Some((Vec::new(), Some((uuid, real, kind)))),
-            None => Some((
-                vec![Out::Error(format!(
-                    "No player named {who} has played here."
-                ))],
-                None,
-            )),
-        }
-    }
-
     /// The view for `op` on `target`, read now (the glue opens the menu).
     pub fn open(
         &mut self,
@@ -218,7 +163,7 @@ impl<S: Stack> Invsee<S> {
             *c = Cell::Filler;
         }
         if v.kind == Kind::Player {
-            cells[40] = Cell::Label("Off hand →");
+            cells[40] = Cell::OffHandLabel;
         }
         for (slot, s) in v.shown.iter().enumerate() {
             if let (Some(m), Some(s)) = (menu_slot(v.kind, slot), s) {
@@ -333,9 +278,8 @@ impl<S: Stack> Invsee<S> {
         Ok(())
     }
 
-    /// The operator's menu closed (or they left): the staff's one-line
-    /// summary when something moved.
-    pub fn close(&mut self, op: u128, op_name: &str) -> Option<String> {
+    /// The operator's menu closed (or they left): what moved, when anything did.
+    pub fn close(&mut self, op: u128) -> Option<Summary> {
         let v = self.views.remove(&op)?;
         if v.moved.is_empty() {
             return None;
@@ -356,25 +300,24 @@ impl<S: Stack> Invsee<S> {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let what = match v.kind {
-            Kind::Player => "inventory",
-            Kind::Ender => "ender chest",
-        };
-        let (took, put) = (list(true), list(false));
-        let mut parts = Vec::new();
-        if !took.is_empty() {
-            parts.push(format!("took {took}"));
-        }
-        if !put.is_empty() {
-            parts.push(format!("put {put}"));
-        }
-        Some(format!(
-            "{op_name} edited {}'s {what}{}: {}",
-            v.name,
-            if v.online { "" } else { " (offline)" },
-            parts.join("; ")
-        ))
+        Some(Summary {
+            target: v.target,
+            name: v.name.clone(),
+            kind: v.kind,
+            took: list(true),
+            put: list(false),
+        })
     }
+}
+
+/// What a closed menu moved: `took` and `put` are lists such as `5 diamond, 1 stone`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Summary {
+    pub target: u128,
+    pub name: String,
+    pub kind: Kind,
+    pub took: String,
+    pub put: String,
 }
 
 #[cfg(test)]
@@ -466,51 +409,11 @@ mod tests {
         }
     }
 
-    fn op() -> Player {
-        Player {
-            uuid: 1,
-            name: "Boss".into(),
-            level: 4,
-        }
-    }
-
     fn opened(kind: Kind) -> (Invsee<S>, Fake, Vec<Move>) {
         let mut i = Invsee::default();
         let mut w = Fake::new();
         i.open(1, 2, "Steve", kind, &mut w).unwrap();
         (i, w, Vec::new())
-    }
-
-    #[test]
-    fn only_operators_and_a_known_other_player() {
-        let mut i: Invsee<S> = Invsee::default();
-        let find = |n: &str| {
-            (n == "Steve")
-                .then(|| (2, "Steve".to_owned()))
-                .or_else(|| (n == "Boss").then(|| (1, "Boss".into())))
-        };
-        let pleb = Player { level: 0, ..op() };
-        assert_eq!(
-            i.command(&pleb, &find, "invsee Steve").unwrap().0,
-            [Out::Error("Only operators may use /invsee.".into())]
-        );
-        assert_eq!(
-            i.command(&op(), &find, "invsee Boss").unwrap().0,
-            [Out::Error("That is your own inventory.".into())]
-        );
-        assert_eq!(
-            i.command(&op(), &find, "endersee Boss").unwrap().1,
-            Some((1, "Boss".into(), Kind::Ender))
-        );
-        assert_eq!(
-            i.command(&op(), &find, "endersee Nobody").unwrap().0,
-            [Out::Error("No player named Nobody has played here.".into())]
-        );
-        assert_eq!(
-            i.command(&op(), &find, "endersee Steve").unwrap().1,
-            Some((2, "Steve".into(), Kind::Ender))
-        );
-        assert!(i.command(&op(), &find, "balance").is_none());
     }
 
     #[test]
@@ -556,9 +459,10 @@ mod tests {
         assert!(
             log[0].take && !log[1].take && log[0].item == "minecraft:diamond" && log[0].count == 5
         );
+        let moved = i.close(1).unwrap();
         assert_eq!(
-            i.close(1, "Boss").as_deref(),
-            Some("Boss edited Steve's inventory: took 5 diamond; put 5 diamond")
+            (moved.name.as_str(), moved.took.as_str(), moved.put.as_str()),
+            ("Steve", "5 diamond", "5 diamond")
         );
         assert!(i.views.is_empty());
     }
@@ -613,9 +517,10 @@ mod tests {
         i.click_own(1, 0, &S("emerald", 9), &mut w, &mut |_| Ok(()))
             .unwrap();
         assert_eq!(w.total(), before);
+        let moved = i.close(1).unwrap();
         assert_eq!(
-            i.close(1, "Boss").as_deref(),
-            Some("Boss edited Steve's ender chest: took 9 emerald; put 9 emerald")
+            (moved.kind, moved.took.as_str(), moved.put.as_str()),
+            (Kind::Ender, "9 emerald", "9 emerald")
         );
     }
 
@@ -632,6 +537,6 @@ mod tests {
             i.click_menu(1, CLOSE, &mut w, &mut |_| Ok(())),
             Ok(Some(true))
         );
-        assert_eq!(i.close(1, "Boss"), None);
+        assert_eq!(i.close(1), None);
     }
 }

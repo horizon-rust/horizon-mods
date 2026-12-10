@@ -51,10 +51,27 @@ pub fn append_line<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), St
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
+        .read(true)
         .open(path)
         .map_err(error)?;
+    // A line cut short by a crash is ended first, so it doesn't swallow this one.
+    if ends_unterminated(&mut file).map_err(error)? {
+        line.insert(0, b'\n');
+    }
     file.write_all(&line).map_err(error)?;
     file.sync_data().map_err(error)
+}
+
+/// Whether the file's last byte is something other than a newline.
+fn ends_unterminated(file: &mut fs::File) -> io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    if file.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0u8];
+    file.read_exact(&mut last)?;
+    Ok(last[0] != b'\n')
 }
 
 /// A line log grows to this size, then moves to `<name>.1` (replacing the older one) and starts
@@ -161,7 +178,11 @@ pub fn read_json_or_salvage<T: serde::de::DeserializeOwned + serde::Serialize + 
         aside.display(),
         path.display()
     );
-    write_json(path, &salvaged)?;
+    // What was salvaged holds even when it can't be written back now: the next change writes it,
+    // and a failed write must not turn the feature off (a freeze would let everyone go).
+    if let Err(e) = write_json(path, &salvaged) {
+        eprintln!("[staff-tools] !! {e}");
+    }
     Ok(salvaged)
 }
 
@@ -278,4 +299,23 @@ pub fn scratch(name: &str) -> std::path::PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("a scratch folder");
     dir
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_cut_short_by_a_crash_does_not_swallow_the_next() {
+        let dir = scratch("append-cut");
+        let path = dir.join("log");
+        append_line(&path, &1u32).unwrap();
+        // A crash in the middle of the second write.
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(b"{\"cut").unwrap();
+        drop(file);
+        append_line(&path, &3u32).unwrap();
+        assert_eq!(read_tail::<u32>(&path, 1 << 20), [1, 3]);
+        let _ = fs::remove_dir_all(dir);
+    }
 }

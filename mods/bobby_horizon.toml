@@ -13,6 +13,8 @@ Many servers send only a few chunks around you. **Bobby Horizon** saves the chun
 
 Works next to Horizon's own Far terrain: Bobby Horizon shows real chunks within your render distance; Far terrain draws its simplified terrain beyond it.
 
+**Multiplayer.** It only shows what a server already sent you, but some servers forbid mods that keep or extend the terrain you see, and an anticheat may flag them. Check the server's rules before you play with it.
+
 **What it does and doesn't do.** It runs on the client only and sends nothing to any server or anywhere else. It reads the chunks your client already received, and writes them only under `horizon-mod-data/bobby_horizon/` in your game folder (delete that folder to clear the cache). It opens no network connections, starts no programs and reads no other files. It doesn't show anything the server hasn't sent you before.
 
 Native source mod: install it, then build it from the launcher's Mods page and confirm the native-code warning. Each version is pinned to one Horizon Nightly, named in its changelog.

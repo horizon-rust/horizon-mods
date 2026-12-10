@@ -86,6 +86,44 @@ pub fn hold(host: &mut dyn ServerHost, uuid: u128) {
     if player.entity().vehicle(host).is_some() {
         player.entity().stop_riding(host);
     }
+    anchor(host, uuid);
+}
+
+/// Notes where a frozen player is held now (see `State::anchors`).
+pub fn anchor(host: &mut dyn ServerHost, uuid: u128) {
+    let Some(player) = host.player(uuid) else {
+        return;
+    };
+    let at = player.entity().position(host);
+    let dimension = player.dimension(host).map(|d| d.to_string());
+    state::with(|s| {
+        if let (true, Some(at), Some(dimension)) = (s.frozen(uuid), at, dimension) {
+            s.anchors.insert(uuid, (dimension, at));
+        }
+    });
+}
+
+/// Puts frozen players a teleport moved back where they are held.
+pub fn pull_back(host: &mut dyn ServerHost) {
+    let due = state::with(|s| {
+        let mut due = std::mem::take(&mut s.pull_back);
+        due.sort_unstable();
+        due.dedup();
+        due.into_iter()
+            .filter(|u| s.frozen(*u))
+            .filter_map(|u| Some((u, s.anchors.get(&u)?.clone())))
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    for (uuid, (dimension, [x, y, z])) in due {
+        let line = format!(
+            "execute in {dimension} run tp {} {x} {y} {z}",
+            store::uuid_string(uuid)
+        );
+        if !host.commands().run_command(&line) {
+            eprintln!("[staff-tools] a frozen player couldn't be put back: {line}");
+        }
+    }
 }
 
 /// `/freeze list`: who is frozen, by the name they were frozen under.

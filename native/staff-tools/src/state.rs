@@ -72,6 +72,11 @@ pub struct State {
     /// The report menus open: viewer → (window, page).
     pub report_menus: HashMap<u128, (i32, usize)>,
     pub report_menus_pending: Vec<(u128, usize)>,
+    /// Where each frozen player online is held: (dimension, feet). A teleport that isn't a staff
+    /// command (an ender pearl thrown before the freeze, a portal they stood in) is undone.
+    pub anchors: HashMap<u128, (String, [f64; 3])>,
+    /// Frozen players to put back at their anchor at the tick's end.
+    pub pull_back: Vec<u128>,
     pub ticks: u64,
 }
 
@@ -119,6 +124,8 @@ impl State {
             invsee_pending: Vec::new(),
             report_menus: HashMap::new(),
             report_menus_pending: Vec::new(),
+            anchors: HashMap::new(),
+            pull_back: Vec::new(),
             ticks: 0,
         }
     }

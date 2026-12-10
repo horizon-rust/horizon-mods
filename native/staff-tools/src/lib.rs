@@ -160,6 +160,7 @@ impl Hooks for Mod {
             modes::give(host, uuid, stack);
         }
         command::open_menus(host);
+        actions::pull_back(host);
         invsee_glue::tick(host, second);
         if !second {
             return;
@@ -288,6 +289,7 @@ impl Hooks for Mod {
             s.restores.remove(&uuid);
             s.kit_used.remove(&uuid);
             s.report_menus.remove(&uuid);
+            s.anchors.remove(&uuid);
         });
     }
 
@@ -300,6 +302,8 @@ impl Hooks for Mod {
         if state::with(|s| s.in_mode.contains(&uuid)) == Some(true) {
             modes::restock(host, uuid);
         }
+        // A frozen player who died is held where they respawned.
+        actions::anchor(host, uuid);
         if let Some(player) = host.player(uuid) {
             let entity = player.entity().id() as i32;
             state::with(|s| {
@@ -412,6 +416,45 @@ impl Hooks for Mod {
             freeze::blocks_move(event.from, event.to)
                 && state::with(|s| s.frozen(event.player)) == Some(true),
         )
+    }
+
+    /// A teleport that isn't a staff command (an ender pearl thrown before the freeze, a portal
+    /// or gateway they stood in, a spectator's jump) doesn't free a frozen player: they are put
+    /// back. A staff member's `/tp` moves where they are held.
+    fn player_teleport_cause(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerTeleportCauseEvent<'_>,
+    ) {
+        let uuid = event.player;
+        state::with(|s| {
+            if !s.frozen(uuid) {
+                return;
+            }
+            if event.cause == "command" {
+                s.anchors
+                    .insert(uuid, (event.dimension.to_owned(), event.to));
+            } else {
+                s.pull_back.push(uuid);
+            }
+        });
+    }
+
+    fn player_teleport_end_gateway(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerTeleportEndGatewayEvent<'_>,
+    ) -> Flow {
+        cancel(state::with(|s| s.frozen(event.player)) == Some(true))
+    }
+
+    /// Chorus fruit eaten while frozen.
+    fn item_consumption_teleport(
+        &self,
+        host: &mut dyn ServerHost,
+        _event: &mut mod_api::ItemConsumptionTeleportEvent<'_>,
+    ) -> Flow {
+        cancel(acting(host).is_some_and(|u| state::with(|s| s.frozen(u)) == Some(true)))
     }
 
     fn player_toggle_flight(
@@ -750,4 +793,53 @@ mod tests {
         assert_eq!(lets(&mut host, 2, "home"), [true; 3]);
         state::set(None);
     }
+
+    #[test]
+    fn a_teleport_that_is_not_a_staff_command_puts_a_frozen_player_back() {
+        let dir = store::scratch("freeze-teleport");
+        let mut host = FakeHost::new();
+        start(&dir);
+        state::with(|s| {
+            let entry = Frozen {
+                name: "Steve".into(),
+                ..Frozen::default()
+            };
+            s.freeze.as_mut().unwrap().freeze(2, entry).unwrap();
+            s.anchors
+                .insert(2, ("minecraft:overworld".into(), [1.0, 64.0, 2.0]));
+        });
+        let mut teleported = |cause: &str, dimension: &str, to: [f64; 3]| {
+            let mut event = mod_api::PlayerTeleportCauseEvent {
+                player: 2,
+                name: "Steve",
+                from: [1.0, 64.0, 2.0],
+                to,
+                dimension,
+                cause,
+            };
+            Mod.player_teleport_cause(&mut host, &mut event);
+        };
+        // An ender pearl thrown before the freeze lands.
+        teleported("ender_pearl", "minecraft:overworld", [40.0, 70.0, 9.0]);
+        // A staff member's /tp moves where they are held.
+        teleported("command", "minecraft:the_nether", [5.0, 80.0, 6.0]);
+        // A nether portal they stood in.
+        teleported("nether_portal", "minecraft:overworld", [40.0, 70.0, 5.0]);
+        actions::pull_back(&mut host);
+        let back = "execute in minecraft:the_nether run tp 00000000-0000-0000-0000-000000000002 5 80 6";
+        assert_eq!(host.commands.ran, [back]);
+        // Nobody else is held.
+        let mut event = mod_api::PlayerTeleportCauseEvent {
+            player: 3,
+            name: "Alex",
+            from: [0.0; 3],
+            to: [9.0; 3],
+            dimension: "minecraft:overworld",
+            cause: "ender_pearl",
+        };
+        Mod.player_teleport_cause(&mut host, &mut event);
+        assert_eq!(state::with(|s| s.pull_back.len()), Some(0));
+        state::set(None);
+    }
 }
+

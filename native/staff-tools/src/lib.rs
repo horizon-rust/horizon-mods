@@ -638,6 +638,7 @@ impl Hooks for Mod {
             && state::with(|s| s.in_mode.contains(&uuid)) == Some(true)
         {
             event.drops.retain(|d| modes::tool_of(&d.stack).is_none());
+            modes::died(uuid);
         }
         Flow::Continue
     }

@@ -47,6 +47,10 @@ fn write_slots(
 
 /// Puts a stack in the player's inventory (their held slot first), and drops what doesn't fit.
 pub fn give(host: &mut dyn ServerHost, uuid: u128, mut stack: ItemStack) {
+    // A kit item is never handed back nor dropped into the world: `restock` makes it again.
+    if tool_of(&stack).is_some() {
+        return;
+    }
     let Some(player) = host.player(uuid) else {
         return;
     };
@@ -93,6 +97,26 @@ pub fn give(host: &mut dyn ServerHost, uuid: u128, mut stack: ItemStack) {
     }
 }
 
+/// A stack as staff mode saves it. With the `ledger` feature (an engine with the anti-dupe
+/// ledger's mod API) it keeps the stack's identity, so the ledger sees the same items go and come
+/// back instead of items lost and new ones made. Files saved either way read with both.
+#[cfg(feature = "ledger")]
+fn saved_nbt(stack: &ItemStack, host: &dyn ServerHost) -> Option<Compound> {
+    stack.to_saved_nbt(host)
+}
+#[cfg(not(feature = "ledger"))]
+fn saved_nbt(stack: &ItemStack, host: &dyn ServerHost) -> Option<Compound> {
+    stack.to_nbt(host)
+}
+#[cfg(feature = "ledger")]
+fn from_saved_nbt(host: &dyn ServerHost, tag: &Compound) -> Option<ItemStack> {
+    ItemStack::from_saved_nbt(host, tag)
+}
+#[cfg(not(feature = "ledger"))]
+fn from_saved_nbt(host: &dyn ServerHost, tag: &Compound) -> Option<ItemStack> {
+    ItemStack::from_nbt(host, tag)
+}
+
 struct HostBag<'a> {
     host: &'a mut dyn ServerHost,
     uuid: u128,
@@ -111,7 +135,7 @@ impl Bag for HostBag<'_> {
     }
 
     fn encode(&mut self, stack: &ItemStack) -> Option<String> {
-        let tag = Tag::Compound(stack.to_nbt(self.host)?);
+        let tag = Tag::Compound(saved_nbt(stack, self.host)?);
         let bytes = nbt_codec::write_network(&tag)?;
         Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
     }
@@ -125,7 +149,7 @@ impl Bag for HostBag<'_> {
             .map(|i| u8::from_str_radix(&saved[i..i + 2], 16).ok())
             .collect::<Option<Vec<u8>>>()?;
         match nbt_codec::read_network(&bytes)? {
-            Tag::Compound(tag) => ItemStack::from_nbt(self.host, &tag),
+            Tag::Compound(tag) => from_saved_nbt(self.host, &tag),
             _ => None,
         }
     }
@@ -269,6 +293,15 @@ pub fn restore(host: &mut dyn ServerHost, uuid: u128) {
     }
 }
 
+/// A staff member died in staff mode: their saved inventory goes back at the next join whatever
+/// they hold then.
+pub fn died(uuid: u128) {
+    let modes = state::with(|s| s.modes.clone());
+    if let Some(Err(e)) = modes.map(|m| m.died(uuid)) {
+        eprintln!("[staff-tools] {e}");
+    }
+}
+
 /// A respawn emptied a staff member's inventory: the kit again, in its empty slots.
 pub fn restock(host: &mut dyn ServerHost, uuid: u128) {
     let Ok(mut slots) = read_slots(host, uuid) else {
@@ -303,6 +336,10 @@ pub fn use_tool(host: &mut dyn ServerHost, uuid: u128, tool: Tool, target: Optio
         return;
     }
     let actor = Actor::player(host, uuid);
+    // A frozen staff member's kit is as frozen as their hands (the teleport would free them).
+    if state::with(|s| s.frozen(uuid)) == Some(true) {
+        return actor.answer(host, "frozen-command", &[]);
+    }
     let node = match tool {
         Tool::Vanish => perm::VANISH,
         Tool::Freeze => perm::FREEZE,

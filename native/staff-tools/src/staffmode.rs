@@ -88,6 +88,9 @@ pub struct Saved {
     pub vanished: bool,
     /// The filled slots: (slot, the stack's network NBT in hex).
     pub slots: Vec<(u32, String)>,
+    /// They died in staff mode: their inventory then held only the kit (and what they were given
+    /// meanwhile, dropped at death), so a join gives the saved one back whatever they hold.
+    pub died: bool,
 }
 
 /// What a join did.
@@ -167,6 +170,7 @@ impl Modes {
             state: State::Active,
             vanished,
             slots,
+            died: false,
         };
         store::write_json(&self.path(uuid), &saved)?;
         let mut kit = vec![None; SLOTS];
@@ -180,17 +184,46 @@ impl Modes {
         Ok(())
     }
 
+    /// Notes that the player died in staff mode (see [`Saved::died`]).
+    pub fn died(&self, uuid: u128) -> Result<(), String> {
+        let Some(mut saved) = self.load(uuid)? else {
+            return Ok(());
+        };
+        if saved.state != State::Active || saved.died {
+            return Ok(());
+        }
+        saved.died = true;
+        store::write_json(&self.path(uuid), &saved)
+    }
+
     /// Puts the saved inventory back. Anything else the player was given meanwhile stays theirs.
-    /// On an error nothing changed and the saved copy is kept.
+    /// A saved stack that no longer reads (an item gone from the game) is kept aside in
+    /// `<uuid>.<at>.unreadable.json`, so the rest still comes back. On an error nothing changed
+    /// and the saved copy is kept.
     pub fn leave<B: Bag>(&self, uuid: u128, bag: &mut B) -> Result<Saved, String> {
         let mut saved = self.load(uuid)?.ok_or("no inventory is saved")?;
         let mut slots = vec![None; SLOTS];
+        let mut unreadable = Vec::new();
         for (slot, text) in &saved.slots {
             let cell = slots.get_mut(*slot as usize);
             match (cell, bag.decode(text)) {
                 (Some(cell), Some(stack)) => *cell = Some(stack),
-                _ => return Err(format!("the saved stack of slot {slot} can't be read")),
+                _ => unreadable.push((*slot, text.clone())),
             }
+        }
+        if !unreadable.is_empty() {
+            let aside = Saved {
+                slots: unreadable,
+                ..saved.clone()
+            };
+            let path = self.path(uuid).with_extension(format!("{}.unreadable.json", saved.at));
+            store::write_json(&path, &aside)?;
+            eprintln!(
+                "[staff-tools] !! {} saved stack(s) of {} can't be read any more: kept in {}",
+                aside.slots.len(),
+                saved.name,
+                path.display()
+            );
         }
         let extra: Vec<B::Stack> = bag
             .read()?
@@ -216,7 +249,8 @@ impl Modes {
         };
         let slots = bag.read()?;
         let kit = slots.iter().flatten().any(|s| bag.tool(s).is_some());
-        let cleared = saved.state == State::Active && slots.iter().all(Option::is_none);
+        let cleared =
+            saved.state == State::Active && (saved.died || slots.iter().all(Option::is_none));
         if kit || cleared {
             return self.leave(uuid, bag).map(|_| Joined::Restored);
         }
@@ -275,7 +309,7 @@ mod tests {
             Some(stack.clone())
         }
         fn decode(&mut self, saved: &str) -> Option<String> {
-            Some(saved.to_owned())
+            (saved != "gone").then(|| saved.to_owned())
         }
         fn kit(&mut self, tool: Tool) -> Option<String> {
             Some(format!("kit:{}", tool.id()))
@@ -348,5 +382,40 @@ mod tests {
         };
         assert!(matches!(modes.join(1, &mut bag), Ok(Joined::Restored)));
         assert_eq!(bag.items(), REAL);
+    }
+
+    #[test]
+    fn a_death_in_staff_mode_gives_the_inventory_back_whatever_is_held_at_the_join() {
+        let dir = store::scratch("mode-died");
+        let modes = Modes::new(&dir);
+        modes
+            .enter(1, "Alex", false, &mut Fake::with(&REAL))
+            .unwrap();
+        modes.died(1).unwrap();
+        // They left at the death screen, respawned with no kit and picked up an apple at once.
+        let mut bag = Fake::with(&[(3, "apple")]);
+        assert!(matches!(modes.join(1, &mut bag), Ok(Joined::Restored)));
+        assert_eq!(bag.items(), REAL);
+        assert_eq!(bag.given, ["apple"]);
+    }
+
+    #[test]
+    fn a_saved_stack_that_no_longer_reads_is_kept_aside_and_the_rest_comes_back() {
+        let dir = store::scratch("mode-unreadable");
+        let modes = Modes::new(&dir);
+        let mut bag = Fake::with(&REAL);
+        modes.enter(1, "Alex", false, &mut bag).unwrap();
+        // The diamonds' item left the game meanwhile.
+        let mut saved = modes.load(1).unwrap().unwrap();
+        saved.slots[1].1 = "gone".into();
+        store::write_json(&modes.path(1), &saved).unwrap();
+        let back = modes.leave(1, &mut bag).unwrap();
+        assert_eq!(bag.items(), [(0, "sword"), (39, "helmet")]);
+        let aside = modes
+            .path(1)
+            .with_extension(format!("{}.unreadable.json", back.at));
+        let kept: Saved = serde_json::from_slice(&std::fs::read(aside).unwrap()).unwrap();
+        assert_eq!(kept.slots, [(9, "gone".to_owned())]);
+        assert!(!modes.holds(1));
     }
 }

@@ -161,12 +161,33 @@ pub fn tick(host: &mut dyn ServerHost, second: bool) {
             close(host, viewer);
             continue;
         }
+        // A viewer who lost the node or the rank since it opened stops seeing the inventory.
+        if !still_allowed(host, viewer) {
+            host.close_menu(viewer);
+            close(host, viewer);
+            continue;
+        }
         let changed = with_view(host, |invsee, world| invsee.refresh(viewer, world));
         if changed == Some(true) {
             let items = cells(host, viewer);
             menu::set_items(host, viewer, items);
         }
     }
+}
+
+/// Whether `viewer` may still see the inventory their menu shows: the kind's node, and a rank
+/// above the target's.
+fn still_allowed(host: &mut dyn ServerHost, viewer: u128) -> bool {
+    let view = state::with(|s| s.invsee.views.get(&viewer).map(|v| (v.kind, v.target))).flatten();
+    let Some((kind, target)) = view else {
+        return false;
+    };
+    let node = match kind {
+        Kind::Ender => perm::ENDERSEE,
+        Kind::Player => perm::INVSEE,
+    };
+    perm::has(host, viewer, node)
+        && (viewer == target || Actor::player(host, viewer).may_act_on(host, target))
 }
 
 /// Lends the views and the game together, the state taken out so a host call can't meet it held.

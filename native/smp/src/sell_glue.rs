@@ -5,7 +5,7 @@
 //! (`/ah claim`). Each stack is encoded as it goes in, so that mail never needs the game. `/sell` takes no arguments:
 //! `/sell all` and the like do nothing.
 
-use super::{Smp, decode_stack, tell, whole_of};
+use super::{Provenance, Smp, decode_stack, tell, whole_of};
 use crate::{
     host::{Game, native_menu_inventory_slot, plain},
     smp_auction::Whole,
@@ -102,6 +102,10 @@ pub(super) fn clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32)
             let whole = whole_of(game, &stack)
                 .filter(|w| decode_stack(game, &w.data).as_ref() == Some(&stack));
             match (b.slots.iter().position(Option::is_none), whole) {
+                // As the auction house: a stack the anti-dupe ledger holds isn't sold for coins.
+                _ if stack.held_in_quarantine() => out.push(Out::Error(
+                    "That stack is quarantined and can't be sold.".into(),
+                )),
                 (None, _) => out.push(Out::Error("The sell menu is full.".into())),
                 (_, None) => out.push(Out::Error(
                     "That stack can't go in the sell menu: its data wouldn't come back the same."

@@ -442,7 +442,8 @@ pub fn purge(host: &mut dyn ServerHost, actor: &Actor, target: u128, name: &str)
         return actor.answer(host, "rank", &[("player", name)]);
     }
     let removed = state::with(|s| -> Result<usize, String> {
-        let mut removed = s.log.purge(target)? + s.reports.purge(target)?;
+        let own_actions = actor.uuid != Some(target);
+        let mut removed = s.log.purge(target, own_actions)? + s.reports.purge(target)?;
         if let Ok(last) = &mut s.last {
             removed += last.purge(target)?;
         }

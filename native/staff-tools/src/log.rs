@@ -72,9 +72,11 @@ impl StaffLog {
     }
 
     /// Removes every line naming `uuid`, as staff or as target.
-    pub fn purge(&self, uuid: u128) -> Result<usize, String> {
+    /// Removes the lines about the player. `own_actions`: also those of what they did as staff;
+    /// false when a staff member purges themselves, so nobody can wipe their own trail.
+    pub fn purge(&self, uuid: u128, own_actions: bool) -> Result<usize, String> {
         let uuid = store::uuid_string(uuid);
-        let about = |e: &Entry| e.about(&uuid);
+        let about = |e: &Entry| e.target == uuid || (own_actions && e.by == uuid);
         Ok(store::purge_lines(&self.path, about)?
             + store::purge_lines(&store::rotated(&self.path), about)?)
     }
@@ -103,9 +105,12 @@ mod tests {
         assert_eq!((page.page, page.pages, page.rows.len()), (2, 2, 2));
         assert_eq!(page.rows[0].time, 1, "newest first, ten a page");
         assert_eq!(log.page(Some(3), 1).rows.len(), 6);
-        assert_eq!(log.purge(3), Ok(6));
+        assert_eq!(log.purge(3, true), Ok(6));
         assert_eq!(log.page(Some(1), 1).rows.len(), 6);
-        assert_eq!(log.purge(1), Ok(6));
+        // The staff member purging themselves keeps the trail of what they did.
+        assert_eq!(log.purge(1, false), Ok(0));
+        assert_eq!(log.page(Some(1), 1).rows.len(), 6);
+        assert_eq!(log.purge(1, true), Ok(6));
         assert!(log.page(None, 1).rows.is_empty());
     }
 }

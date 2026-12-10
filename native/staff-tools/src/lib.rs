@@ -181,6 +181,7 @@ impl Hooks for Mod {
             .map(|p| p.uuid())
             .collect();
         for uuid in online {
+            actions::drop_lost_powers(host, uuid);
             let key = state::with(|s| {
                 if s.frozen(uuid) {
                     Some("frozen-bar")
@@ -214,6 +215,7 @@ impl Hooks for Mod {
         if vanished {
             actions::apply_vanish(host, uuid, true);
         }
+        actions::drop_lost_powers(host, uuid);
         modes::restore(host, uuid);
         if frozen {
             actions::hold(host, uuid);

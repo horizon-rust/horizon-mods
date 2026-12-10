@@ -74,6 +74,27 @@ pub fn vanish_command(host: &mut dyn ServerHost, actor: &Actor, list: bool) {
     set_vanish(host, actor, uuid, &actor.name, !vanished);
 }
 
+/// A player who is vanished or in staff mode without the node for it any more (a staff member
+/// who lost their role, a vanish imported from the SMP) is shown again and leaves staff mode:
+/// nobody else could take it off them.
+pub fn drop_lost_powers(host: &mut dyn ServerHost, uuid: u128) {
+    let Some((vanished, in_mode)) = state::with(|s| (s.vanished(uuid), s.in_mode.contains(&uuid)))
+    else {
+        return;
+    };
+    if in_mode && perm::denied(host, uuid, perm::MODE) {
+        let actor = Actor::player(host, uuid);
+        println!("[staff-tools] {} lost {}: staff mode ends", actor.name, perm::MODE);
+        crate::modes::leave(host, &actor, uuid, true);
+    }
+    let vanished = vanished && state::with(|s| s.vanished(uuid)) == Some(true);
+    if vanished && perm::denied(host, uuid, perm::VANISH) {
+        let actor = Actor::player(host, uuid);
+        println!("[staff-tools] {} lost {}: shown again", actor.name, perm::VANISH);
+        set_vanish(host, &actor, uuid, &actor.name, false);
+    }
+}
+
 /// What a frozen or staff-mode player loses at once: any open menu, and their ride.
 pub fn hold(host: &mut dyn ServerHost, uuid: u128) {
     let Some(player) = host.player(uuid) else {

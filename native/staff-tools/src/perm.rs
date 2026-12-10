@@ -64,6 +64,19 @@ pub fn has(host: &mut dyn ServerHost, uuid: u128, name: &str) -> bool {
     }
 }
 
+/// Whether the player definitely lacks the node: the handler said no (or, without a handler,
+/// their operator level is below the node's). A handler error is no answer, so a glitch never
+/// takes a staff member's vanish away.
+pub fn denied(host: &mut dyn ServerHost, uuid: u128, name: &str) -> bool {
+    match host.permission_query(&node(name), uuid, &[]) {
+        Ok(PermissionValue::Boolean(granted)) => !granted,
+        Err(PermissionError::NotInitialized | PermissionError::Unregistered) => {
+            host.operator_level(uuid).unwrap_or(0) < level(name)
+        }
+        _ => false,
+    }
+}
+
 /// The online players who hold the node.
 pub fn holders(host: &mut dyn ServerHost, name: &str) -> Vec<u128> {
     let online: Vec<u128> = host

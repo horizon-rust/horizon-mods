@@ -14,7 +14,7 @@ Crystal Visuals is a clean-room Rust PvP and visual enhancement native mod for H
 
 **Multiplayer Warning:** The master toggle (`enabled = false`) and Fullbright (`fullbright_enabled = false`) default to **off**. Visual and combat HUD features such as Fullbright, Target HUD, or Armor/Inventory overlays may be disallowed or flagged on third-party multiplayer servers. Check server rules before enabling them.
 
-This mod uses `#![deny(unsafe_code)]`, makes no network requests, and collects no telemetry. All four `[[native.mixin]]` targets are documented in the repository README.
+This mod uses `#![deny(unsafe_code)]`, makes no network requests, and collects no telemetry. All four `[[native.mixin]]` targets are declared in `horizon-mod.toml` (`horizon_client::game::totem::Game::item_activation_geometry`, `horizon_client::game::armor_stands::Game::stack_armor_layers`, `horizon_client::game::armor_stands::Game::worn_armor_layers`, and `horizon_client::game::bossbars::Game::publish_boss_bars`).
 
 Includes clean-room Rust ports of MIT-licensed [View Model](https://github.com/I-No-oNe/View-Model) (I-No-oNe), [ShulkerBoxTooltip](https://github.com/MisterPeModder/ShulkerBoxTooltip) (MisterPeModder), and [uku's Armor HUD](https://github.com/uku3lig/armor-hud) (uku3lig), plus clean-room visual inspiration from Soup Visual (Padej_) with zero copied code or assets.
 """

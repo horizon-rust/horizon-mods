@@ -27,7 +27,7 @@ message = "Join once more to get in."
 [names]
 enabled = true
 pattern = ""              # a regex of refused names, e.g. "(?i)^(bot|raid)"
-min_length = 3
+min_length = 1
 max_length = 16
 compare_last = 16         # attack mode: compare a name with the last 16...
 max_distance = 1          # ...digit runs counting as one character...
@@ -58,6 +58,7 @@ max_entries = 10000
 [bypass]
 operators = true          # names in ops.json
 whitelist = true          # names in whitelist.json
+local = true              # loopback, private and link-local addresses (a proxy, tunnel or port forward)
 addresses = []            # e.g. ["192.168.0.0/16", "203.0.113.7"]
 
 [block] # repeat offenders, by address

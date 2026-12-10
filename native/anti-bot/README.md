@@ -34,7 +34,9 @@ configuration running; a refused file at server start leaves the mod off, with a
 ## Limits
 
 - **Behind a proxy** (Velocity, BungeeCord, a TCP proxy) every connection comes from the proxy's address, so the
-  per-address checks would treat all players as one. Run protection on the proxy instead.
+  per-address checks would treat all players as one. Loopback, private and link-local addresses are left alone by
+  default (`bypass.local`), as the engine's own per-address caps do; a proxy on a public address goes in
+  `bypass.addresses`. Run protection on the proxy instead.
 - **`enable-status=false`** means nobody can ping: turn the `[ping]` check off.
 - A status ping the game does not get to (more than 64 waiting at once) is not recorded; that player is asked to ping
   again.

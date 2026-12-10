@@ -1,6 +1,6 @@
 //! `config/anti_bot.toml`. Everything is off until `enabled = true`; each check then has its own
 //! switch, thresholds and refusal message.
-use std::time::Duration;
+use std::{net::IpAddr, time::Duration};
 
 use ipnet::IpNet;
 use mod_api::{ConfigFileError, ConfigPath, ServerHost};
@@ -130,7 +130,9 @@ impl Default for Names {
         Self {
             enabled: true,
             pattern: String::new(),
-            min_length: 3,
+            // Vanilla takes any name of 1 to 16 characters, and old Mojang accounts have 1- and
+            // 2-letter names.
+            min_length: 1,
             max_length: 16,
             compare_last: 16,
             max_distance: 1,
@@ -214,10 +216,22 @@ impl Default for Verified {
 pub(crate) struct Bypass {
     pub operators: bool,
     pub whitelist: bool,
+    /// Loopback, private and link-local addresses: a proxy, a tunnel or a container's port forward
+    /// hands every player over from one of those, so per-address checks would treat them as one.
+    /// The engine's own per-address caps leave them out for the same reason.
+    pub local: bool,
     /// Addresses and CIDR ranges nothing here applies to.
     pub addresses: Vec<String>,
     #[serde(skip)]
     pub ranges: Vec<IpNet>,
+}
+
+impl Bypass {
+    /// Whether nothing here applies to connections from `ip`.
+    pub fn address(&self, ip: IpAddr) -> bool {
+        (self.local && crate::checks::local_address(ip))
+            || crate::checks::in_ranges(ip, &self.ranges)
+    }
 }
 
 impl Default for Bypass {
@@ -225,6 +239,7 @@ impl Default for Bypass {
         Self {
             operators: true,
             whitelist: true,
+            local: true,
             addresses: Vec::new(),
             ranges: Vec::new(),
         }

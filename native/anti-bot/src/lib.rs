@@ -145,13 +145,12 @@ impl Runtime {
     }
 
     fn bypassed(&self, address: IpAddr, name: &str) -> bool {
-        checks::in_ranges(address, &self.config.bypass.ranges)
-            || self.trusted.contains(&name.to_ascii_lowercase())
+        self.config.bypass.address(address) || self.trusted.contains(&name.to_ascii_lowercase())
     }
 
     /// Whether a new connection is closed.
     fn accept(&mut self, address: IpAddr, now: Duration, unix: u64) -> bool {
-        if checks::in_ranges(address, &self.config.bypass.ranges) {
+        if self.config.bypass.address(address) {
             return false;
         }
         let verified = &self.verified;
@@ -223,7 +222,7 @@ impl Runtime {
             return false;
         };
         if !chat.enabled
-            || checks::in_ranges(session.address, &self.config.bypass.ranges)
+            || self.config.bypass.address(session.address)
             || self.trusted.contains(&session.name.to_ascii_lowercase())
         {
             return false;
@@ -876,5 +875,29 @@ mod tests {
         }
         assert!(runtime.guard.new_blocks.is_empty());
         assert!(runtime.accept(address, at(0), 500), "still throttled");
+    }
+
+    #[test]
+    fn a_proxy_on_a_local_address_is_left_alone_unless_the_config_says_otherwise() {
+        let throttled = "[throttle]\nper_ip_burst = 1\nper_ip_per_second = 0.001\n";
+        for proxy in ["127.0.0.1", "10.0.0.2", "::1", "::ffff:192.168.1.4"] {
+            let mut open = runtime(throttled);
+            for _ in 0..30 {
+                assert!(!open.accept(ip(proxy), at(0), 0), "{proxy}");
+            }
+            let mut strict = runtime(&format!("{throttled}[bypass]\nlocal = false\n"));
+            strict.accept(ip(proxy), at(0), 0);
+            assert!(
+                strict.accept(ip(proxy), at(0), 0),
+                "{proxy} with local = false"
+            );
+        }
+    }
+
+    #[test]
+    fn a_one_letter_name_joins_by_default() {
+        let mut runtime = runtime("");
+        assert_eq!(runtime.login(ip(SHARED), "Q", at(0), 0), None);
+        assert_eq!(runtime.login(ip(SHARED), "ab", at(1), 0), None);
     }
 }

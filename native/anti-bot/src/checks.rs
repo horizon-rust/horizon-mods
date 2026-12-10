@@ -80,6 +80,22 @@ pub(crate) fn in_ranges(ip: IpAddr, ranges: &[IpNet]) -> bool {
     ranges.iter().any(|range| range.contains(&ip))
 }
 
+/// Whether `ip` is this machine's or the local network's: loopback, private, link-local, unique
+/// local, or an IPv4 one of those mapped into IPv6.
+pub(crate) fn local_address(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| local_address(IpAddr::V4(v4)))
+        }
+    }
+}
+
 /// Whether a name passes the length limits and matches no refused pattern.
 pub(crate) fn name_allowed(name: &str, pattern: Option<&Regex>, min: usize, max: usize) -> bool {
     (min..=max).contains(&name.chars().count()) && !pattern.is_some_and(|p| p.is_match(name))

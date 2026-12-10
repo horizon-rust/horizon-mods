@@ -15,6 +15,7 @@ mod config;
 mod containers;
 mod format;
 mod glue;
+mod items;
 mod params;
 mod record;
 mod rollback;
@@ -152,7 +153,7 @@ impl Hooks for Mod {
         _event: &mut mod_api::BreakBlockEvent<'_>,
     ) -> Flow {
         match host.players().acting_player() {
-            Some(p) if command::inspecting(p.uuid()) => Flow::Cancel,
+            Some(p) if command::inspecting(host, p.uuid()) => Flow::Cancel,
             _ => Flow::Continue,
         }
     }
@@ -166,7 +167,7 @@ impl Hooks for Mod {
         let Some(player) = host.players().acting_player() else {
             return Flow::Continue;
         };
-        if !command::inspecting(player.uuid()) {
+        if !command::inspecting(host, player.uuid()) {
             return Flow::Continue;
         }
         let dimension = host.dimension();
@@ -189,7 +190,7 @@ impl Hooks for Mod {
             return Flow::Continue;
         }
         let dimension = host.dimension();
-        if command::inspecting(click.player) {
+        if command::inspecting(host, click.player) {
             let container = host
                 .level(dimension)
                 .and_then(|level| level.capability(host, &mod_api::STORAGE, click.pos, None))

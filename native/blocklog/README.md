@@ -33,6 +33,7 @@ aren't logged: the rows it undid are marked instead, and show `(rolled back)` in
 | `/co restore <parameters>` (`/co rs`) | `blocklog.restore` (3) | Make the rolled back changes those parameters find again |
 | `... #preview` | the command's node | With a rollback or restore: show its blocks to you only, changing nothing |
 | `... #confirm` | the command's node | With a rollback or restore of more than `max-rollback-rows` rows: do it anyway |
+| `... #items` | `blocklog.rollback.items` (4) | With a rollback or restore: move items too (see below: this can duplicate items) |
 | `/co apply` / `/co cancel` | the node of the preview's kind (`blocklog.rollback` or `blocklog.restore`) | Apply your preview (worked out again from its rows, so rows another operation has handled since aren't written twice), or cancel it (the real blocks show again) |
 | `/co undo` | the node of the operation it reverts | Revert your last rollback (a restore of the same rows) or restore (a rollback); items go back as far as they really moved |
 | `/co purge t:<time> u:<player>` | `blocklog.purge` (4) | Delete everything older than `<time>` (at least a day), or every row of these players (any age, or older than `t:` when it's given too) |
@@ -60,6 +61,7 @@ CoreProtect's syntax, any order:
 | a number | `2` | The page |
 | `#preview` | | Rollback and restore only: a preview |
 | `#confirm` | | Rollback and restore only: go ahead above `max-rollback-rows` |
+| `#items` | | Rollback and restore only: move items too |
 
 ### Rollback and restore
 
@@ -71,8 +73,17 @@ until it is repeated with `#confirm`, since the server thread writes every row; 
 a couple of thousand a tick. Clicks, chat and the rest of the text aren't undone. Without `a:` only blocks and
 containers are taken: `/co rb u:Steve t:1d` doesn't summon the mobs Steve killed (`a:kill` does).
 
+- **Items stay out unless `#items` is given.** Items a rollback would put back are usually still in someone's
+  inventory: a broken chest's contents dropped and were picked up, a mob's equipment dropped when it died, items taken
+  from a chest are in the taker's inventory. Writing them back would duplicate them, and the server's item ledger sees
+  such items as new, not as copies. So by default a rollback or restore writes blocks and block entities without
+  the items in them (a chest comes back empty, with its name and lock; a sign with its text), leaves container rows
+  alone (not marked, so a later `#items` run can still take them), summons killed mobs without their equipment, and
+  never writes over a block that holds items now (an edit would delete them). It says how many it left out.
+  `#items` (node `blocklog.rollback.items`, operator level 4) writes them all, and the server log names who ran it:
+  take the items off the griefer first, or the server gets copies.
 - **Blocks:** each place goes back to what was there before the oldest change found (a rollback) or to what the newest
-  one left (a restore), with its block entity: a broken chest comes back with the items it held, a sign with its text.
+  one left (a restore), with its block entity: with `#items`, a broken chest comes back with the items it held.
   The blocks are written in batches of 8 chunks through `edit_blocks`, after their level's tick, as many batches a tick
   as `tick-budget-us` allows; no neighbour is told (as CoreProtect writes them), and the chunks go to the players whole,
   through the anti-xray's obfuscation when it's installed. Chunks that aren't loaded are loaded for their batch under a
@@ -93,7 +104,8 @@ containers are taken: `/co rb u:Steve t:1d` doesn't summon the mobs Steve killed
 `config/blocklog/config.toml` beside `server.properties` (every key optional):
 
 ```toml
-retention-days = 0          # days a row is kept; 0 keeps everything (CoreProtect's default)
+retention-days = 30         # days a row is kept; 0 keeps everything (CoreProtect's default). A row takes
+                            # about 130 bytes: 5 million changes a day are about 650 MB a day
 skip-commands = ["login", "register", "l", "reg", "changepassword"]   # logged without their arguments
 log-blocks = true
 log-containers = true

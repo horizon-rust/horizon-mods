@@ -11,7 +11,8 @@ pub const DEFAULT_SKIP_COMMANDS: [&str; 5] = ["login", "register", "l", "reg", "
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Config {
-    /// Days a row is kept; 0 keeps everything (CoreProtect's default).
+    /// Days a row is kept; 0 keeps everything (CoreProtect's default). 30 by default: a busy
+    /// server writes hundreds of megabytes a day.
     pub retention_days: u32,
     /// Command roots logged without arguments.
     pub skip_commands: Vec<String>,
@@ -59,7 +60,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            retention_days: 0,
+            retention_days: 30,
             skip_commands: DEFAULT_SKIP_COMMANDS.map(str::to_owned).to_vec(),
             log_blocks: true,
             log_containers: true,
@@ -146,7 +147,7 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
     ("needs-player", "&cOnly a player can do this."),
     (
         "help",
-        "&7/co inspect &f- click blocks to see their history\n&7/co lookup u:<player> t:<time> r:<radius> a:<action> b:<blocks> e:<exclude> &f- search the log\n&7/co lookup <page> &f- another page of the last lookup\n&7/co menu [page] &f- the last lookup as a chest menu\n&7/co rollback u:<player> t:<time> r:<radius> a:<action> b:<blocks> e:<exclude> [#preview] [#confirm] &f- undo changes\n&7/co restore <same parameters> &f- redo what a rollback undid\n&7/co apply &f/ &7/co cancel &f- apply or cancel a preview\n&7/co undo &f- revert your last rollback or restore\n&7/co purge t:<time> u:<player> &f- delete what is older, or a player's rows",
+        "&7/co inspect &f- click blocks to see their history\n&7/co lookup u:<player> t:<time> r:<radius> a:<action> b:<blocks> e:<exclude> &f- search the log\n&7/co lookup <page> &f- another page of the last lookup\n&7/co menu [page] &f- the last lookup as a chest menu\n&7/co rollback u:<player> t:<time> r:<radius> a:<action> b:<blocks> e:<exclude> [#preview] [#confirm] [#items] &f- undo changes\n&7/co restore <same parameters> &f- redo what a rollback undid\n&7/co apply &f/ &7/co cancel &f- apply or cancel a preview\n&7/co undo &f- revert your last rollback or restore\n&7/co purge t:<time> u:<player> &f- delete what is older, or a player's rows",
     ),
     (
         "inspect-on",
@@ -261,6 +262,14 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
         "rollback-busy",
         "&cA rollback or restore is already running. Wait for it to finish.",
     ),
+    (
+        "items-needs-permission",
+        "&cYou don't have permission to move items in a rollback (#items).",
+    ),
+    (
+        "rollback-withheld",
+        "&e{count} item stacks or container changes left out: without #items a rollback writes no items, as the ones it would put back may already be in someone's inventory.",
+    ),
     ("rollback-none", "&7Nothing to roll back."),
     ("restore-none", "&7Nothing to restore."),
     (
@@ -281,7 +290,7 @@ const DEFAULT_MESSAGES: &[(&str, &str)] = &[
     ),
     (
         "rollback-skipped",
-        " &e{count} left out: a container no longer there or too full or too empty, a chunk that didn't load, or a state, item or entity the server doesn't know.",
+        " &e{count} left out: a block that holds items now, a container no longer there or too full or too empty, a chunk that didn't load, or a state, item or entity the server doesn't know.",
     ),
     (
         "preview-shown",

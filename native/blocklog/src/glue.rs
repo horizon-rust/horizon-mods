@@ -3,8 +3,7 @@
 //! host call that could run another hook.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mod_api::{
@@ -35,7 +34,6 @@ struct Opened {
 
 pub struct State {
     worker: Option<Worker>,
-    pub db: Option<PathBuf>,
     /// Why the log isn't running, when it isn't.
     pub error: Option<String>,
     pub config: Config,
@@ -51,8 +49,8 @@ pub struct State {
     kills: HashMap<u32, Change>,
     /// The online players' names: `block_changed_by` names a player by UUID only.
     names: HashMap<u128, String>,
-    /// Block states as text, as the log writes them.
-    states: HashMap<BlockState, String>,
+    /// Block states as text, as the log writes them (shared: most changes are read and dropped).
+    states: HashMap<BlockState, Arc<str>>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -145,7 +143,6 @@ pub fn start(host: &mut dyn ServerHost) {
         .unwrap_or_else(|e| e.into_inner())
         .replace(State {
             worker,
-            db: Some(db),
             error,
             config,
             messages,
@@ -244,11 +241,11 @@ pub fn block_changed(
         return;
     }
     with(|s| {
-        let mut text = |state: BlockState| -> Option<String> {
+        let mut text = |state: BlockState| -> Option<Arc<str>> {
             if let Some(known) = s.states.get(&state) {
                 return Some(known.clone());
             }
-            let text = level.state_string(state)?;
+            let text: Arc<str> = level.state_string(state)?.into();
             s.states.insert(state, text.clone());
             Some(text)
         };
@@ -283,12 +280,12 @@ pub fn block_changed(
         let data = old_block_entity.and_then(|c| Tag::Compound(c).to_network_bytes().ok());
         let mut c = if causes::is_air(new_id) {
             let mut c = change(actor, place, Action::Break, old_id);
-            c.state = Some(old);
+            c.state = Some(old.to_string());
             c
         } else {
             let mut c = change(actor, place, Action::Place, new_id);
-            c.state = Some(new);
-            c.old = Some(old);
+            c.state = Some(new.to_string());
+            c.old = Some(old.to_string());
             c
         };
         c.data = data;
@@ -484,8 +481,10 @@ pub fn dying(host: &mut dyn ServerHost, entity: u32, kind: &str, causing: i32) {
         return;
     };
     let actor = player_actor(host_ref, killer);
-    let data = host
-        .entity(entity)
+    // A player isn't brought back by a rollback: their data (inventory included) isn't kept.
+    let data = (kind != "minecraft:player")
+        .then(|| host.entity(entity))
+        .flatten()
         .and_then(|e| e.nbt(host))
         .map(revivable)
         .and_then(|c| Tag::Compound(c).to_network_bytes().ok());
@@ -510,6 +509,12 @@ fn revivable(mut nbt: Compound) -> Compound {
         nbt.remove(&key.into());
     }
     nbt
+}
+
+/// The tick ended: a death `living_death_post` didn't confirm in it (a totem, a mod that
+/// cancelled it) didn't happen.
+pub fn tick_ended() {
+    with(|s| s.kills.clear());
 }
 
 /// The death went through.

@@ -24,13 +24,16 @@ pub const LOOKUP_CHAT: &str = "blocklog.lookup.chat";
 pub const ROLLBACK: &str = "blocklog.rollback";
 pub const RESTORE: &str = "blocklog.restore";
 pub const PURGE: &str = "blocklog.purge";
-const NODES: [(&str, u8); 6] = [
+/// `#items`: a rollback or restore that moves items, which can duplicate them.
+pub const ITEMS: &str = "blocklog.rollback.items";
+const NODES: [(&str, u8); 7] = [
     (INSPECT, 3),
     (LOOKUP, 3),
     (LOOKUP_CHAT, 3),
     (ROLLBACK, 3),
     (RESTORE, 3),
     (PURGE, 4),
+    (ITEMS, 4),
 ];
 
 fn node(name: &str) -> PermissionNode {
@@ -361,8 +364,8 @@ fn lookup(host: &mut dyn ServerHost, source: &CommandSource, words: &str) {
     ask(host, to, Shown::Lookup, filter, page);
 }
 
-/// Sends a lookup to the reader. The console's runs here and now, so its answer reaches the
-/// console while its command still runs.
+/// Sends a lookup to the reader thread; its answer comes at a tick's end (the console's in the
+/// server log). A lookup never runs on the server thread: one over the whole log can take seconds.
 fn ask(host: &mut dyn ServerHost, to: Asker, shown: Shown, filter: Filter, page: u32) {
     let per_page = match shown {
         Shown::Menu => MENU_ROWS,
@@ -371,30 +374,13 @@ fn ask(host: &mut dyn ServerHost, to: Asker, shown: Shown, filter: Filter, page:
     if shown != Shown::Menu || matches!(to, Asker::Console) {
         glue::with(|s| s.last.insert(to, filter.clone()));
     }
-    if to == Asker::Console {
-        let db = glue::with(|s| s.db.clone()).flatten();
-        let result = db
-            .ok_or_else(|| LookupError::Database("no database".into()))
-            .and_then(|db| {
-                rusqlite::Connection::open_with_flags(
-                    &db,
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-                )
-                .map_err(LookupError::from)
-            })
-            .and_then(|conn| crate::store::lookup(&conn, &filter, page, per_page));
-        for line in page_lines(&result, shown) {
-            reply(host, &line);
-        }
-        return;
-    }
     let sent = glue::with(|s| {
         s.worker()
             .map(|w| w.lookup(to, shown, filter, page, per_page))
             .is_ok()
     })
     .unwrap_or(false);
-    if sent && shown == Shown::Lookup {
+    if sent && matches!(shown, Shown::Lookup) {
         reply(host, &message("lookup-searching", &[]));
     }
 }
@@ -436,6 +422,14 @@ fn error_line(error: &LookupError) -> String {
     match error {
         LookupError::UnknownUser(user) => message("unknown-user", &[("user", user)]),
         LookupError::Database(error) => message("database-error", &[("error", error)]),
+        LookupError::TooMany(rows) => {
+            let max = glue::with(|s| s.config.max_rollback_rows).unwrap_or(0);
+            let max = if max == 0 { HARD_MAX_ROWS } else { max as u64 };
+            message(
+                "rollback-too-many",
+                &[("rows", &rows.to_string()), ("max", &max.to_string())],
+            )
+        }
     }
 }
 
@@ -671,6 +665,7 @@ pub fn deliver(host: &mut dyn ServerHost) {
             } => planned(host, to, op, preview, confirmed, result),
         }
     }
+    glue::tick_ended();
     rollback::pump(host);
     if let Some(finished) = rollback::tick(host) {
         finish(host, finished);
@@ -729,6 +724,10 @@ fn operate(host: &mut dyn ServerHost, source: &CommandSource, op: Op, words: &st
         reply(host, &message("preview-needs-player", &[]));
         return;
     }
+    if params.items && !allowed(host, source, ITEMS) {
+        reply(host, &message("items-needs-permission", &[]));
+        return;
+    }
     let mut filter = match filter_of(host, source, &params) {
         Ok(filter) => filter,
         Err(line) => {
@@ -748,6 +747,7 @@ fn operate(host: &mut dyn ServerHost, source: &CommandSource, op: Op, words: &st
         op,
         params.preview,
         params.confirm,
+        params.items,
         Selection::Filter(filter),
     );
 }
@@ -778,6 +778,9 @@ fn rollback_actions(params: &Params, asked: &[Action]) -> Vec<Action> {
         .collect()
 }
 
+/// The most rows one rollback or restore takes, even with `#confirm`.
+const HARD_MAX_ROWS: u64 = 1_000_000;
+
 /// What a rollback or restore without `a:` works on.
 const ROLLBACK_DEFAULT: [Action; 4] = [
     Action::Break,
@@ -792,11 +795,30 @@ fn plan(
     op: Op,
     preview: bool,
     confirmed: bool,
+    with_items: bool,
     selection: Selection,
 ) {
+    // Unconfirmed: `max-rollback-rows`. Confirmed, or without a limit: a ceiling that keeps a
+    // plan's rows (held in memory, written on the server thread) within reach.
+    let max = glue::with(|s| s.config.max_rollback_rows).unwrap_or(0) as u64;
+    let limit = if confirmed || max == 0 {
+        HARD_MAX_ROWS
+    } else {
+        max
+    };
     let sent = glue::with(|s| {
         s.worker()
-            .map(|w| w.plan(to, op, preview, confirmed, selection))
+            .map(|w| {
+                w.plan(
+                    to,
+                    op,
+                    preview,
+                    confirmed,
+                    with_items,
+                    Some(limit),
+                    selection,
+                )
+            })
             .is_ok()
     })
     .unwrap_or(false);
@@ -851,6 +873,8 @@ fn planned(
 }
 
 fn begin(host: &mut dyn ServerHost, to: Asker, op: Op, plan: Plan) {
+    let withheld = plan.withheld;
+    let with_items = plan.with_items;
     let counts = [
         plan.ids.len(),
         plan.blocks.len(),
@@ -871,6 +895,39 @@ fn begin(host: &mut dyn ServerHost, to: Asker, op: Op, plan: Plan) {
         ],
     );
     tell(host, to, &line);
+    if withheld > 0 {
+        let count = withheld.to_string();
+        tell(
+            host,
+            to,
+            &message("rollback-withheld", &[("count", &count)]),
+        );
+    }
+    // Items made by a rollback are copies of ones a player may still hold: the server's log
+    // says who made them, for the item ledger's alerts.
+    let items = if with_items {
+        "WITH items (copies of items players may hold can appear)".to_owned()
+    } else {
+        format!("without items ({withheld} left out)")
+    };
+    eprintln!(
+        "[blocklog] {op:?} started by {}: {} rows, {} blocks, {} item targets, {} entities, {items}",
+        asker_name(host, to),
+        counts[0],
+        counts[1],
+        counts[2],
+        counts[3],
+    );
+}
+
+fn asker_name(host: &dyn ServerHost, to: Asker) -> String {
+    match to {
+        Asker::Player(uuid) => host
+            .player(uuid)
+            .and_then(|p| p.name(host))
+            .unwrap_or_else(|| format!("{uuid:032x}")),
+        Asker::Console => "the console".into(),
+    }
 }
 
 /// An operation ended: its rows are marked, its caller told, and `/co undo` can revert it.
@@ -906,6 +963,7 @@ fn finish(host: &mut dyn ServerHost, f: Finished) {
             op: f.op,
             ids: f.ids,
             moved: f.moved,
+            with_items: f.with_items,
         },
     );
 }
@@ -943,6 +1001,9 @@ fn apply(host: &mut dyn ServerHost, source: &CommandSource) {
     if !allowed(host, source, node_of(op)) {
         return reply(host, &message("no-permission", &[]));
     }
+    if rollback::preview_items(uuid) && !allowed(host, source, ITEMS) {
+        return reply(host, &message("items-needs-permission", &[]));
+    }
     if let Some((op, previewed)) = rollback::end_preview(uuid) {
         // Already past the row cap when it was previewed.
         plan(
@@ -951,6 +1012,7 @@ fn apply(host: &mut dyn ServerHost, source: &CommandSource) {
             op,
             false,
             true,
+            previewed.with_items,
             Selection::Ids(previewed.ids),
         );
     }
@@ -983,6 +1045,9 @@ fn undo(host: &mut dyn ServerHost, source: &CommandSource) {
     if !allowed(host, source, node_of(last.op)) {
         return reply(host, &message("no-permission", &[]));
     }
+    if last.with_items && !allowed(host, source, ITEMS) {
+        return reply(host, &message("items-needs-permission", &[]));
+    }
     let items = last
         .moved
         .into_iter()
@@ -995,12 +1060,27 @@ fn undo(host: &mut dyn ServerHost, source: &CommandSource) {
         ids: last.ids,
         items,
     };
-    plan(host, to, last.op.opposite(), false, true, selection);
+    plan(
+        host,
+        to,
+        last.op.opposite(),
+        false,
+        true,
+        last.with_items,
+        selection,
+    );
 }
 
-/// Whether `player` is inspecting.
-pub fn inspecting(player: u128) -> bool {
-    glue::with(|s| s.inspecting.contains(&player)).unwrap_or(false)
+/// Whether `player` is inspecting and still holds `blocklog.inspect`; one who lost it stops.
+pub fn inspecting(host: &mut dyn ServerHost, player: u128) -> bool {
+    if !glue::with(|s| s.inspecting.contains(&player)).unwrap_or(false) {
+        return false;
+    }
+    if player_allowed(host, player, INSPECT) {
+        return true;
+    }
+    glue::with(|s| s.inspecting.remove(&player));
+    false
 }
 
 #[cfg(test)]

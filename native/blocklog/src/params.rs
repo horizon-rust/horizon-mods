@@ -43,6 +43,9 @@ pub struct Params {
     pub preview: bool,
     /// `#confirm`: a rollback or restore larger than `max-rollback-rows` goes ahead.
     pub confirm: bool,
+    /// `#items`: a rollback or restore also moves items (container changes, and the items in
+    /// block entities and killed mobs), which can make items that players already hold again.
+    pub items: bool,
 }
 
 /// Why a parameter was refused: the message key and the word at fault.
@@ -171,6 +174,10 @@ pub fn parse(words: &[&str]) -> Result<Params, Refused> {
         }
         if word.eq_ignore_ascii_case("#confirm") {
             params.confirm = true;
+            continue;
+        }
+        if word.eq_ignore_ascii_case("#items") {
+            params.items = true;
             continue;
         }
         if let Ok(page) = word.parse::<u32>() {

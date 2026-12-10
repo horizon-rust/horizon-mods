@@ -68,6 +68,8 @@ struct Job {
     /// The items really moved, as targets with the signed amounts that moved.
     moved: Vec<ItemTarget>,
     started: Instant,
+    /// `#items`: blocks holding items may be written over, and items are written back.
+    with_items: bool,
 }
 
 /// An operation that has ended, for its caller and for `/co undo`.
@@ -81,6 +83,7 @@ pub struct Finished {
     /// `/co undo` puts back exactly these.
     pub moved: Vec<ItemTarget>,
     pub seconds: f64,
+    pub with_items: bool,
 }
 
 static JOB: Mutex<Option<Job>> = Mutex::new(None);
@@ -170,6 +173,7 @@ pub fn start(to: Asker, op: Op, plan: Plan) -> bool {
         to,
         op,
         ids: plan.ids.clone(),
+        with_items: plan.with_items,
         batches: batches(plan),
         waiting: None,
         operation,
@@ -259,6 +263,7 @@ pub fn tick(host: &mut dyn ServerHost) -> Option<Finished> {
                     stats: job.stats,
                     moved: job.moved,
                     seconds: job.started.elapsed().as_secs_f64(),
+                    with_items: job.with_items,
                 });
             }
         }
@@ -281,7 +286,7 @@ pub fn level_ticked(host: &mut dyn ServerHost, level: LevelRef, budget: Duration
             job.waiting = Some(waiting);
             break;
         }
-        let (stats, moved) = write(host, &waiting.batch);
+        let (stats, moved) = write(host, &waiting.batch, job.with_items);
         job.moved.extend(moved);
         release(host, &waiting.batch.world, &waiting.held, job.operation);
         job.stats.blocks += stats.blocks;
@@ -331,14 +336,20 @@ pub fn item_stack(host: &dyn ServerHost, item: &str, components: &[u8]) -> Optio
 
 /// Writes one batch: blocks, then their block entities, then items and entities. Also the items
 /// that really moved.
-fn write(host: &mut dyn ServerHost, batch: &Batch) -> (Stats, Vec<ItemTarget>) {
+fn write(host: &mut dyn ServerHost, batch: &Batch, with_items: bool) -> (Stats, Vec<ItemTarget>) {
     let mut stats = Stats::default();
     let mut moved = Vec::new();
     let Some(level) = level_of(&*host, &batch.world) else {
         stats.skipped += (batch.blocks.len() + batch.items.len() + batch.entities.len()) as u64;
         return (stats, moved);
     };
-    stats.blocks += write_blocks(host, &batch.world, &batch.blocks, &mut stats.skipped);
+    stats.blocks += write_blocks(
+        host,
+        &batch.world,
+        &batch.blocks,
+        with_items,
+        &mut stats.skipped,
+    );
     for b in &batch.blocks {
         let Some(data) = b.data.as_deref().and_then(compound) else {
             continue;
@@ -385,6 +396,7 @@ fn write_blocks(
     host: &mut dyn ServerHost,
     world: &str,
     blocks: &[BlockTarget],
+    with_items: bool,
     skipped: &mut u64,
 ) -> u64 {
     let mut palette: Vec<BlockState> = Vec::new();
@@ -401,6 +413,12 @@ fn write_blocks(
                 .is_some_and(|c| c.loaded(&*host))
         });
         if !is_loaded {
+            *skipped += 1;
+            continue;
+        }
+        // Writing over a block that holds items deletes them (an edit drops nothing): a chest
+        // someone filled since, a shulker box the griefer placed and others filled.
+        if !with_items && level.is_some_and(|l| holds_items(&*host, l, b.pos)) {
             *skipped += 1;
             continue;
         }
@@ -439,6 +457,13 @@ fn write_blocks(
             0
         }
     }
+}
+
+/// Whether the block entity at `pos` holds items now.
+fn holds_items(host: &dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> bool {
+    host.block_entity(level, pos)
+        .and_then(|entity| entity.data(host))
+        .is_some_and(|data| crate::items::holds(&data))
 }
 
 /// Puts items into the container at `i.pos` or takes them out: how many moved; None without a
@@ -497,6 +522,10 @@ fn entity(host: &mut dyn ServerHost, e: &EntityTarget) -> bool {
     let Some(uuid) = saved_uuid(&nbt) else {
         return false;
     };
+    // Never a player, whatever the row says.
+    if host.player(uuid).is_some() {
+        return false;
+    }
     match host.entity_by_uuid(EntityUuid(uuid)) {
         Some(entity) => entity.discard(host),
         None => false,
@@ -609,6 +638,14 @@ pub fn pump(host: &mut dyn ServerHost) {
     }
 }
 
+/// Whether `player`'s preview moves items (`#items`).
+pub fn preview_items(player: u128) -> bool {
+    lock(&PREVIEWS)
+        .as_ref()
+        .and_then(|p| p.get(&player))
+        .is_some_and(|p| p.plan.with_items)
+}
+
 /// The kind of `player`'s preview.
 pub fn preview_op(player: u128) -> Option<Op> {
     lock(&PREVIEWS).as_ref()?.get(&player).map(|p| p.op)
@@ -653,6 +690,8 @@ pub struct Done {
     pub ids: Vec<i64>,
     /// The items it really moved.
     pub moved: Vec<ItemTarget>,
+    /// It ran with `#items`: so does its undo.
+    pub with_items: bool,
 }
 
 /// Remembers what `to` last did.
@@ -732,7 +771,7 @@ mod tests {
             items: vec![target],
             ..Batch::default()
         };
-        let (stats, moved) = write(&mut host, &batch);
+        let (stats, moved) = write(&mut host, &batch, true);
         assert_eq!((stats.items, stats.skipped), (4, 1));
         assert_eq!(moved.len(), 1);
         assert_eq!(moved[0].delta, -4);

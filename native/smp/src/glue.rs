@@ -38,7 +38,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Mutex};
 
 /// The mod's id, name and version.
 pub const NAME: &str = "SMP";
-pub const VERSION: &str = "0.37.0";
+pub const VERSION: &str = "0.38.0";
 
 /// `config.json` in `world/horizon-smp/`, written with its defaults the
 /// first time, and again with the keys a newer version adds (values kept).
@@ -127,9 +127,17 @@ pub struct Smp {
     /// Whether the nicknames were checked against today's rules: done at
     /// the first tick, where the permission handler can be asked.
     nicks_checked: bool,
+    /// The `/sell` menus open, and the items put in them.
+    sell_boxes: std::collections::HashMap<u128, sell::SellBox>,
 }
 
+#[path = "sell_glue.rs"]
+mod sell;
+
 static STATE: Mutex<Option<Smp>> = Mutex::new(None);
+/// The players who left (`player_left`): an open `/sell` menu of theirs is
+/// settled at the next tick.
+static LEFT: Mutex<Vec<u128>> = Mutex::new(Vec::new());
 static TICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Whether the next tick has work (a teleport warming up, a trade open, a
 /// command's changes to write): otherwise only one tick a second does any.
@@ -270,6 +278,7 @@ fn open(dir: PathBuf) -> Smp {
         shows: Default::default(),
         switches,
         nicks_checked: false,
+        sell_boxes: Default::default(),
     }
 }
 
@@ -365,6 +374,7 @@ fn save(smp: &mut Smp) {
 
 /// Every file of `smp` on disk now (the world closes, another opens).
 fn save_now(smp: &mut Smp) {
+    sell::mail_open(smp);
     flush_book(smp);
     save(smp);
     for err in smp_store::flush() {
@@ -380,9 +390,7 @@ pub fn commands(commands: &mut Vec<Usage>) {
         "pay <player:word> <amount:integer>",
         "baltop [page:integer]",
         "worth [item:item]",
-        "sell hand [count:integer]",
-        "sell all",
-        "sell <item:item> [count:integer]",
+        "sell",
         "buy <item:item> [count:integer]",
         "shop",
         "market",
@@ -1056,6 +1064,8 @@ pub(crate) fn perform(
                 "Homes and warps are off: their file can't be read (see the server log).".into(),
             )],
         }
+    } else if word == "sell" {
+        sell::open(game, smp, &me, trades, line)
     } else if word == "shop" {
         open_shop(game, smp, &me)
     } else if word == "market" {
@@ -1147,6 +1157,13 @@ fn show_admin(game: &mut Game<'_>, lines: Vec<smp_admin::Line>) {
         }
         game.native_feedback(t);
     }
+}
+
+/// A player left the game (`native_player_logged_out`): queued for the next
+/// tick, as the hook may come while the SMP's state is held.
+pub(crate) fn player_left(uuid: u128) {
+    LEFT.lock().unwrap_or_else(|e| e.into_inner()).push(uuid);
+    BUSY.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// A joining, respawning or spawn-setting player, for `/rtp`'s random start (`Places::arrived`, `respawned`,
@@ -1488,6 +1505,10 @@ pub(crate) fn menu_clicked(game: &mut Game<'_>, uuid: u128, window: i32, slot: i
         tell(game, uuid, vec![refusal]);
         return;
     }
+    if sell::owns(smp, uuid, window) {
+        sell::clicked(game, smp, uuid, slot);
+        return;
+    }
     if smp
         .shop
         .views
@@ -1559,6 +1580,7 @@ fn menu_part(smp: &Smp, uuid: u128, window: i32) -> Option<Part> {
     let open = |v: Option<i32>| v == Some(window);
     if smp.shop.views.get(&uuid).is_some_and(|v| open(v.0))
         || smp.market_menus.views.get(&uuid).is_some_and(|v| open(v.0))
+        || sell::owns(smp, uuid, window)
     {
         return Some(Part::Market);
     }
@@ -1633,6 +1655,7 @@ fn switched(
                     .views
                     .keys()
                     .chain(smp.market_menus.views.keys())
+                    .chain(smp.sell_boxes.keys())
                     .copied()
                     .collect();
                 open.into_iter().for_each(|u| game.native_close_menu(u));
@@ -1699,6 +1722,10 @@ pub(crate) fn menu_closed(game: &mut Game<'_>, uuid: u128, window: i32) {
     };
     let mut guard = state(dir.join(smp_store::DIR));
     let smp = guard.as_mut().expect("opened");
+    if sell::owns(smp, uuid, window) {
+        sell::closed(game, smp, uuid);
+        return;
+    }
     if smp
         .shop
         .views
@@ -2773,6 +2800,11 @@ pub(crate) fn tick(game: &mut Game<'_>) {
     };
     let now = crate::now_ms();
     let mut out = Vec::new();
+    // A player who left with a `/sell` menu open: its items are settled (mailed, as they can't be given).
+    let gone = std::mem::take(&mut *LEFT.lock().unwrap_or_else(|e| e.into_inner()));
+    for uuid in gone {
+        sell::closed(game, smp, uuid);
+    }
     note_spawns(smp);
     check_nicknames(game, smp, &dir);
     // Players a mod hides (a staff mod's vanish) are neither announced nor

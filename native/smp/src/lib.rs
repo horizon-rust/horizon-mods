@@ -379,6 +379,15 @@ impl Hooks for Mod {
         glue::spawn_news(event.player, "join");
     }
 
+    /// A player left: an open `/sell` menu of theirs is settled.
+    fn player_logged_out(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerLoggedOutEvent<'_>,
+    ) {
+        glue::player_left(event.player);
+    }
+
     /// A player respawned: a newcomer or a player with no spawn point starts at a random spot.
     fn player_respawned(
         &self,

@@ -29,7 +29,7 @@ header and footer).
 | `/shop` | the market as a chest menu: categories, a click buys one, a shift-click 64, a click on a stack of yours sells it, "Sell all" |
 | `/market [item]` | the moving market as a chest menu: categories, each item's price, its move over 1 h and 24 h and its volume; an item's page buys or sells 1, 16 or 64, sells all you carry, and gives its price chart as a map |
 | `/worth [item]` | an item's price, the same to buy and to sell (the one in your hand without a name) |
-| `/sell hand [count]`, `/sell <item> [count]`, `/sell all` | sells to the market: the stack in your hand, an item, or everything it buys |
+| `/sell` | an empty chest menu: click stacks of your inventory to put them in (click one in the menu to take it back). When you close it, the plain items the market buys are sold and everything else comes back to your inventory (dropped at your feet if it no longer fits; in your `/ah` mail if you left or the server stopped). `/sell` takes no arguments: `/sell all`, `/sell hand` and `/sell <item>` are gone |
 | `/buy <item> [count]` | buys from the market, only what fits in your inventory |
 | `/trade <player>` | asks a player to trade (60 s to answer) |
 | `/trade accept [player]`, `/trade deny [player]` | answers a request |
@@ -391,7 +391,7 @@ the `permissions` mod or another handler, a role grants a node (Admin holds `smp
 ## What moved to staff-tools
 
 `/vanish`, `/invsee`, `/endersee`, `/report`, `/reports` and `/smpadmin lastpos` (now `/staff lastpos`) are
-`staff_tools`' since SMP 0.37.0, so both mods can run on one server (they registered the same command names). SMP
+`staff_tools`' since SMP 0.38.0, so both mods can run on one server (they registered the same command names). SMP
 still hides vanished players from its own commands and counts: it asks the game who is hidden (`player_hide`), so
 it follows whichever mod hides them. The `invsee` part of `/smp off` is gone with the command.
 
@@ -445,6 +445,11 @@ server is the owners' decision.
 ## Changes
 
 ### 0.37.0
+
+- `/sell` opens a chest menu to put items in; what the market buys is sold when it closes and the rest comes back
+  (see the `/sell` row above).
+
+### 0.38.0
 
 - `/vanish`, `/invsee`, `/endersee`, `/report`, `/reports` and `/smpadmin lastpos` moved to staff-tools; staff checks
   are `smp.*` permission nodes (see Permissions); nickname messages name the node they need.

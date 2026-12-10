@@ -20,9 +20,9 @@ categories = ["worldgen", "adventure"]
 tags = ["homestead", "port"]
 
 [[versions]]
-version = "0.2.1"
-published = "2026-11-24"
+version = "0.2.2"
+published = "2026-12-10"
 game = "26.3"
 file = "spelunkery.hmod"
-sha256 = "54c09f1b89165c9ba9caa94e53e9601cdec08df347a9fb8861304e7363958eb4"
-changelog = "0.2.1: no Minecraft data in the package. Spelunkery's changes to vanilla loot tables (rough gems and raw nuggets from vanilla ores, sculk to shears, no crying obsidian from bartering) are made in place on the player's own tables, and the copies of vanilla's ore features are gone, so the stone ore variants no longer generate. Shearing sculk now works."
+sha256 = "1906e2de117395bb25b30d93d1112fc329b5e992abf0aa758410c600c067efc6"
+changelog = "0.2.2: three more files that were vanilla's are gone (the trim palette, an unused bone meal moss patch, and a copy of the coal fossil, which the deep dark fossils now place directly); built for Horizon 11cd443; silk touch on tangle roots now works."

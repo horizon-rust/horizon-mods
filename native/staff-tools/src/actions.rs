@@ -314,6 +314,13 @@ fn clickable(key: &str, args: &[(&str, &str)], command: String) -> Text {
 }
 
 pub fn last_position(host: &mut dyn ServerHost, actor: &Actor, target: u128, name: &str) {
+    // Where a vanished staff member stands is theirs to hide from anyone not above them.
+    if state::with(|s| s.vanished(target)) == Some(true)
+        && actor.uuid != Some(target)
+        && !actor.may_act_on(host, target)
+    {
+        return actor.answer(host, "rank", &[("player", name)]);
+    }
     if let Some(player) = host.player(target)
         && let (Some([x, y, z]), Some(dimension)) =
             (player.entity().position(host), player.dimension(host))

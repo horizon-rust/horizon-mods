@@ -38,6 +38,10 @@ impl Vanish {
         self.data.vanished.contains_key(&store::uuid_string(uuid))
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.data.vanished.is_empty()
+    }
+
     pub fn names(&self) -> Vec<&str> {
         self.data.vanished.values().map(String::as_str).collect()
     }

@@ -318,10 +318,24 @@ impl Hooks for Mod {
     #[listener(priority = 1000)]
     fn player_command(
         &self,
-        _host: &mut dyn ServerHost,
+        host: &mut dyn ServerHost,
         event: &mut mod_api::PlayerCommandEvent<'_>,
     ) -> Flow {
         let (uuid, name, line) = (event.player, event.name, event.command);
+        // A private message to a vanished player is answered as if nobody had that name.
+        let anyone_vanished =
+            state::with(|s| s.vanish.as_ref().is_ok_and(|v| !v.is_empty())) == Some(true);
+        if anyone_vanished
+            && let Some((to, _)) = actions::private_message(line)
+            && let Some(target) = host.players().player_by_name(to).map(|p| p.uuid())
+            && target != uuid
+            && state::with(|s| s.vanished(target)) == Some(true)
+            && !perm::has(host, uuid, perm::VANISH_SEE)
+        {
+            let none = mod_api::Text::translate("argument.entity.notfound.player", Vec::new());
+            event.replies.push(none);
+            return Flow::Cancel;
+        }
         let refused = state::with(|s| {
             if s.frozen(uuid) && !freeze::command_allowed(line, &s.config.freeze.allowed_commands) {
                 return Some(s.messages.text("frozen-command", &[]));
@@ -357,6 +371,33 @@ impl Hooks for Mod {
             }
             None => Flow::Continue,
         }
+    }
+
+    /// The server list doesn't count or name vanished players.
+    fn server_list_ping(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::ServerListPingEvent<'_>,
+    ) -> Flow {
+        let online: Vec<u128> = host
+            .players()
+            .server_players()
+            .iter()
+            .map(|p| p.uuid())
+            .collect();
+        let hidden: Vec<u128> = state::with(|s| {
+            online
+                .into_iter()
+                .filter(|u| s.vanished(*u))
+                .collect()
+        })
+        .unwrap_or_default();
+        if !hidden.is_empty() {
+            let count = i32::try_from(hidden.len()).unwrap_or(i32::MAX);
+            event.online = event.online.saturating_sub(count).max(0);
+            event.sample.retain(|(_, u)| !hidden.contains(u));
+        }
+        Flow::Continue
     }
 
     /// Staff chat left on: the line goes to the staff and nowhere else. Early, before chat
@@ -727,6 +768,13 @@ mod tests {
     use crate::freeze::Frozen;
     use mod_api::testing::FakeHost;
 
+    /// The mod's state is one global: tests that set it run one at a time.
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn start(dir: &std::path::Path) {
         state::set(Some(State::open(
             dir,
@@ -773,6 +821,7 @@ mod tests {
 
     #[test]
     fn a_freeze_holds_over_a_restart_until_unfreeze() {
+        let _serial = serial();
         let dir = store::scratch("freeze");
         let mut host = FakeHost::new();
         start(&dir);
@@ -796,6 +845,7 @@ mod tests {
 
     #[test]
     fn a_teleport_that_is_not_a_staff_command_puts_a_frozen_player_back() {
+        let _serial = serial();
         let dir = store::scratch("freeze-teleport");
         let mut host = FakeHost::new();
         start(&dir);

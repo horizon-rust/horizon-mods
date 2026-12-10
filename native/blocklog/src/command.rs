@@ -806,6 +806,7 @@ fn plan(
     } else {
         max
     };
+    rollback::set_planning(true);
     let sent = glue::with(|s| {
         s.worker()
             .map(|w| {
@@ -824,6 +825,8 @@ fn plan(
     .unwrap_or(false);
     if sent {
         reply(host, &message("rollback-searching", &[]));
+    } else {
+        rollback::set_planning(false);
     }
 }
 
@@ -836,6 +839,7 @@ fn planned(
     confirmed: bool,
     result: Result<Plan, LookupError>,
 ) {
+    rollback::set_planning(false);
     let plan = match result {
         Ok(plan) => plan,
         Err(error) => return tell(host, to, &error_line(&error)),

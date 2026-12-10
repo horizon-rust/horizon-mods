@@ -87,6 +87,9 @@ pub struct Finished {
 }
 
 static JOB: Mutex<Option<Job>> = Mutex::new(None);
+/// A plan is being worked out on the writer: no other may start until it comes back, or two
+/// operations could both take the same rows (they're marked only when one ends).
+static PLANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PREVIEWS: Mutex<Option<HashMap<u128, Preview>>> = Mutex::new(None);
 /// Each caller's last operation, for `/co undo`.
 static DONE: Mutex<Option<HashMap<Asker, Done>>> = Mutex::new(None);
@@ -100,13 +103,19 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Forgets everything: the world closed (its tickets went with it).
 pub fn reset() {
     *lock(&JOB) = None;
+    set_planning(false);
     *lock(&PREVIEWS) = None;
     *lock(&DONE) = None;
     lock(&HIDING).clear();
 }
 
 pub fn busy() -> bool {
-    lock(&JOB).is_some()
+    PLANNING.load(std::sync::atomic::Ordering::SeqCst) || lock(&JOB).is_some()
+}
+
+/// A plan was sent to the writer (true) or came back (false).
+pub fn set_planning(on: bool) {
+    PLANNING.store(on, std::sync::atomic::Ordering::SeqCst);
 }
 
 fn chunk_of(pos: [i32; 3]) -> [i32; 2] {
@@ -343,14 +352,17 @@ fn write(host: &mut dyn ServerHost, batch: &Batch, with_items: bool) -> (Stats, 
         stats.skipped += (batch.blocks.len() + batch.items.len() + batch.entities.len()) as u64;
         return (stats, moved);
     };
-    stats.blocks += write_blocks(
+    let (changed, written) = write_blocks(
         host,
         &batch.world,
         &batch.blocks,
         with_items,
         &mut stats.skipped,
     );
-    for b in &batch.blocks {
+    stats.blocks += changed;
+    // Only where the edit wrote the block: loading data over a block left alone (one that holds
+    // items now, a chunk that isn't loaded) would empty or fill whatever container stands there.
+    for b in written.into_iter().map(|i| &batch.blocks[i]) {
         let Some(data) = b.data.as_deref().and_then(compound) else {
             continue;
         };
@@ -382,7 +394,7 @@ fn write(host: &mut dyn ServerHost, batch: &Batch, with_items: bool) -> (Stats, 
         }
     }
     for e in &batch.entities {
-        if entity(host, e) {
+        if entity(host, e, with_items) {
             stats.entities += 1;
         } else {
             stats.skipped += 1;
@@ -391,21 +403,23 @@ fn write(host: &mut dyn ServerHost, batch: &Batch, with_items: bool) -> (Stats, 
     (stats, moved)
 }
 
-/// The blocks through one `edit_blocks`: how many changed.
+/// The blocks through one `edit_blocks`: how many changed, and the indices in `blocks` of the
+/// ones it wrote.
 fn write_blocks(
     host: &mut dyn ServerHost,
     world: &str,
     blocks: &[BlockTarget],
     with_items: bool,
     skipped: &mut u64,
-) -> u64 {
+) -> (u64, Vec<usize>) {
     let mut palette: Vec<BlockState> = Vec::new();
     let mut index: HashMap<&str, Option<u32>> = HashMap::new();
     let mut runs = Vec::with_capacity(blocks.len());
+    let mut written = Vec::with_capacity(blocks.len());
     // `edit_blocks` leaves out runs in chunks that aren't loaded without saying so.
     let level = level_of(&*host, world);
     let mut loaded: HashMap<[i32; 2], bool> = HashMap::new();
-    for b in blocks {
+    for (n, b) in blocks.iter().enumerate() {
         let chunk = chunk_of(b.pos);
         let is_loaded = *loaded.entry(chunk).or_insert_with(|| {
             level
@@ -440,9 +454,10 @@ fn write_blocks(
             block,
             only: None,
         });
+        written.push(n);
     }
     if runs.is_empty() {
-        return 0;
+        return (0, written);
     }
     let edit = BlockEdit {
         palette,
@@ -450,11 +465,11 @@ fn write_blocks(
         runs,
     };
     match host.edit_blocks(world, &edit) {
-        Ok(changed) => changed,
+        Ok(changed) => (changed, written),
         Err(e) => {
             eprintln!("[blocklog] a rollback's edit in {world} was refused: {e}");
             *skipped += edit.runs.len() as u64;
-            0
+            (0, Vec::new())
         }
     }
 }
@@ -511,11 +526,13 @@ fn saved_pos(nbt: &Compound, pos: [i32; 3]) -> [f64; 3] {
 }
 
 /// Brings a killed entity back (rollback) or takes the one brought back away (restore).
-fn entity(host: &mut dyn ServerHost, e: &EntityTarget) -> bool {
-    let Some(nbt) = compound(&e.nbt) else {
+fn entity(host: &mut dyn ServerHost, e: &EntityTarget, with_items: bool) -> bool {
+    let Some(mut nbt) = compound(&e.nbt) else {
         return false;
     };
     if e.summon {
+        // Its riders are their own entities, alive or logged on their own.
+        nbt.remove(&"Passengers".into());
         let pos = saved_pos(&nbt, e.pos);
         return host.summon(&e.world, &e.kind, pos, nbt).is_some();
     }
@@ -527,7 +544,18 @@ fn entity(host: &mut dyn ServerHost, e: &EntityTarget) -> bool {
         return false;
     }
     match host.entity_by_uuid(EntityUuid(uuid)) {
-        Some(entity) => entity.discard(host),
+        Some(entity) => {
+            // Without `#items`, a mob that holds items now (picked up or given since it came
+            // back) stays: taking it away would delete them.
+            if !with_items
+                && entity
+                    .nbt(host)
+                    .is_some_and(|nbt| crate::items::holds(&nbt))
+            {
+                return false;
+            }
+            entity.discard(host)
+        }
         None => false,
     }
 }

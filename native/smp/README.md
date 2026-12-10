@@ -241,7 +241,9 @@ click blocks: doors, chests, levers, buttons, placing a block, a bucket or flint
 nothing, and the action bar says whose land it is. The chunks a player may hold grow with the time played here
 (`claims.chunks`: `[hours, chunks]`, by default 10 to start, one more for every hour played, up to 200); `claims.enabled`
 turns them off. `claims.free_radius` (0, none) keeps the land within that many blocks of 0 0, in every dimension, free
-for all: no one claims a chunk that touches it, and claims already there are dropped at start (each logged). The world stays out too: no water or lava flows, no fire spreads or burns, and no piston pushes into
+for all: no one claims a chunk that touches it, and claims already there are dropped at start (each logged).
+`claims.free_axis_width` (0, none) does the same for the highways: no chunk touching |x| or |z| up to that many blocks
+is claimed, in every dimension (48 frees chunks −3 to 3, as x 48 is chunk 3's first row; 47 frees −3 to 2). The world stays out too: no water or lava flows, no fire spreads or burns, and no piston pushes into
 a claim from land that isn't its owner's (or a player's they trust), and explosions break no claimed block, whoever
 lit them (a TNT cannon, a creeper, a crystal, a bed, a wither skull), nor the claim's animals, paintings and item
 frames. Buckets are guarded where they fill or empty; nothing is placed against a claim's border from outside (a

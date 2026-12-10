@@ -29,6 +29,10 @@ pub struct Config {
     /// Blocks around 0 0, in every dimension, where no one may claim (free
     /// for all); 0 for none. Claims already there are dropped at start.
     pub free_radius: i64,
+    /// Blocks on each side of the x and z axes, in every dimension, where no
+    /// one may claim (highways): a chunk touching |x| <= this or |z| <= this
+    /// is free; 0 for none. Claims already there are dropped at start.
+    pub free_axis_width: i64,
 }
 
 impl Default for Config {
@@ -42,6 +46,7 @@ impl Default for Config {
                 .map(|&e| format!("minecraft:{e}"))
                 .collect(),
             free_radius: 0,
+            free_axis_width: 0,
         }
     }
 }
@@ -223,6 +228,15 @@ impl Claims {
         r > 0 && near(cx) && near(cz)
     }
 
+    /// Whether a chunk touches a free strip along the x or z axis (any
+    /// dimension): its blocks, not its index, so chunk -1 (x -16 to -1)
+    /// touches a strip of 1.
+    fn on_free_axis(&self, cx: i32, cz: i32) -> bool {
+        let w = self.config.free_axis_width;
+        let near = |c: i32| i64::from(c) * 16 <= w && i64::from(c) * 16 + 15 >= -w;
+        w > 0 && (near(cx) || near(cz))
+    }
+
     /// Drops the claims inside the free zone (a radius set after they were
     /// made): one line each, for the log.
     pub fn clear_free_zone(&mut self) -> Vec<String> {
@@ -231,7 +245,7 @@ impl Claims {
             .iter()
             .flat_map(|(d, c)| {
                 c.iter()
-                    .filter(|((x, z), _)| self.in_free_zone(*x, *z))
+                    .filter(|((x, z), _)| self.in_free_zone(*x, *z) || self.on_free_axis(*x, *z))
                     .map(|((x, z), u)| (d.clone(), *x, *z, *u))
             })
             .collect();
@@ -514,6 +528,10 @@ impl Claims {
                     "No claims within {} blocks of 0 0: that land is free for all.",
                     self.config.free_radius
                 ))],
+                None if self.on_free_axis(cx, cz) => vec![Out::Error(format!(
+                    "No claims within {} blocks of the x and z axes: the highways are free for all.",
+                    self.config.free_axis_width
+                ))],
                 None => {
                     let (held, limit) = (self.held(me.uuid), self.limit(played));
                     if held >= limit {
@@ -751,6 +769,59 @@ mod tests {
         c.save().unwrap();
         let again = Claims::open(&d, Config::default()).unwrap();
         assert_eq!(again.owner(ow, 8, 8), None);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn no_claims_on_the_axis_strips_and_old_ones_are_dropped() {
+        let d = dir();
+        let mut c = Claims::open(&d, Config::default()).unwrap();
+        let alex = player(A, 0);
+        let claim = |c: &mut Claims, x: f64, z: f64| {
+            c.command(&alex, &at(x, z), 1_000_000, &find, &name_of, "claim")
+                .unwrap()
+        };
+        // Made before the strips: chunk 2 300 (x 32 to 47) and chunk 300 -4 (z -64 to -49).
+        claim(&mut c, 40.0, 4808.0);
+        claim(&mut c, 4808.0, -56.0);
+        c.save().unwrap();
+        let config = Config {
+            free_axis_width: 40,
+            ..Config::default()
+        };
+        let mut c = Claims::open(&d, config).unwrap();
+        assert_eq!(c.clear_free_zone().len(), 1, "only the one touching x 32..47");
+        let ow = "minecraft:overworld";
+        assert_eq!(c.owner(ow, 40, 4808), None);
+        assert_eq!(c.owner(ow, 4808, -56), Some(A));
+        let refused = |out: Vec<Out>| matches!(&out[0], Out::Error(e) if e.contains("highways"));
+        // w = 40, not a multiple of 16: chunks 0..2 (x 0 to 47) and -3..-1 (x -48 to -1) touch it,
+        // also by their edge row alone (chunk 2's x 40, chunk -3's x -40).
+        for (x, z) in [
+            (47.0, 5000.0),
+            (-48.0, 5000.0),
+            (5000.0, 40.0),
+            (5000.0, -40.5),
+            (-3000.0, -47.0),
+        ] {
+            assert!(refused(claim(&mut c, x, z)), "{x} {z}");
+        }
+        // Just outside on each side: chunk 3 (x 48 to 63) and chunk -4 (x -64 to -49).
+        for (x, z) in [(48.0, 5000.0), (-49.0, 5000.0), (5000.0, 48.0), (5000.0, -49.0)] {
+            assert!(!refused(claim(&mut c, x, z)), "{x} {z}");
+        }
+        // Every dimension.
+        let nether = Place {
+            dimension: "minecraft:the_nether".into(),
+            ..at(8.0, 900.0)
+        };
+        let out = c
+            .command(&alex, &nether, 1_000_000, &find, &name_of, "claim")
+            .unwrap();
+        assert!(refused(out));
+        // 0 is off: the axis row itself may be claimed.
+        let mut off = Claims::open(&dir(), Config::default()).unwrap();
+        assert!(!refused(claim(&mut off, 0.0, 0.0)));
         let _ = std::fs::remove_dir_all(d);
     }
 

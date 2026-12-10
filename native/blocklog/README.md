@@ -90,9 +90,9 @@ server stopped, or with `sqlite3 blocklog.db ".backup copy.db"`.
 `rusqlite` with `bundled` compiles SQLite from its C source, so building needs a C compiler (the same one the launcher
 already needs for `ring`). It is the version and feature set `horizon-mod-deps` allows native mods.
 
-This version pins Horizon's `staff/combined` commit `afec40c155ead62eb91303b3be28cd515f310750` (the permission nodes
-`PermissionNode`, `permission_gather_nodes`, `Command::with_node`, `permission_bool`, and the change causes). The final
-pin becomes the `sdk-<commit>` release cut after those engine merge requests merge.
+This version pins Horizon main commit `f3464f7cd116a414e6f7905c5c05b7dd86594de9` (the permission nodes
+`PermissionNode`, `permission_gather_nodes`, `Command::with_node`, `permission_bool`, and the change causes). Its `sdk-<commit>` release
+comes with a Nightly of that commit or a later one, with the pin moved to it.
 
 ```sh
 cargo test --locked

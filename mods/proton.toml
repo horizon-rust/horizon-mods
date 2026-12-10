@@ -14,7 +14,7 @@ Proton is a high-performance native WGSL shader pack built for Horizon Shader AP
 authors = ["rickbob19"]
 owners = ["riskybob19"]
 owner_ids = [284315830]
-license = "MIT"
+license = "LicenseRef-Proton-Shaders"
 source = "https://github.com/riskybob19/proton-shader"
 icon = "icons/proton.png"
 categories = ["realistic", "shadows", "high"]

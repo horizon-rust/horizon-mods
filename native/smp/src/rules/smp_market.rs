@@ -1,7 +1,8 @@
 // The server market: the server buys and sells vanilla items at the prices
 // of `config.json`'s `market`, the economy's way to earn without changing
-// survival. `/worth`, `/sell hand|all|<item> [count]`, `/buy <item> [count]`,
-// and the `/shop` menu (smp_shop) on the same prices. Only plain items (no
+// survival. `/worth`, `/buy <item> [count]`, the `/sell` menu (items put in
+// it are sold when it closes; the glue keeps them: `Counts`), and the `/shop`
+// menu (smp_shop) on the same prices. Only plain items (no
 // damage, no name or enchantment) are traded, and only by players in survival
 // or adventure mode. Items move first, then money, both logged; a sale the
 // log refuses gives the items back. Nobody gets rich from it: buying always
@@ -23,6 +24,23 @@ use std::{collections::BTreeMap, path::PathBuf};
 /// A UTC day, in milliseconds.
 const DAY_MS: i64 = 86_400_000;
 
+/// A UTC hour, in milliseconds.
+const HOUR_MS: i64 = 3_600_000;
+
+/// Optional anti-abuse market sale limits and spike warnings (`config.json`'s `market.guard`).
+/// Leaves legacy `daily_sell_coins` / `daily_sell_items` ignored for backward compatibility.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Guard {
+    /// Max plain items a player may sell per UTC day, keyed by full item id (`minecraft:diamond`).
+    pub daily_items: BTreeMap<String, u32>,
+    /// Minimum played hours required before selling an item listed in `daily_items`.
+    pub new_player_hours: u64,
+    /// Log a warning and `market_spike` audit entry when a player's hourly market sale earnings
+    /// exceed this many coins (0 disables).
+    pub warn_coins_per_hour: i64,
+}
+
 /// What the server pays for one item (`sell`) and asks for one (`buy`); 0
 /// closes that side.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -42,6 +60,8 @@ pub struct Config {
     /// Prices that move with supply and demand (smp_market_prices); the
     /// item prices above are then the base ones.
     pub dynamic: Dynamic,
+    /// Per-item daily caps, new-player cooldown, and hourly sell-spike alerts.
+    pub guard: Guard,
 }
 
 /// The default prices: (item, buy, sell). Farm, mine and mob produce the
@@ -131,6 +151,7 @@ impl Default for Config {
                 })
                 .collect(),
             dynamic: Dynamic::default(),
+            guard: Guard::default(),
         }
     }
 }
@@ -278,6 +299,43 @@ pub trait Bag {
     fn room(&mut self, item: &str) -> u32;
     /// Gives up to `count` where they fit; what it gave.
     fn give(&mut self, item: &str, count: u32) -> u32;
+}
+
+/// The plain items put in the `/sell` menu, by id: a `Bag` with nothing in
+/// hand and room for anything given back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Counts(pub BTreeMap<String, u32>);
+
+impl Bag for Counts {
+    fn held(&self) -> Option<(String, u32, bool)> {
+        None
+    }
+    fn carried(&self) -> Vec<(String, u32)> {
+        self.0
+            .iter()
+            .filter(|(_, n)| **n > 0)
+            .map(|(id, n)| (id.clone(), *n))
+            .collect()
+    }
+    fn count(&mut self, item: &str) -> u32 {
+        self.0.get(item).copied().unwrap_or(0)
+    }
+    fn take(&mut self, item: &str, count: u32) -> u32 {
+        let Some(have) = self.0.get_mut(item) else {
+            return 0;
+        };
+        let n = (*have).min(count);
+        *have -= n;
+        n
+    }
+    fn room(&mut self, _item: &str) -> u32 {
+        u32::MAX
+    }
+    fn give(&mut self, item: &str, count: u32) -> u32 {
+        let have = self.0.entry(item.to_owned()).or_default();
+        *have = have.saturating_add(count);
+        count
+    }
 }
 
 /// `diamond` or `minecraft:diamond` as `minecraft:diamond`.
@@ -594,8 +652,9 @@ impl Market {
         }
     }
 
-    /// Runs `/worth`, `/sell` or `/buy`; None for another command. `trades`
-    /// is false for a player in creative or spectator mode.
+    /// Runs `/worth` or `/buy`; None for another command (`/sell` is a menu,
+    /// the glue's). `trades` is false for a player in creative or spectator
+    /// mode.
     pub fn command(
         &mut self,
         economy: &mut Economy,
@@ -606,7 +665,7 @@ impl Market {
     ) -> Option<Vec<Out>> {
         let words: Vec<&str> = line.split_whitespace().collect();
         let (&name, args) = words.split_first()?;
-        if !matches!(name, "worth" | "sell" | "buy") {
+        if !matches!(name, "worth" | "buy") {
             return None;
         }
         if !self.config.enabled {
@@ -620,10 +679,7 @@ impl Market {
                 "The market trades only with players in survival or adventure mode.".into(),
             )]);
         }
-        Some(match name {
-            "sell" => self.sell(economy, me, bag, args),
-            _ => self.buy(economy, me, bag, args),
-        })
+        Some(self.buy(economy, me, bag, args))
     }
 
     fn worth(&self, economy: &Economy, bag: &mut dyn Bag, args: &[&str]) -> Vec<Out> {
@@ -662,7 +718,29 @@ impl Market {
         out
     }
 
-    /// Sells what `args` names (`hand [n]`, `all`, `<item> [n]`).
+    /// Sells the plain items put in the `/sell` menu, all the market buys of
+    /// them: what it doesn't buy or keeps back stays in `items`, for the
+    /// glue to give back. Nothing at all for an empty menu.
+    pub fn sell_box(
+        &mut self,
+        economy: &mut Economy,
+        me: &Player,
+        items: &mut Counts,
+        now: i64,
+        played: i64,
+    ) -> Vec<Out> {
+        let left = items.carried();
+        if left.is_empty() {
+            return Vec::new();
+        }
+        if left.iter().all(|(id, _)| self.price(id).sell <= 0) {
+            return vec![Out::Error("The market buys none of these.".into())];
+        }
+        self.sell_guarded(economy, me, items, &["all"], now, played)
+    }
+
+    /// Sells what `args` names (`all`, `<item> [n]`), for the menus, without
+    /// playtime limits.
     pub fn sell(
         &mut self,
         economy: &mut Economy,
@@ -670,7 +748,22 @@ impl Market {
         bag: &mut dyn Bag,
         args: &[&str],
     ) -> Vec<Out> {
-        let usage = || vec![Out::Error("Usage: /sell hand|all|<item> [count]".into())];
+        let now = economy.now;
+        self.sell_guarded(economy, me, bag, args, now, i64::MAX)
+    }
+
+    /// Sells what `args` names, enforcing `config.guard` using UTC timestamp `now` (ms)
+    /// and the player's total `played` time in seconds.
+    pub fn sell_guarded(
+        &mut self,
+        economy: &mut Economy,
+        me: &Player,
+        bag: &mut dyn Bag,
+        args: &[&str],
+        now: i64,
+        played: i64,
+    ) -> Vec<Out> {
+        let usage = || vec![Out::Error("Nothing to sell.".into())];
         // What to sell: (item, at most how many).
         let wanted: Vec<(String, u32)> = match args {
             ["all"] => bag
@@ -678,24 +771,6 @@ impl Market {
                 .into_iter()
                 .filter(|(id, _)| self.price(id).sell > 0)
                 .collect(),
-            ["hand", rest @ ..] => {
-                let Some((id, count, plain)) = bag.held() else {
-                    return vec![Out::Error("Your hand is empty.".into())];
-                };
-                if !plain {
-                    return vec![Out::Error(
-                        "The market only takes plain items (not worn, named or enchanted).".into(),
-                    )];
-                }
-                match rest {
-                    [] => vec![(id, count)],
-                    [n] => match parse_count(n) {
-                        Some(n) => vec![(id, n.min(count))],
-                        None => return usage(),
-                    },
-                    _ => return usage(),
-                }
-            }
             [item] => vec![(item_id(item), u32::MAX)],
             [item, n] => match parse_count(n) {
                 Some(n) => vec![(item_id(item), n)],
@@ -722,7 +797,36 @@ impl Market {
                 out.push(Out::Error(format!("You have no plain {name}.")));
                 continue;
             }
-            let limited = carried.min(cap);
+            let who = super::smp_store::uuid_string(me.uuid);
+            let day = now.div_euclid(DAY_MS);
+            let mut limited = carried.min(cap);
+            if let Some(&daily_cap) = self.config.guard.daily_items.get(&id) {
+                let min_secs = i64::try_from(self.config.guard.new_player_hours)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(3600);
+                if min_secs > 0 && played < min_secs {
+                    let left_h = ((min_secs - played) + 3599) / 3600;
+                    out.push(Out::Error(format!(
+                        "Play {left_h} more hour(s) before selling {name} to the market."
+                    )));
+                    continue;
+                }
+                let sold_today = self
+                    .book
+                    .guard_daily
+                    .get(&who)
+                    .filter(|(d, _)| *d == day)
+                    .and_then(|(_, items)| items.get(&id).copied())
+                    .unwrap_or(0);
+                let left_today = daily_cap.saturating_sub(sold_today);
+                if left_today == 0 {
+                    out.push(Out::Error(format!(
+                        "Daily market limit reached for {name} ({daily_cap}/day)."
+                    )));
+                    continue;
+                }
+                limited = limited.min(left_today);
+            }
             let taken = bag.take(&id, limited);
             if taken == 0 {
                 continue;
@@ -751,6 +855,55 @@ impl Market {
             match economy.adjust(&kind, me.uuid, pay, "") {
                 Ok(_) => {
                     self.moved(&id, taken, false);
+                    if self.config.guard.daily_items.contains_key(&id) {
+                        self.book.guard_daily.retain(|_, (d, _)| *d == day);
+                        let entry = self
+                            .book
+                            .guard_daily
+                            .entry(who.clone())
+                            .or_insert_with(|| (day, BTreeMap::new()));
+                        if entry.0 != day {
+                            entry.0 = day;
+                            entry.1.clear();
+                        }
+                        *entry.1.entry(id.clone()).or_insert(0) += taken;
+                        self.book_dirty = true;
+                    }
+                    let warn_hr = self.config.guard.warn_coins_per_hour;
+                    if warn_hr > 0 {
+                        let hour = now.div_euclid(HOUR_MS);
+                        self.book.guard_hourly.retain(|_, (h, _)| *h == hour);
+                        let entry = self
+                            .book
+                            .guard_hourly
+                            .entry(who.clone())
+                            .or_insert((hour, 0));
+                        let prev = if entry.0 == hour {
+                            entry.1
+                        } else {
+                            entry.0 = hour;
+                            entry.1 = 0;
+                            0
+                        };
+                        entry.1 = prev.saturating_add(pay);
+                        self.book_dirty = true;
+                        if entry.1 > warn_hr && prev <= warn_hr {
+                            self.warnings.push(format!(
+                                "market_spike: {} ({who}) earned {} in the current UTC hour (threshold {})",
+                                me.name,
+                                economy.money(entry.1),
+                                economy.money(warn_hr),
+                            ));
+                            let _ = economy.record(serde_json::json!({
+                                "kind": "market_spike",
+                                "player": &who,
+                                "name": &me.name,
+                                "hour": hour,
+                                "coins": entry.1,
+                                "threshold": warn_hr,
+                            }));
+                        }
+                    }
                     total = total.saturating_add(pay);
                     let each = each_money(economy, pay as f64 / f64::from(taken));
                     out.push(Out::Reply(format!(
@@ -1026,6 +1179,7 @@ impl WebView {
 #[cfg(test)]
 mod tests {
     use super::super::smp_economy::Config as EconomyConfig;
+    use super::super::smp_perm::Grants;
     use super::super::smp_store::{uuid_string, write_json};
     use super::*;
     use std::fs;
@@ -1085,7 +1239,7 @@ mod tests {
         let me = Player {
             uuid: ALEX,
             name: "Alex".into(),
-            level: 0,
+            may: Grants::NONE,
         };
         (e, Market::new(config), me, dir)
     }
@@ -1124,8 +1278,7 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
         m = loaded;
         let mut b = bag(&[("minecraft:diamond", 700)], 0);
-        m.command(&mut e, &me, true, &mut b, "sell diamond")
-            .unwrap();
+        m.sell(&mut e, &me, &mut b, &["diamond"]);
         assert_eq!(b.count("minecraft:diamond"), 0);
         assert_eq!(e.balance(ALEX), 140_000);
         let earned = e.balance(ALEX);
@@ -1134,7 +1287,7 @@ mod tests {
         let sender = Player {
             uuid: 2,
             name: "Steve".into(),
-            level: 0,
+            may: Grants::NONE,
         };
         // Repeated receipts over the former cap, on the same day as sales.
         for _ in 0..2 {
@@ -1147,7 +1300,7 @@ mod tests {
         let (mut m, problems) = Market::open(&dir, m.config.clone());
         assert!(problems.is_empty(), "{problems:?}");
         b.items.insert("minecraft:diamond".into(), 700);
-        m.command(&mut e, &me, true, &mut b, "sell all").unwrap();
+        m.sell(&mut e, &me, &mut b, &["all"]);
         assert_eq!(b.count("minecraft:diamond"), 0);
         assert_eq!(e.balance(ALEX), 286_000);
         fs::remove_dir_all(dir).unwrap();
@@ -1164,15 +1317,13 @@ mod tests {
             ],
             0,
         );
-        let out = m
-            .command(&mut e, &me, true, &mut b, "sell diamond 2")
-            .unwrap();
+        let out = m.sell(&mut e, &me, &mut b, &["diamond", "2"]);
         assert_eq!(
             out[0],
             Out::Reply("Sold 2 diamond at 200 coins each: 400 coins.".into())
         );
         assert_eq!(b.items["minecraft:diamond"], 1);
-        let out = m.command(&mut e, &me, true, &mut b, "sell all").unwrap();
+        let out = m.sell(&mut e, &me, &mut b, &["all"]);
         assert!(
             out.contains(&Out::Reply(
                 "Sold 1 diamond at 200 coins each: 200 coins.".into()
@@ -1193,26 +1344,31 @@ mod tests {
     }
 
     #[test]
-    fn selling_the_hand_takes_only_plain_items() {
-        let (mut e, mut m, me, dir) = setup("hand");
-        let mut b = bag(&[("minecraft:iron_ingot", 10)], 0);
-        b.held = Some(("minecraft:iron_ingot".into(), 10, true));
-        let out = m.command(&mut e, &me, true, &mut b, "sell hand 4").unwrap();
+    fn the_sell_menu_sells_what_the_market_buys_and_keeps_the_rest() {
+        let (mut e, mut m, me, dir) = setup("box");
+        let mut items = Counts(
+            [
+                ("minecraft:iron_ingot".to_owned(), 10),
+                ("minecraft:dirt".to_owned(), 5),
+            ]
+            .into(),
+        );
+        let out = m.sell_box(&mut e, &me, &mut items, 0, i64::MAX);
         assert_eq!(
             out[0],
-            Out::Reply("Sold 4 iron ingot at 15 coins each: 60 coins.".into())
+            Out::Reply("Sold 10 iron ingot at 15 coins each: 150 coins.".into())
         );
-        b.held = Some(("minecraft:diamond_sword".into(), 1, false));
-        let out = m.command(&mut e, &me, true, &mut b, "sell hand").unwrap();
-        assert_eq!(
-            out,
-            [Out::Error(
-                "The market only takes plain items (not worn, named or enchanted).".into()
-            )]
+        assert_eq!(e.balance(ALEX), 150);
+        assert_eq!(items.carried(), [("minecraft:dirt".to_owned(), 5)]);
+        let out = m.sell_box(&mut e, &me, &mut items, 0, i64::MAX);
+        assert_eq!(out, [Out::Error("The market buys none of these.".into())]);
+        assert_eq!(items.carried(), [("minecraft:dirt".to_owned(), 5)]);
+        assert!(m.sell_box(&mut e, &me, &mut Counts::default(), 0, i64::MAX).is_empty());
+        // `/sell` is the menu: the command line sells nothing.
+        assert!(
+            m.command(&mut e, &me, true, &mut bag(&[], 0), "sell all")
+                .is_none()
         );
-        b.held = None;
-        let out = m.command(&mut e, &me, true, &mut b, "sell hand").unwrap();
-        assert_eq!(out, [Out::Error("Your hand is empty.".into())]);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1258,7 +1414,7 @@ mod tests {
     fn creative_players_and_a_closed_market_trade_nothing() {
         let (mut e, mut m, me, dir) = setup("closed");
         let mut b = bag(&[("minecraft:diamond", 64)], 64);
-        let out = m.command(&mut e, &me, false, &mut b, "sell all").unwrap();
+        let out = m.command(&mut e, &me, false, &mut b, "buy dirt").unwrap();
         assert_eq!(
             out,
             [Out::Error(
@@ -1273,7 +1429,7 @@ mod tests {
             Out::Reply("diamond: 200 coins each, to buy or sell.".into())
         );
         m.config.enabled = false;
-        let out = m.command(&mut e, &me, true, &mut b, "sell all").unwrap();
+        let out = m.command(&mut e, &me, true, &mut b, "buy dirt").unwrap();
         assert_eq!(out, [Out::Error("The market is closed.".into())]);
         assert_eq!((e.balance(ALEX), b.items["minecraft:diamond"]), (0, 64));
         assert!(m.command(&mut e, &me, true, &mut b, "balance").is_none());
@@ -1316,9 +1472,7 @@ mod tests {
         // At the largest price: one at a time, without overflow.
         let (mut e, mut m, me, dir) = setup_with("validate", Config { ..config });
         let mut b = bag(&[("minecraft:rotten_flesh", 64)], 0);
-        let out = m
-            .command(&mut e, &me, true, &mut b, "sell rotten_flesh")
-            .unwrap();
+        let out = m.sell(&mut e, &me, &mut b, &["rotten_flesh"]);
         assert_eq!(
             out[0],
             Out::Reply(format!(
@@ -1874,5 +2028,38 @@ mod tests {
         assert_eq!(volume, 60);
         assert!(day.windows(2).all(|w| w[1].as_i64() > w[0].as_i64()));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn guard_enforces_daily_cap_new_player_hours_and_hourly_spike_warning() {
+        let mut config = Config::default();
+        config.dynamic.enabled = false;
+        config.guard.daily_items.insert("minecraft:diamond".into(), 128);
+        config.guard.new_player_hours = 6;
+        config.guard.warn_coins_per_hour = 20_000;
+        let (mut e, mut m, me, _dir) = setup_with("guard", config);
+        let now = 10 * DAY_MS + 1000;
+        e.now = now;
+
+        // New player (< 6h played) cannot sell capped diamonds.
+        let mut b = bag(&[("minecraft:diamond", 200)], 0);
+        let out = m.sell_guarded(&mut e, &me, &mut b, &["diamond"], now, 2 * 3600);
+        assert_eq!(b.count("minecraft:diamond"), 200);
+        assert!(out.iter().any(|o| matches!(o, Out::Error(s) if s.contains("more hour"))));
+
+        // Veteran (>= 6h played) can sell up to 128/day, leaving 72 in bag, and triggers spike warn (> 20k coins).
+        let _out = m.sell_guarded(&mut e, &me, &mut b, &["diamond"], now, 6 * 3600);
+        assert_eq!(b.count("minecraft:diamond"), 72);
+        assert_eq!(e.balance(ALEX), 25_600);
+        assert!(m.warnings.iter().any(|w| w.contains("market_spike")));
+
+        // Second attempt same day is blocked.
+        let out2 = m.sell_guarded(&mut e, &me, &mut b, &["diamond"], now + 1000, 6 * 3600);
+        assert_eq!(b.count("minecraft:diamond"), 72);
+        assert!(out2.iter().any(|o| matches!(o, Out::Error(s) if s.contains("Daily market limit"))));
+
+        // Next UTC day resets the cap.
+        let _out3 = m.sell_guarded(&mut e, &me, &mut b, &["diamond"], now + DAY_MS, 6 * 3600);
+        assert_eq!(b.count("minecraft:diamond"), 0);
     }
 }

@@ -396,6 +396,16 @@ impl Hooks for Mod {
         );
     }
 
+    /// A newcomer the join hook placed, whose chunk is not checked yet (or whose spoiled spot is being
+    /// replaced): the tree that spoiled it must not suffocate them meanwhile.
+    fn entity_invulnerability_check(
+        &self,
+        _level: mod_api::LevelSide,
+        event: &mut mod_api::EntityInvulnerabilityCheckEvent<'_>,
+    ) {
+        glue::settling_hurt(event);
+    }
+
     /// A player left: an open `/sell` menu of theirs is settled.
     fn player_logged_out(
         &self,

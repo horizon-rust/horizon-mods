@@ -15,8 +15,6 @@ pub struct Game<'a> {
 pub struct NativeServerPlayer {
     pub uuid: u128,
     pub name: String,
-    /// The operator level, 0 to 4.
-    pub permission: u8,
     /// `minecraft:overworld`, `minecraft:the_nether`, `minecraft:the_end`.
     pub dimension: String,
     pub position: [f64; 3],
@@ -26,13 +24,6 @@ pub struct NativeServerPlayer {
     pub yaw: f32,
     pub pitch: f32,
     pub entity_id: i32,
-}
-
-/// Which of a player's inventories (`/invsee`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NativeInventoryKind {
-    Main,
-    Ender,
 }
 
 impl<'a> Game<'a> {
@@ -108,10 +99,6 @@ impl<'a> Game<'a> {
         self.h.commands().run_command(line)
     }
 
-    pub fn native_text_allowed(&self, text: &str) -> Option<bool> {
-        self.h.messages().text_allowed(text)
-    }
-
     pub fn native_tick_stats(&self) -> (f32, f64) {
         self.h.tick_stats()
     }
@@ -123,11 +110,23 @@ impl<'a> Game<'a> {
         p.set_nickname(self.h, nickname)
     }
 
-    pub fn native_hide_player(&mut self, uuid: u128, level: Option<u8>) -> bool {
-        let Some(p) = self.h.player(uuid) else {
+    /// Whether a mod hides the player (`player_hide`, as a staff mod's
+    /// vanish does).
+    pub fn native_hidden(&self, uuid: u128) -> bool {
+        self.h
+            .player(uuid)
+            .is_some_and(|p| matches!(p.hidden(&*self.h), Some(Some(_))))
+    }
+
+    /// Whether the player `uuid` is hidden from `viewer`.
+    pub fn native_unseen(&self, viewer: u128, uuid: u128) -> bool {
+        if !self.native_hidden(uuid) {
             return false;
+        }
+        let (Some(viewer), Some(target)) = (self.h.player(viewer), self.h.player(uuid)) else {
+            return true;
         };
-        p.hide(self.h, level)
+        viewer.sees(&*self.h, target) != Ok(true)
     }
 
     pub fn native_sleep_ignored(&mut self, uuid: u128, ignored: bool) -> bool {
@@ -214,7 +213,6 @@ fn read_player(h: &dyn ServerHost, p: PlayerRef) -> Option<NativeServerPlayer> {
     Some(NativeServerPlayer {
         uuid: p.uuid(),
         name: p.name(h)?,
-        permission: p.permission_level(h).unwrap_or(0),
         dimension: p.dimension(h).map(|d| d.to_string()).unwrap_or_default(),
         position: entity.position(h).unwrap_or_default(),
         game_mode: p.game_mode(h).map_or(0, |m| m as i32),
@@ -450,6 +448,17 @@ impl<'a> Game<'a> {
         count - remaining.map_or(0, |s| s.count())
     }
 
+    /// Throws `stack` from the player, as the drop key does (`Player.drop`): None once it is in the world, else the
+    /// stack back, untouched (a player not here or dead, a toss a mod refused).
+    pub fn native_drop_stack(&mut self, uuid: u128, stack: ItemStack) -> Option<ItemStack> {
+        let Some(player) = self.pref(uuid) else {
+            return Some(stack);
+        };
+        player
+            .drop_stack(self.h, stack.clone(), true)
+            .unwrap_or(Some(stack))
+    }
+
     /// Gives the stack without dropping overflow. A matching offhand stack can fill.
     pub fn native_give_stack(&mut self, uuid: u128, stack: ItemStack) -> Option<ItemStack> {
         self.give_stack_in_order(uuid, stack, false)
@@ -556,33 +565,6 @@ impl<'a> Game<'a> {
             write_slots(host, b_player, &b_before, b_after)
         })
     }
-
-    pub fn native_inventory(
-        &mut self,
-        uuid: u128,
-        kind: NativeInventoryKind,
-    ) -> Result<mod_api::PlayerInventorySnapshot, String> {
-        self.h
-            .server_player_inventory(uuid, kind.into())
-            .map_err(|e| e.to_string())
-    }
-
-    pub fn native_move_stack(
-        &mut self,
-        from: (u128, NativeInventoryKind, usize),
-        expected: &ItemStack,
-        to: (u128, NativeInventoryKind),
-    ) -> Result<(), String> {
-        let slot = u32::try_from(from.2).map_err(|_| "that stack changed")?;
-        let request = mod_api::PlayerInventoryMove::new(
-            (from.0, from.1.into(), slot),
-            expected.clone(),
-            (to.0, to.1.into()),
-        );
-        self.h
-            .server_move_inventory_stack(&request)
-            .map_err(|e| e.to_string())
-    }
 }
 
 impl Game<'_> {
@@ -647,42 +629,6 @@ impl Game<'_> {
             .transaction(|host, _| write_slots(host, player, &before, after))
     }
 
-    /// Takes `expected` out of one slot of one player's inventory and puts it nowhere: the caller holds it
-    /// and gives it on with [`Self::native_give_whole`], here or in another region's game (`Game::at`). For a
-    /// player another region holds the error says so.
-    pub fn native_take_stack(
-        &mut self,
-        uuid: u128,
-        kind: NativeInventoryKind,
-        slot: usize,
-        expected: &ItemStack,
-    ) -> Result<(), String> {
-        let slot = u32::try_from(slot).map_err(|_| "that stack changed")?;
-        self.h
-            .server_take_inventory_stack(uuid, kind.into(), slot, expected)
-            .map_err(|e| e.to_string())
-    }
-
-    /// Puts `stack` whole into one player's inventory, where it fits, or changes nothing.
-    pub fn native_give_whole(
-        &mut self,
-        uuid: u128,
-        kind: NativeInventoryKind,
-        stack: &ItemStack,
-    ) -> Result<(), String> {
-        self.h
-            .server_give_inventory_stack(uuid, kind.into(), stack)
-            .map_err(|e| e.to_string())
-    }
-}
-
-impl From<NativeInventoryKind> for mod_api::PlayerInventoryKind {
-    fn from(kind: NativeInventoryKind) -> Self {
-        match kind {
-            NativeInventoryKind::Main => Self::Player,
-            NativeInventoryKind::Ender => Self::Ender,
-        }
-    }
 }
 
 // ---- menu items ----

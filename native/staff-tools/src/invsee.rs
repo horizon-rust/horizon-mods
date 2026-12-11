@@ -272,58 +272,6 @@ impl<S: Stack> Invsee<S> {
         }
     }
 
-    /// A click on the menu's slot `menu`: the stack shown there into the
-    /// operator's inventory. Ok(None): nothing to do; Ok(Some(close)) when
-    /// the close button. `log` records the move first (the audit log); a
-    /// move it refuses doesn't happen.
-    pub fn click_menu(
-        &mut self,
-        op: u128,
-        menu: usize,
-        world: &mut dyn World<S>,
-        log: &mut dyn FnMut(&Move) -> Result<(), String>,
-    ) -> Result<Option<bool>, String> {
-        let plan = match self.plan_menu(op, menu) {
-            Click::Nothing => return Ok(None),
-            Click::Close => return Ok(Some(true)),
-            Click::Move(plan) => plan,
-        };
-        let r = self.apply(op, &plan, world, log);
-        self.refresh(op, world);
-        r.map(|_| Some(false))
-    }
-
-    /// A click on the operator's own stack `stack` in inventory slot `slot`
-    /// (0..36): into the player's inventory.
-    pub fn click_own(
-        &mut self,
-        op: u128,
-        slot: usize,
-        stack: &S,
-        world: &mut dyn World<S>,
-        log: &mut dyn FnMut(&Move) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let Some(plan) = self.plan_own(op, slot, stack) else {
-            return Ok(());
-        };
-        let r = self.apply(op, &plan, world, log);
-        self.refresh(op, world);
-        r
-    }
-
-    fn apply(
-        &mut self,
-        op: u128,
-        plan: &MovePlan<S>,
-        world: &mut dyn World<S>,
-        log: &mut dyn FnMut(&Move) -> Result<(), String>,
-    ) -> Result<(), String> {
-        log(&plan.m)?;
-        world.move_stack(plan.from, &plan.expected, plan.to)?;
-        self.moved(op, &plan.m);
-        Ok(())
-    }
-
     /// The operator's menu closed (or they left): what moved, when anything did.
     pub fn close(&mut self, op: u128) -> Option<Summary> {
         let v = self.views.remove(&op)?;
@@ -462,6 +410,48 @@ mod tests {
         (i, w, Vec::new())
     }
 
+    /// Makes a planned move the way the glue's same-region path does: log first, move, record, read again.
+    fn drive(
+        i: &mut Invsee<S>,
+        w: &mut Fake,
+        plan: &MovePlan<S>,
+        log: &mut dyn FnMut(&Move) -> Result<(), String>,
+    ) -> Result<(), String> {
+        log(&plan.m)?;
+        let r = w.move_stack(plan.from, &plan.expected, plan.to);
+        if r.is_ok() {
+            i.moved(plan.m.op, &plan.m);
+        }
+        i.refresh(plan.m.op, w);
+        r
+    }
+
+    fn drive_menu(
+        i: &mut Invsee<S>,
+        w: &mut Fake,
+        menu: usize,
+        log: &mut dyn FnMut(&Move) -> Result<(), String>,
+    ) -> Result<Option<bool>, String> {
+        match i.plan_menu(1, menu) {
+            Click::Nothing => Ok(None),
+            Click::Close => Ok(Some(true)),
+            Click::Move(plan) => drive(i, w, &plan, log).map(|()| Some(false)),
+        }
+    }
+
+    fn drive_own(
+        i: &mut Invsee<S>,
+        w: &mut Fake,
+        slot: usize,
+        stack: &S,
+        log: &mut dyn FnMut(&Move) -> Result<(), String>,
+    ) -> Result<(), String> {
+        match i.plan_own(1, slot, stack) {
+            Some(plan) => drive(i, w, &plan, log),
+            None => Ok(()),
+        }
+    }
+
     #[test]
     fn the_layout_shows_main_hotbar_armour_and_off_hand() {
         let (i, _, _) = opened(Kind::Player);
@@ -494,11 +484,10 @@ mod tests {
             log.push(m.clone());
             Ok(())
         };
-        assert_eq!(i.click_menu(1, 27, &mut w, &mut rec), Ok(Some(false)));
+        assert_eq!(drive_menu(&mut i, &mut w, 27, &mut rec), Ok(Some(false)));
         assert_eq!(w.inv[&(1, false)][0], Some(S("diamond", 5)));
         assert_eq!(i.layout(1)[27], Cell::Empty, "read again after the move");
-        i.click_own(1, 0, &S("diamond", 5), &mut w, &mut rec)
-            .unwrap();
+        drive_own(&mut i, &mut w, 0, &S("diamond", 5), &mut rec).unwrap();
         assert_eq!(w.inv[&(2, false)][0], Some(S("diamond", 5)));
         assert_eq!(w.total(), before);
         assert_eq!(log.len(), 2);
@@ -521,7 +510,7 @@ mod tests {
         w.inv.get_mut(&(2, false)).unwrap()[5] = d;
         let before = w.total();
         assert_eq!(
-            i.click_menu(1, 27, &mut w, &mut |_| Ok(())),
+            drive_menu(&mut i, &mut w, 27, &mut |_| Ok(())),
             Err("that stack changed".into())
         );
         assert_eq!(w.total(), before);
@@ -541,12 +530,15 @@ mod tests {
             &i.layout(1)[INFO],
             Cell::Info { online: false, .. }
         ));
-        assert_eq!(i.click_menu(1, 3, &mut w, &mut |_| Ok(())), Ok(Some(false)));
+        assert_eq!(
+            drive_menu(&mut i, &mut w, 3, &mut |_| Ok(())),
+            Ok(Some(false))
+        );
         assert_eq!(w.inv[&(1, false)][0], Some(S("emerald", 9)));
         // He is logging in: nothing moves, the menu says why.
         w.state = State::LoggingIn;
         assert_eq!(
-            i.click_own(1, 0, &S("emerald", 9), &mut w, &mut |_| Ok(())),
+            drive_own(&mut i, &mut w, 0, &S("emerald", 9), &mut |_| Ok(())),
             Err("the player is logging in".into())
         );
         assert!(
@@ -555,13 +547,11 @@ mod tests {
         // Dead: the same.
         w.state = State::Dead;
         assert!(
-            i.click_own(1, 0, &S("emerald", 9), &mut w, &mut |_| Ok(()))
-                .is_err()
+            drive_own(&mut i, &mut w, 0, &S("emerald", 9), &mut |_| Ok(())).is_err()
         );
         // Back on: the move goes through live.
         w.state = State::On;
-        i.click_own(1, 0, &S("emerald", 9), &mut w, &mut |_| Ok(()))
-            .unwrap();
+        drive_own(&mut i, &mut w, 0, &S("emerald", 9), &mut |_| Ok(())).unwrap();
         assert_eq!(w.total(), before);
         let moved = i.close(1).unwrap();
         assert_eq!(
@@ -575,12 +565,12 @@ mod tests {
         let (mut i, mut w, _) = opened(Kind::Player);
         let before = w.inv.clone();
         assert_eq!(
-            i.click_menu(1, 27, &mut w, &mut |_| Err("audit.log: disk full".into())),
+            drive_menu(&mut i, &mut w, 27, &mut |_| Err("audit.log: disk full".into())),
             Err("audit.log: disk full".into())
         );
         assert_eq!(w.inv, before);
         assert_eq!(
-            i.click_menu(1, CLOSE, &mut w, &mut |_| Ok(())),
+            drive_menu(&mut i, &mut w, CLOSE, &mut |_| Ok(())),
             Ok(Some(true))
         );
         assert_eq!(i.close(1), None);

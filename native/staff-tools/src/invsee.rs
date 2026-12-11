@@ -588,7 +588,7 @@ mod tests {
 
     #[test]
     fn planning_a_click_moves_nothing_and_moved_records_it() {
-        let (mut i, mut w, _) = opened(Kind::Player);
+        let (mut i, w, _) = opened(Kind::Player);
         let before = w.total();
         // Clicking the diamonds in the menu plans the take: nothing has moved yet.
         match i.plan_menu(1, 27) {

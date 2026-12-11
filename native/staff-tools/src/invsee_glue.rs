@@ -258,7 +258,7 @@ fn still_allowed(host: &mut dyn ServerHost, viewer: u128) -> bool {
 /// Lends the views together with a world, the state taken out so a host call can't meet it held. The closures
 /// here read through their own `Preloaded`, the world lent is a placeholder that refuses.
 fn with_view<R>(
-    host: &mut dyn ServerHost,
+    _host: &mut dyn ServerHost,
     f: impl FnOnce(&mut invsee::Invsee<Held>, &mut dyn World<Held>) -> R,
 ) -> Option<R> {
     let mut views = state::with(|s| std::mem::take(&mut s.invsee))?;
@@ -507,13 +507,14 @@ fn give_back(
 ) {
     let (target, kind) = to;
     let (lost_stack, lost_ctx) = (stack.clone(), ctx.clone());
+    let work_ctx = lost_ctx.clone();
     far::at_guarded(
         host,
         target,
         move |h| lost(h, &lost_ctx, &lost_stack, "they left"),
         move |there| {
             if let Err(e) = give_whole_here(there, target, kind, &stack) {
-                lost(there, &lost_ctx, &stack, &e);
+                lost(there, &work_ctx, &stack, &e);
             }
         },
     );
@@ -662,7 +663,8 @@ fn finish(host: &mut dyn ServerHost, op: u128, ctx: &Ctx, result: Result<(), Str
                 invsee.refresh(op, &mut Preloaded(Some(read)))
             });
             if changed == Some(true) {
-                menu::set_items(h, op, cells(h, op));
+                let items = cells(h, op);
+                menu::set_items(h, op, items);
             }
         });
     }

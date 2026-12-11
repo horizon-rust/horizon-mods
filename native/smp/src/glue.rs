@@ -1923,16 +1923,17 @@ fn lost_stacks(game: &mut Game<'_>, why: &str, owner: u128, stacks: &[ItemStack]
             smp_store::uuid_string(owner)
         );
         if let Some(dir) = game.native_world_dir() {
-            let _ = audit(
-                &dir.join(smp_store::DIR),
-                serde_json::json!({
+            // As elsewhere on main: the audit line goes through the economy's record, over the SMP's folder.
+            let mut guard = state(dir.join(smp_store::DIR));
+            if let Ok(economy) = &mut guard.as_mut().expect("opened").economy {
+                let _ = economy.record(serde_json::json!({
                     "kind": format!("{why}_lost"),
                     "owner": smp_store::uuid_string(owner),
                     "item": item,
                     "count": stack.count(),
                     "why": error,
-                }),
-            );
+                }));
+            }
         }
     }
 }

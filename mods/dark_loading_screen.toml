@@ -1,0 +1,37 @@
+id = "dark_loading_screen"
+kind = "native-mod"
+name = "dark_loading_screen"
+summary = "A Horizon port of Dark Loading Screen."
+description = """Exact 1:1 Rust translation of [Dark Loading Screen](https://modrinth.com/mod/dark-loading-screen) by A5b84
+(upstream [A5b84/dark-loading-screen](https://github.com/A5b84/dark-loading-screen), tag v1.6.20),
+ported for the Horizon mod loader. Licensed LGPL-3.0-only, upstream license and credit carried.
+
+Port by sparticle.
+
+Live today on the mod API: the seven menu config entries (5 colors + 2 fade durations) register
+as mod API settings, the config cell syncs from host setting reads with config-file fallback,
+and an 11-test suite covers the upstream logic 1:1. Full source ships in the .hmod.
+
+Pending the host: the in-game overlay draw (brand background, bar fill/border, logo blit,
+overlay setter) waits on the loading-overlay hooks the mod API does not expose yet, tracked at
+horizon-rust/horizon#19461. The handlers are ported 1:1 behind the seams harness and activate
+when those hooks land.
+
+Upstream licence: LGPL-3.0-only (Modrinth and the source repo agree). Source: https://github.com/Sparticle62ops/horizon-dark-loading-screen
+"""
+authors = ["A5b84", "sparticle"]
+owners = ["Sparticle62ops"]
+owner_ids = [209812745]
+license = "LGPL-3.0-only"
+source = "https://github.com/Sparticle62ops/horizon-dark-loading-screen"
+icon = "icons/dark_loading_screen.png"
+categories = ["utility"]
+tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.6.20"
+published = "2026-11-21"
+game = "26.3"
+file = "dark_loading_screen-1.6.20.hmod"
+sha256 = "139b097982746f0972cdaee862ae9b325c6fa087bb51199d67285d4ae4ff0fae"
+changelog = "Rebuilt on the current SDK: menu config wired as mod API settings, 11 tests green"

@@ -1,0 +1,28 @@
+id = "eldrich_surge"
+kind = "native-mod"
+name = "Eldrich Surge — Horizon"
+summary = "Horizon native port of Eldrich Surge: 122 enchantments, tags, translations, and /eldrich commands."
+description = """Horizon 26.3 native port of Eldrich Surge (Phase 1).
+
+## Included in Phase 1
+- All **122 enchantment definitions** (`eldrich-surge:*`) with 1–255 logarithmic lookup scaling.
+- Full enchantment tags (`additional_damage`, `weapon_utility`, etc.) and `en_us` / `it_it` translations.
+- `/eldrich` & `/eldritch` operator commands (`keep_loyalty_tridents`, `sweeping_requires_enchantment`, `lethal_poison`).
+
+Native Rust source package on `horizon-mod-api` (API 0.2, portable across Nightlies)."""
+authors = ["GoldenRose01"]
+owners = ["GoldenRose01"]
+owner_ids = [116004785]
+license = "MIT"
+source = "https://github.com/GoldenRose01/Eldrich-Surge"
+icon = "icons/eldrich_surge.png"
+categories = ["magic", "equipment", "game-mechanics"]
+tags = ["enchantments", "combat", "native"]
+
+[[versions]]
+version = "1.9.1-alpha.2"
+published = "2026-11-22"
+game = "26.3"
+file = "eldrich_surge.hmod"
+sha256 = "f08bbf8a2121c5683f3ea04164d5cf9d1f2865e7fd1e04a747a372ef8d0634e6"
+changelog = "Phase 1 native package: all 122 enchantments, tags, translations, and /eldrich commands."

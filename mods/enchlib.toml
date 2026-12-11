@@ -1,0 +1,28 @@
+id = "enchlib"
+kind = "mod"
+name = "EnchLib — Horizon"
+summary = "Operator commands for inspecting and editing enchantments on Horizon."
+description = """Operator commands for inspecting, adding, removing, and managing item enchantments and durability on Horizon 26.3.
+
+## Commands
+- `/plusec` (`add`, `remove`, `info`, `list`, `clear`, `repair`, `setdurability`, `damage`).
+- `/plusec-debug` (`reload`, `validate`, `list-enabled`, `toggle`, `setmax`, `mob get/set`).
+- `/gameset` (`treecut`, `axesareweapons`).
+
+Written in Rust as a sandboxed WebAssembly server-side mod on `horizon-mod-api` (API 0.2)."""
+authors = ["GoldenRose01"]
+owners = ["GoldenRose01"]
+owner_ids = [116004785]
+license = "CC0-1.0"
+source = "https://github.com/GoldenRose01/enchlib"
+icon = "icons/enchlib.png"
+categories = ["utility", "magic"]
+tags = ["enchantments", "commands", "server", "wasm"]
+
+[[versions]]
+version = "1.8.1-alpha.2"
+published = "2026-11-22"
+game = "26.3"
+file = "enchlib.hmod"
+sha256 = "691668b7c28dd7e32ca0ddd2e1a90568c4755e6c03397d6393815e5d538f3e33"
+changelog = "Added /plusec-debug and /gameset commands."

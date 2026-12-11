@@ -166,14 +166,14 @@ impl Hooks for Mod {
     /// The world closing: the SMP writes its files and lets its state go.
     fn world_lifecycle(
         &self,
-        _host: &mut dyn ServerHost,
+        host: &mut dyn ServerHost,
         event: &mut mod_api::WorldLifecycleEvent<'_>,
     ) {
         if matches!(
             event.phase,
             WorldPhase::WorldCloseFinal | WorldPhase::WorldCloseFailed
         ) {
-            far::clear();
+            far::clear(host);
             glue::closed();
         }
     }

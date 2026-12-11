@@ -1794,107 +1794,122 @@ fn swap_across(game: &mut Game<'_>, uuid: u128, t: smp_trade::Trade<ItemStack>) 
     swap_take_a(game, Swap { uuid, t });
 }
 
-/// Step 1, where A is: A's offer out of A, if it is all still there and B's will fit.
+/// Step 1, where A is: A's offer out of A, if it is all still there and B's will fit. Guarded: if the job never
+/// runs, nothing was taken yet, and the trade is refused in `swapped` (which also clears the settling flag).
 fn swap_take_a(game: &mut Game<'_>, sw: Swap) {
     let (a, _) = sw.ids();
-    let again = sw.clone();
-    if !game.at(a, move |ga| {
-        let (a, _) = sw.ids();
-        match ga.native_take_offer(a, &sw.t.sides[0].offer, &sw.stacks(1)) {
-            Ok(()) => swap_take_b(ga, sw),
-            Err(e) => {
-                let why = format!("{}: {e}", sw.t.sides[0].name);
-                sw.done(ga, Err(why));
+    let expired = sw.clone();
+    game.at_guarded(
+        a,
+        move |g| expired.done(g, Err("the first player left".into())),
+        move |ga| {
+            let (a, _) = sw.ids();
+            match ga.native_take_offer(a, &sw.t.sides[0].offer, &sw.stacks(1)) {
+                Ok(()) => swap_take_b(ga, sw),
+                Err(e) => {
+                    let why = format!("{}: {e}", sw.t.sides[0].name);
+                    sw.done(ga, Err(why));
+                }
             }
-        }
-    }) {
-        again.done(game, Err("the first player left".into()));
-    }
+        },
+    );
 }
 
 /// Step 2, where B is: B's offer out of B, if it is all still there and A's will fit, and A's stacks into B.
+/// Guarded: A's offer is already out of A's inventory, so if the job never runs (B left) it goes back to A and
+/// the trade is refused, as when the step ran and refused A its room.
 fn swap_take_b(game: &mut Game<'_>, sw: Swap) {
-    let (a, b) = sw.ids();
-    let again = sw.clone();
-    if !game.at(b, move |gb| {
-        let (a_stacks, b_stacks) = (sw.stacks(0), sw.stacks(1));
-        let refuse = |gb: &mut Game<'_>, sw: Swap, why: String| {
-            // Back to A: the slots its offer left.
-            give_back_offer(gb, a, a_stacks.clone(), move |g| sw.done(g, Err(why)));
-        };
-        if let Err(e) = gb.native_take_offer(b, &sw.t.sides[1].offer, &a_stacks) {
-            let why = format!("{}: {e}", sw.t.sides[1].name);
-            return refuse(gb, sw, why);
-        }
-        if let Err(e) = gb.native_put_stacks(b, &a_stacks) {
-            // B's own offer goes home too.
-            if let Err(e2) = gb.native_put_stacks(b, &b_stacks) {
-                lost_stacks(gb, "trade", b, &b_stacks, &e2);
+    let (_, b) = sw.ids();
+    let expired = sw.clone();
+    game.at_guarded(
+        b,
+        move |g| give_back_offer(g, expired, Err("the other player left".into())),
+        move |gb| {
+            let (a_stacks, b_stacks) = (sw.stacks(0), sw.stacks(1));
+            let refuse = |gb: &mut Game<'_>, sw: Swap, why: String| give_back_offer(gb, sw, Err(why));
+            if let Err(e) = gb.native_take_offer(b, &sw.t.sides[1].offer, &a_stacks) {
+                let why = format!("{}: {e}", sw.t.sides[1].name);
+                return refuse(gb, sw, why);
             }
-            let why = format!("{}: {e}", sw.t.sides[1].name);
-            return refuse(gb, sw, why);
-        }
-        swap_give_a(gb, sw);
-    }) {
-        // B left: A's offer is back where it was taken from, in A's game, which this is.
-        let a_stacks = again.stacks(0);
-        give_back_offer(game, a, a_stacks, move |g| {
-            again.done(g, Err("the other player left".into()))
-        });
-    }
+            if let Err(e) = gb.native_put_stacks(b, &a_stacks) {
+                // B's own offer goes home too.
+                if let Err(e2) = gb.native_put_stacks(b, &b_stacks) {
+                    lost_stacks(gb, "trade", b, &b_stacks, &e2);
+                }
+                let why = format!("{}: {e}", sw.t.sides[1].name);
+                return refuse(gb, sw, why);
+            }
+            swap_give_a(gb, sw);
+        },
+    );
 }
 
-/// Step 3, where A is: B's stacks into A.
+/// Step 3, where A is: B's stacks into A. Guarded: if the job never runs, B's stacks are in hand and A's are
+/// with B, so B's goes home (guarded again) and what is owed to A is written down, then the trade is refused.
 fn swap_give_a(game: &mut Game<'_>, sw: Swap) {
     let (a, b) = sw.ids();
-    let again = sw.clone();
-    if !game.at(a, move |ga| {
-        let b_stacks = sw.stacks(1);
-        let result = ga.native_put_stacks(a, &b_stacks);
-        if let Err(e) = &result {
-            // A's offer is with B and B's is in hand: B's goes back to B, and what B holds of A's is written
-            // down for the staff.
-            lost_stacks(ga, "trade", a, &sw.stacks(0), e);
-            let back = b_stacks.clone();
-            ga.at(b, move |gb| {
-                if let Err(e2) = gb.native_put_stacks(b, &back) {
-                    lost_stacks(gb, "trade", b, &back, &e2);
-                }
-            });
-        }
-        sw.done(ga, result);
-    }) {
-        // A left with their offer in B's inventory: B's goes home, and what is owed to A is written down.
-        lost_stacks(game, "trade", a, &again.stacks(0), "the player left");
-        let b_stacks = again.stacks(1);
-        if let Err(e) = game.native_put_stacks(b, &b_stacks) {
-            lost_stacks(game, "trade", b, &b_stacks, &e);
-        }
-        again.done(game, Err("the other player left".into()));
-    }
+    let expired = sw.clone();
+    game.at_guarded(
+        a,
+        move |g| {
+            lost_stacks(g, "trade", a, &expired.stacks(0), "the first player left");
+            let b_stacks = expired.stacks(1);
+            let lost_b = b_stacks.clone();
+            g.at_guarded(
+                b,
+                move |gb| lost_stacks(gb, "trade", b, &lost_b, "the first player left"),
+                move |gb| {
+                    if let Err(e) = gb.native_put_stacks(b, &b_stacks) {
+                        lost_stacks(gb, "trade", b, &b_stacks, &e);
+                    }
+                },
+            );
+            expired.done(g, Err("the other player left".into()));
+        },
+        move |ga| {
+            let b_stacks = sw.stacks(1);
+            let result = ga.native_put_stacks(a, &b_stacks);
+            if let Err(e) = &result {
+                // A's offer is with B and B's is in hand: B's goes back to B, and what B holds of A's is written
+                // down for the staff.
+                lost_stacks(ga, "trade", a, &sw.stacks(0), e);
+                let back = b_stacks.clone();
+                let lost_back = back.clone();
+                ga.at_guarded(
+                    b,
+                    move |gb| lost_stacks(gb, "trade", b, &lost_back, "they left"),
+                    move |gb| {
+                        if let Err(e2) = gb.native_put_stacks(b, &back) {
+                            lost_stacks(gb, "trade", b, &back, &e2);
+                        }
+                    },
+                );
+            }
+            sw.done(ga, result);
+        },
+    );
 }
 
-/// Returns an offer to the player it was taken from, in the game that holds them, then runs `then` there.
-fn give_back_offer(
-    game: &mut Game<'_>,
-    uuid: u128,
-    stacks: Vec<ItemStack>,
-    then: impl for<'a, 'b> FnOnce(&'a mut Game<'b>) + Send + 'static,
-) {
-    let kept = stacks.clone();
-    let ran = game.at(uuid, move |there| {
-        if let Err(e) = there.native_put_stacks(uuid, &stacks) {
-            lost_stacks(there, "trade", uuid, &stacks, &e);
-        }
-        then(there);
-    });
-    if !ran {
-        log::error!(
-            "[smp] a trade's {} stack(s) could not go back to {}: they left",
-            kept.len(),
-            smp_store::uuid_string(uuid)
-        );
-    }
+/// Returns A's offer (already out of A's inventory) to A, in the game that holds them, then finishes the swap
+/// with `result` there. Guarded: if the give-back job never runs, the stacks are written down as lost, not
+/// dropped with the closure.
+fn give_back_offer(game: &mut Game<'_>, sw: Swap, result: Result<(), String>) {
+    let (a, _) = sw.ids();
+    let stacks = sw.stacks(0);
+    let expired = (sw.clone(), stacks.clone(), result.clone());
+    game.at_guarded(
+        a,
+        move |g| {
+            lost_stacks(g, "trade", a, &expired.1, "the first player left");
+            expired.0.done(g, expired.2);
+        },
+        move |there| {
+            if let Err(e) = there.native_put_stacks(a, &stacks) {
+                lost_stacks(there, "trade", a, &stacks, &e);
+            }
+            sw.done(there, result);
+        },
+    );
 }
 
 /// Stacks owed to a player that no inventory holds: written down for the staff in `audit.log` and the log.
@@ -3324,6 +3339,9 @@ fn show(game: &mut Game<'_>, out: Vec<Out>) {
 /// and the files that changed.
 pub(crate) fn tick(game: &mut Game<'_>) {
     use std::sync::atomic::Ordering::Relaxed;
+    // A cross-region swap whose step never ran (its player left) is given up here while both players are gone
+    // and no trade check is running: its stacks are given back or written lost, and the settling flag clears.
+    game.sweep_expired();
     let n = TICKS.fetch_add(1, Relaxed);
     // An idle tick costs a counter: the rest runs once a second, or each
     // tick while something waits on it.

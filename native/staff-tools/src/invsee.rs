@@ -32,14 +32,6 @@ pub trait World<S> {
     /// A player's inventory and whether it is live (they are on): Err while
     /// they log in, are dead, or never played here.
     fn read(&mut self, uuid: u128, kind: Kind) -> Result<(Vec<Option<S>>, bool), String>;
-    /// One stack from `from`'s slot, still exactly `expected`, into `to`'s
-    /// inventory where it fits whole, or nothing moves.
-    fn move_stack(
-        &mut self,
-        from: (u128, Kind, usize),
-        expected: &S,
-        to: (u128, Kind),
-    ) -> Result<(), String>;
 }
 
 /// One operator's open menu.
@@ -363,20 +355,9 @@ mod tests {
         fn total(&self) -> u32 {
             self.inv.values().flatten().flatten().map(|s| s.1).sum()
         }
-    }
 
-    impl World<S> for Fake {
-        fn read(&mut self, uuid: u128, kind: Kind) -> Result<(Vec<Option<S>>, bool), String> {
-            if uuid == 2 {
-                match self.state {
-                    State::LoggingIn => return Err("the player is logging in".into()),
-                    State::Dead => return Err("the player is dead".into()),
-                    _ => {}
-                }
-            }
-            let online = uuid == 1 || self.state == State::On;
-            Ok((self.inv[&(uuid, kind == Kind::Ender)].clone(), online))
-        }
+        /// One stack from `from`'s slot, still exactly `expected`, into `to`'s inventory where it fits whole,
+        /// or nothing moves.
         fn move_stack(
             &mut self,
             from: (u128, Kind, usize),
@@ -400,6 +381,20 @@ mod tests {
                 }
             }
             Ok(())
+        }
+    }
+
+    impl World<S> for Fake {
+        fn read(&mut self, uuid: u128, kind: Kind) -> Result<(Vec<Option<S>>, bool), String> {
+            if uuid == 2 {
+                match self.state {
+                    State::LoggingIn => return Err("the player is logging in".into()),
+                    State::Dead => return Err("the player is dead".into()),
+                    _ => {}
+                }
+            }
+            let online = uuid == 1 || self.state == State::On;
+            Ok((self.inv[&(uuid, kind == Kind::Ender)].clone(), online))
         }
     }
 

@@ -74,14 +74,6 @@ impl World<Held> for Preloaded {
             .take()
             .unwrap_or_else(|| Err("nothing was read".into()))
     }
-    fn move_stack(
-        &mut self,
-        _: (u128, Kind, usize),
-        _: &Held,
-        _: (u128, Kind),
-    ) -> Result<(), String> {
-        Err("a move is made where the player is".into())
-    }
 }
 
 /// A player's inventory, from the game that holds them or their file.

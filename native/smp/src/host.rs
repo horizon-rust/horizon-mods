@@ -628,7 +628,6 @@ impl Game<'_> {
         self.h
             .transaction(|host, _| write_slots(host, player, &before, after))
     }
-
 }
 
 // ---- menu items ----

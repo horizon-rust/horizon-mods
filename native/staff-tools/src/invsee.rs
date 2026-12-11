@@ -585,4 +585,63 @@ mod tests {
         );
         assert_eq!(i.close(1), None);
     }
+
+    #[test]
+    fn planning_a_click_moves_nothing_and_moved_records_it() {
+        let (mut i, mut w, _) = opened(Kind::Player);
+        let before = w.total();
+        // Clicking the diamonds in the menu plans the take: nothing has moved yet.
+        match i.plan_menu(1, 27) {
+            Click::Move(plan) => {
+                assert_eq!(plan.from, (2, Kind::Player, 0));
+                assert_eq!(plan.to, (1, Kind::Player));
+                assert_eq!(plan.expected, S("diamond", 5));
+                assert!(plan.m.take);
+                assert_eq!((plan.m.op, plan.m.target), (1, 2));
+                assert_eq!((plan.m.item.as_str(), plan.m.count), ("minecraft:diamond", 5));
+            }
+            other => panic!("the diamonds, planned: {other:?}"),
+        }
+        assert_eq!(i.plan_menu(1, CLOSE), Click::Close);
+        assert_eq!(i.plan_menu(1, 1), Click::Nothing, "an empty cell the menu shows");
+        assert_eq!(i.plan_menu(9, 27), Click::Nothing, "no menu for this player");
+        match i.plan_own(1, 0, &S("emerald", 2)) {
+            Some(plan) => {
+                assert_eq!(plan.from, (1, Kind::Player, 0));
+                assert_eq!(plan.to, (2, Kind::Player));
+                assert!(!plan.m.take);
+                assert_eq!((plan.m.item.as_str(), plan.m.count), ("minecraft:emerald", 2));
+            }
+            None => panic!("the operator's own stack, planned"),
+        }
+        assert!(i.plan_own(9, 0, &S("emerald", 2)).is_none());
+        assert_eq!(w.total(), before, "planning alone moved nothing");
+        // A move the game made is what the closing summary lists.
+        i.moved(
+            1,
+            &Move {
+                op: 1,
+                target: 2,
+                kind: Kind::Player,
+                take: true,
+                item: "minecraft:diamond".into(),
+                count: 5,
+            },
+        );
+        let moved = i.close(1).unwrap();
+        assert_eq!((moved.took.as_str(), moved.put.as_str()), ("5 diamond", ""));
+        // Recording a move for a menu already closed is a no-op, not a panic.
+        i.moved(
+            1,
+            &Move {
+                op: 1,
+                target: 2,
+                kind: Kind::Player,
+                take: false,
+                item: "minecraft:stone".into(),
+                count: 1,
+            },
+        );
+        assert!(i.views.is_empty());
+    }
 }

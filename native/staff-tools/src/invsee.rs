@@ -32,14 +32,6 @@ pub trait World<S> {
     /// A player's inventory and whether it is live (they are on): Err while
     /// they log in, are dead, or never played here.
     fn read(&mut self, uuid: u128, kind: Kind) -> Result<(Vec<Option<S>>, bool), String>;
-    /// One stack from `from`'s slot, still exactly `expected`, into `to`'s
-    /// inventory where it fits whole, or nothing moves.
-    fn move_stack(
-        &mut self,
-        from: (u128, Kind, usize),
-        expected: &S,
-        to: (u128, Kind),
-    ) -> Result<(), String>;
 }
 
 /// One operator's open menu.
@@ -85,6 +77,25 @@ pub struct Move {
     pub take: bool,
     pub item: String,
     pub count: u32,
+}
+
+/// A move a click asks for: what the audit log records, and where the stack comes from and goes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MovePlan<S> {
+    pub m: Move,
+    /// The player, inventory and slot the stack leaves, still exactly `expected`.
+    pub from: (u128, Kind, usize),
+    pub to: (u128, Kind),
+    pub expected: S,
+}
+
+/// What a click on the menu asks.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Click<S> {
+    Nothing,
+    /// The close button.
+    Close,
+    Move(MovePlan<S>),
 }
 
 /// The menu slot of each inventory slot. Player: the main inventory in the
@@ -196,86 +207,61 @@ impl<S: Stack> Invsee<S> {
         changed
     }
 
-    /// A click on the menu's slot `menu`: the stack shown there into the
-    /// operator's inventory. Ok(None): nothing to do; Ok(Some(close)) when
-    /// the close button. `log` records the move first (the audit log); a
-    /// move it refuses doesn't happen.
-    pub fn click_menu(
-        &mut self,
-        op: u128,
-        menu: usize,
-        world: &mut dyn World<S>,
-        log: &mut dyn FnMut(&Move) -> Result<(), String>,
-    ) -> Result<Option<bool>, String> {
+    /// What a click on the menu's slot `menu` asks: the stack shown there into the operator's inventory, the
+    /// close button, or nothing. Nothing is changed: the glue logs the move, makes it (here or, with regions on,
+    /// across them) and records it with [`Self::moved`].
+    pub fn plan_menu(&self, op: u128, menu: usize) -> Click<S> {
         let Some(v) = self.views.get(&op) else {
-            return Ok(None);
+            return Click::Nothing;
         };
         if menu == CLOSE {
-            return Ok(Some(true));
+            return Click::Close;
         }
         let Some(slot) = inventory_slot(v.kind, menu) else {
-            return Ok(None);
+            return Click::Nothing;
         };
         let Some(stack) = v.shown.get(slot).cloned().flatten() else {
-            return Ok(None);
+            return Click::Nothing;
         };
-        let m = Move {
-            op,
-            target: v.target,
-            kind: v.kind,
-            take: true,
-            item: stack.id(),
-            count: stack.count(),
-        };
-        let r = self.apply(op, &m, world, log, |w| {
-            w.move_stack((m.target, m.kind, slot), &stack, (op, Kind::Player))
-        });
-        self.refresh(op, world);
-        r.map(|_| Some(false))
+        Click::Move(MovePlan {
+            m: Move {
+                op,
+                target: v.target,
+                kind: v.kind,
+                take: true,
+                item: stack.id(),
+                count: stack.count(),
+            },
+            from: (v.target, v.kind, slot),
+            to: (op, Kind::Player),
+            expected: stack,
+        })
     }
 
-    /// A click on the operator's own stack `stack` in inventory slot `slot`
-    /// (0..36): into the player's inventory.
-    pub fn click_own(
-        &mut self,
-        op: u128,
-        slot: usize,
-        stack: &S,
-        world: &mut dyn World<S>,
-        log: &mut dyn FnMut(&Move) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let Some(v) = self.views.get(&op) else {
-            return Ok(());
-        };
-        let m = Move {
-            op,
-            target: v.target,
-            kind: v.kind,
-            take: false,
-            item: stack.id(),
-            count: stack.count(),
-        };
-        let r = self.apply(op, &m, world, log, |w| {
-            w.move_stack((op, Kind::Player, slot), stack, (m.target, m.kind))
-        });
-        self.refresh(op, world);
-        r
+    /// What a click on the operator's own stack `stack` in inventory slot `slot` (0..36) asks: into the player's
+    /// inventory.
+    pub fn plan_own(&self, op: u128, slot: usize, stack: &S) -> Option<MovePlan<S>> {
+        let v = self.views.get(&op)?;
+        Some(MovePlan {
+            m: Move {
+                op,
+                target: v.target,
+                kind: v.kind,
+                take: false,
+                item: stack.id(),
+                count: stack.count(),
+            },
+            from: (op, Kind::Player, slot),
+            to: (v.target, v.kind),
+            expected: stack.clone(),
+        })
     }
 
-    fn apply(
-        &mut self,
-        op: u128,
-        m: &Move,
-        world: &mut dyn World<S>,
-        log: &mut dyn FnMut(&Move) -> Result<(), String>,
-        go: impl FnOnce(&mut dyn World<S>) -> Result<(), String>,
-    ) -> Result<(), String> {
-        log(m)?;
-        go(world)?;
+    /// A move the game made: for the staff's summary when the menu closes.
+    pub fn moved(&mut self, op: u128, m: &Move) {
         if let Some(v) = self.views.get_mut(&op) {
             v.moved.push((m.take, m.item.clone(), m.count));
         }
-        Ok(())
     }
 
     /// The operator's menu closed (or they left): what moved, when anything did.
@@ -369,20 +355,9 @@ mod tests {
         fn total(&self) -> u32 {
             self.inv.values().flatten().flatten().map(|s| s.1).sum()
         }
-    }
 
-    impl World<S> for Fake {
-        fn read(&mut self, uuid: u128, kind: Kind) -> Result<(Vec<Option<S>>, bool), String> {
-            if uuid == 2 {
-                match self.state {
-                    State::LoggingIn => return Err("the player is logging in".into()),
-                    State::Dead => return Err("the player is dead".into()),
-                    _ => {}
-                }
-            }
-            let online = uuid == 1 || self.state == State::On;
-            Ok((self.inv[&(uuid, kind == Kind::Ender)].clone(), online))
-        }
+        /// One stack from `from`'s slot, still exactly `expected`, into `to`'s inventory where it fits whole,
+        /// or nothing moves.
         fn move_stack(
             &mut self,
             from: (u128, Kind, usize),
@@ -409,11 +384,67 @@ mod tests {
         }
     }
 
+    impl World<S> for Fake {
+        fn read(&mut self, uuid: u128, kind: Kind) -> Result<(Vec<Option<S>>, bool), String> {
+            if uuid == 2 {
+                match self.state {
+                    State::LoggingIn => return Err("the player is logging in".into()),
+                    State::Dead => return Err("the player is dead".into()),
+                    _ => {}
+                }
+            }
+            let online = uuid == 1 || self.state == State::On;
+            Ok((self.inv[&(uuid, kind == Kind::Ender)].clone(), online))
+        }
+    }
+
     fn opened(kind: Kind) -> (Invsee<S>, Fake, Vec<Move>) {
         let mut i = Invsee::default();
         let mut w = Fake::new();
         i.open(1, 2, "Steve", kind, &mut w).unwrap();
         (i, w, Vec::new())
+    }
+
+    /// Makes a planned move the way the glue's same-region path does: log first, move, record, read again.
+    fn drive(
+        i: &mut Invsee<S>,
+        w: &mut Fake,
+        plan: &MovePlan<S>,
+        log: &mut dyn FnMut(&Move) -> Result<(), String>,
+    ) -> Result<(), String> {
+        log(&plan.m)?;
+        let r = w.move_stack(plan.from, &plan.expected, plan.to);
+        if r.is_ok() {
+            i.moved(plan.m.op, &plan.m);
+        }
+        i.refresh(plan.m.op, w);
+        r
+    }
+
+    fn drive_menu(
+        i: &mut Invsee<S>,
+        w: &mut Fake,
+        menu: usize,
+        log: &mut dyn FnMut(&Move) -> Result<(), String>,
+    ) -> Result<Option<bool>, String> {
+        match i.plan_menu(1, menu) {
+            Click::Nothing => Ok(None),
+            Click::Close => Ok(Some(true)),
+            Click::Move(plan) => drive(i, w, &plan, log).map(|()| Some(false)),
+        }
+    }
+
+    fn drive_own(
+        i: &mut Invsee<S>,
+        w: &mut Fake,
+        slot: usize,
+        stack: &S,
+        log: &mut dyn FnMut(&Move) -> Result<(), String>,
+    ) -> Result<(), String> {
+        match i.plan_own(1, slot, stack) {
+            Some(plan) => drive(i, w, &plan, log),
+            None => Ok(()),
+        }
     }
 
     #[test]
@@ -448,11 +479,10 @@ mod tests {
             log.push(m.clone());
             Ok(())
         };
-        assert_eq!(i.click_menu(1, 27, &mut w, &mut rec), Ok(Some(false)));
+        assert_eq!(drive_menu(&mut i, &mut w, 27, &mut rec), Ok(Some(false)));
         assert_eq!(w.inv[&(1, false)][0], Some(S("diamond", 5)));
         assert_eq!(i.layout(1)[27], Cell::Empty, "read again after the move");
-        i.click_own(1, 0, &S("diamond", 5), &mut w, &mut rec)
-            .unwrap();
+        drive_own(&mut i, &mut w, 0, &S("diamond", 5), &mut rec).unwrap();
         assert_eq!(w.inv[&(2, false)][0], Some(S("diamond", 5)));
         assert_eq!(w.total(), before);
         assert_eq!(log.len(), 2);
@@ -475,7 +505,7 @@ mod tests {
         w.inv.get_mut(&(2, false)).unwrap()[5] = d;
         let before = w.total();
         assert_eq!(
-            i.click_menu(1, 27, &mut w, &mut |_| Ok(())),
+            drive_menu(&mut i, &mut w, 27, &mut |_| Ok(())),
             Err("that stack changed".into())
         );
         assert_eq!(w.total(), before);
@@ -495,12 +525,15 @@ mod tests {
             &i.layout(1)[INFO],
             Cell::Info { online: false, .. }
         ));
-        assert_eq!(i.click_menu(1, 3, &mut w, &mut |_| Ok(())), Ok(Some(false)));
+        assert_eq!(
+            drive_menu(&mut i, &mut w, 3, &mut |_| Ok(())),
+            Ok(Some(false))
+        );
         assert_eq!(w.inv[&(1, false)][0], Some(S("emerald", 9)));
         // He is logging in: nothing moves, the menu says why.
         w.state = State::LoggingIn;
         assert_eq!(
-            i.click_own(1, 0, &S("emerald", 9), &mut w, &mut |_| Ok(())),
+            drive_own(&mut i, &mut w, 0, &S("emerald", 9), &mut |_| Ok(())),
             Err("the player is logging in".into())
         );
         assert!(
@@ -509,13 +542,11 @@ mod tests {
         // Dead: the same.
         w.state = State::Dead;
         assert!(
-            i.click_own(1, 0, &S("emerald", 9), &mut w, &mut |_| Ok(()))
-                .is_err()
+            drive_own(&mut i, &mut w, 0, &S("emerald", 9), &mut |_| Ok(())).is_err()
         );
         // Back on: the move goes through live.
         w.state = State::On;
-        i.click_own(1, 0, &S("emerald", 9), &mut w, &mut |_| Ok(()))
-            .unwrap();
+        drive_own(&mut i, &mut w, 0, &S("emerald", 9), &mut |_| Ok(())).unwrap();
         assert_eq!(w.total(), before);
         let moved = i.close(1).unwrap();
         assert_eq!(
@@ -529,14 +560,73 @@ mod tests {
         let (mut i, mut w, _) = opened(Kind::Player);
         let before = w.inv.clone();
         assert_eq!(
-            i.click_menu(1, 27, &mut w, &mut |_| Err("audit.log: disk full".into())),
+            drive_menu(&mut i, &mut w, 27, &mut |_| Err("audit.log: disk full".into())),
             Err("audit.log: disk full".into())
         );
         assert_eq!(w.inv, before);
         assert_eq!(
-            i.click_menu(1, CLOSE, &mut w, &mut |_| Ok(())),
+            drive_menu(&mut i, &mut w, CLOSE, &mut |_| Ok(())),
             Ok(Some(true))
         );
         assert_eq!(i.close(1), None);
+    }
+
+    #[test]
+    fn planning_a_click_moves_nothing_and_moved_records_it() {
+        let (mut i, w, _) = opened(Kind::Player);
+        let before = w.total();
+        // Clicking the diamonds in the menu plans the take: nothing has moved yet.
+        match i.plan_menu(1, 27) {
+            Click::Move(plan) => {
+                assert_eq!(plan.from, (2, Kind::Player, 0));
+                assert_eq!(plan.to, (1, Kind::Player));
+                assert_eq!(plan.expected, S("diamond", 5));
+                assert!(plan.m.take);
+                assert_eq!((plan.m.op, plan.m.target), (1, 2));
+                assert_eq!((plan.m.item.as_str(), plan.m.count), ("minecraft:diamond", 5));
+            }
+            other => panic!("the diamonds, planned: {other:?}"),
+        }
+        assert_eq!(i.plan_menu(1, CLOSE), Click::Close);
+        assert_eq!(i.plan_menu(1, 1), Click::Nothing, "an empty cell the menu shows");
+        assert_eq!(i.plan_menu(9, 27), Click::Nothing, "no menu for this player");
+        match i.plan_own(1, 0, &S("emerald", 2)) {
+            Some(plan) => {
+                assert_eq!(plan.from, (1, Kind::Player, 0));
+                assert_eq!(plan.to, (2, Kind::Player));
+                assert!(!plan.m.take);
+                assert_eq!((plan.m.item.as_str(), plan.m.count), ("minecraft:emerald", 2));
+            }
+            None => panic!("the operator's own stack, planned"),
+        }
+        assert!(i.plan_own(9, 0, &S("emerald", 2)).is_none());
+        assert_eq!(w.total(), before, "planning alone moved nothing");
+        // A move the game made is what the closing summary lists.
+        i.moved(
+            1,
+            &Move {
+                op: 1,
+                target: 2,
+                kind: Kind::Player,
+                take: true,
+                item: "minecraft:diamond".into(),
+                count: 5,
+            },
+        );
+        let moved = i.close(1).unwrap();
+        assert_eq!((moved.took.as_str(), moved.put.as_str()), ("5 diamond", ""));
+        // Recording a move for a menu already closed is a no-op, not a panic.
+        i.moved(
+            1,
+            &Move {
+                op: 1,
+                target: 2,
+                kind: Kind::Player,
+                take: false,
+                item: "minecraft:stone".into(),
+                count: 1,
+            },
+        );
+        assert!(i.views.is_empty());
     }
 }

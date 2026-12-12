@@ -418,6 +418,8 @@ tickets and protection hooks. The rules use the same world-side `horizon-smp/` d
 | `src/nbt_codec.rs` | Network NBT, for the auction house's stacks in `economy.json` (the same bytes as before) |
 | `proof.py` | A dedicated server built with the mod and two real clients, on fresh temporary data |
 | `proof_casino.py` | The casino's proof (`SMP_PROOF=casino`): both clients play every game through the menus |
+| `proof_regions.py` | The SMP's money, `/shop`, `/market`, `/sell`, `/ah`, `/rtp` and `/trade`, and staff-tools' `/invsee` and `/endersee`, between players in different regions, with `[regions] enabled` on and off (needs an engine built with both mods; see "Prove it across regions") |
+| `src/far.rs` | Work for a player another region holds: `Game::at` runs it in their region's game (an entity task) |
 
 ## Build and prove
 
@@ -430,6 +432,46 @@ horizon-launcher native-build . --instance "SMP" --trust-native-code
 
 `proof.py` and `proof_casino.py` drive a game built with the mod and two clients using `horizon-ctl`. They exercise
 a dedicated server with fresh temporary worlds.
+
+`proof.py`'s own `/invsee`, `/vanish`, `/report` and `/smpadmin lastpos` steps predate the split into staff-tools:
+with this mod alone those commands are gone, so they fail until staff-tools is in the engine and the steps are
+rewritten for it (`proof_regions.py` has the staff-tools checks that do apply).
+
+### Prove it across regions
+
+`proof_regions.py` needs an engine with both this mod and `staff-tools` (`/invsee` and `/endersee` are staff-tools').
+`native-build` takes a folder of mods, so put the two in one:
+
+```sh
+mkdir mods-under-proof && cp -r native/smp native/staff-tools mods-under-proof/
+horizon-launcher native-build mods-under-proof --server-output ./proof-engine --trust-native-code
+python3 native/smp/proof_regions.py ./proof-engine/horizon-engine /path/to/horizon-ctl /path/to/resources ./proof-out
+python3 native/smp/proof_regions.py ./proof-engine/horizon-engine /path/to/horizon-ctl /path/to/resources ./proof-out-off --regions off
+```
+
+`horizon-ctl` needs a `horizon-client` beside it and `resources` is the prepared game files. Both mods' `[native]
+horizon` pin must name an engine with `schedule_entity_task`, `server_take_inventory_stack` and
+`server_give_inventory_stack` (horizon#16273); `./proof-engine` must not exist yet. The script runs the server and
+two clients in fresh temporary folders (`TMPDIR` if set), checks every inventory whole, `audit.log`, `economy.json`
+and staff-tools' `staff.log`, and prints one JSON report; `proof-out/` keeps `server.log`, `audit.log` and `staff.log`.
+Run it once with regions on and once with `--regions off`: the mods' answers must be the same.
+
+## With regions on
+
+With `[regions] enabled = true` (docs/hosting.md, "What changes with regions on") each region ticks on its own thread,
+and a hook runs in the game that holds its player. What the mod reads of another region's player (name, place, health)
+and what it sends them (chat, action bar, Tab list, sidebar, nickname) works from every game. What is theirs (inventory,
+menus, sleep count) is done in their region through `schedule_entity_task` (`src/far.rs`):
+
+- `/trade`: each menu opens and refreshes in its player's region, each offer is checked there, and a swap between
+  regions is take, take, give, give with give-backs (`trade_lost` in `audit.log` for a stack nothing could take back,
+  including one whose swap step never ran because its player left).
+- `/invsee` and `/endersee` are staff-tools' now (see above); that mod does the same across regions.
+- Open `/shop`, `/market`, `/ah` and casino menus of players in other regions are updated and closed there; the ping
+  sound, the sleep count and the charts a player carries are done where they are.
+
+Saving and money are the mod's own files and the global tick, as before. A mod built for this needs an engine with
+`schedule_entity_task` (staff-tools also uses `server_take_inventory_stack` and `server_give_inventory_stack`).
 
 ## The official server's engine
 
@@ -455,3 +497,10 @@ server is the owners' decision.
 
 - `/vanish`, `/invsee`, `/endersee`, `/report`, `/reports` and `/smpadmin lastpos` moved to staff-tools; staff checks
   are `smp.*` permission nodes (see Permissions); nickname messages name the node they need.
+
+### 0.39.0
+
+- With `[regions] enabled = true`, `/trade` swaps offers between players in different regions (take, take, give,
+  give, with give-backs and the coins refunded when the swap fails); open shop, market, auction and casino menus of
+  far players are updated and closed in their region, as are the ping sound, the sleep count and carried charts.
+  Needs horizon#16273; the `[native] horizon` pin stays where 0.38.0 left it until that lands.

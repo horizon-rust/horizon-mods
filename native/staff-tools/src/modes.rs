@@ -114,6 +114,28 @@ fn from_saved_nbt(host: &dyn ServerHost, tag: &Compound) -> Option<ItemStack> {
     ItemStack::from_nbt(host, tag)
 }
 
+/// A stack as the game saves it, in hex: every component kept, so it comes back whole.
+pub fn encode_stack(host: &dyn ServerHost, stack: &ItemStack) -> Option<String> {
+    let tag = Tag::Compound(saved_nbt(stack, host)?);
+    let bytes = nbt_codec::write_network(&tag)?;
+    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The stack [`encode_stack`] wrote.
+pub fn decode_stack(host: &dyn ServerHost, saved: &str) -> Option<ItemStack> {
+    if !saved.is_ascii() || !saved.len().is_multiple_of(2) {
+        return None;
+    }
+    let bytes = (0..saved.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&saved[i..i + 2], 16).ok())
+        .collect::<Option<Vec<u8>>>()?;
+    match nbt_codec::read_network(&bytes)? {
+        Tag::Compound(tag) => from_saved_nbt(host, &tag),
+        _ => None,
+    }
+}
+
 struct HostBag<'a> {
     host: &'a mut dyn ServerHost,
     uuid: u128,
@@ -132,23 +154,11 @@ impl Bag for HostBag<'_> {
     }
 
     fn encode(&mut self, stack: &ItemStack) -> Option<String> {
-        let tag = Tag::Compound(saved_nbt(stack, self.host)?);
-        let bytes = nbt_codec::write_network(&tag)?;
-        Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+        encode_stack(self.host, stack)
     }
 
     fn decode(&mut self, saved: &str) -> Option<ItemStack> {
-        if !saved.is_ascii() || !saved.len().is_multiple_of(2) {
-            return None;
-        }
-        let bytes = (0..saved.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&saved[i..i + 2], 16).ok())
-            .collect::<Option<Vec<u8>>>()?;
-        match nbt_codec::read_network(&bytes)? {
-            Tag::Compound(tag) => from_saved_nbt(self.host, &tag),
-            _ => None,
-        }
+        decode_stack(self.host, saved)
     }
 
     fn kit(&mut self, tool: Tool) -> Option<ItemStack> {

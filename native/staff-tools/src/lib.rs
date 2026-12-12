@@ -13,6 +13,7 @@
 mod actions;
 mod command;
 mod config;
+mod far;
 mod freeze;
 mod invsee;
 mod invsee_glue;
@@ -23,6 +24,7 @@ mod messages;
 mod migrate;
 mod modes;
 mod nbt_codec;
+mod owed;
 mod perm;
 mod reports;
 mod staffmode;
@@ -125,14 +127,28 @@ impl Hooks for Mod {
 
     fn world_lifecycle(
         &self,
-        _host: &mut dyn ServerHost,
+        host: &mut dyn ServerHost,
         event: &mut mod_api::WorldLifecycleEvent<'_>,
     ) {
         if matches!(
             event.phase,
             mod_api::WorldPhase::WorldCloseFinal | mod_api::WorldPhase::WorldCloseFailed
         ) {
+            // A stack still in flight is written down (invsee-lost) before the state goes.
+            far::clear(host);
             state::set(None);
+        }
+    }
+
+    /// A task this mod scheduled for a player is due, in the game that holds them (with regions on, their
+    /// region's: `far.rs`).
+    fn scheduled_task(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::ScheduledTaskEvent<'_>,
+    ) {
+        if event.owner == far::OWNER {
+            far::due(host, event.token);
         }
     }
 

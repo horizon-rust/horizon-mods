@@ -130,6 +130,12 @@ impl<'a> Game<'a> {
     }
 
     pub fn native_sleep_ignored(&mut self, uuid: u128, ignored: bool) -> bool {
+        // The sleep count is each region's own: set where the player is.
+        if self.far(uuid) {
+            return self.later(uuid, 1, move |there| {
+                there.native_sleep_ignored(uuid, ignored);
+            });
+        }
         let Some(p) = self.h.player(uuid) else {
             return false;
         };
@@ -157,8 +163,15 @@ impl<'a> Game<'a> {
             .flatten()
     }
 
-    /// Replaces the items of the menu the player has open.
+    /// Replaces the items of the menu the player has open. A player another region holds has it done there, a
+    /// tick later.
     pub fn native_set_menu_items(&mut self, uuid: u128, items: Vec<Option<ItemStack>>) {
+        if self.far(uuid) {
+            self.later(uuid, 1, move |there| {
+                there.native_set_menu_items(uuid, items)
+            });
+            return;
+        }
         let Some(p) = self.h.player(uuid) else { return };
         let Some(window) = p
             .container_menu(&*self.h)
@@ -170,6 +183,10 @@ impl<'a> Game<'a> {
     }
 
     pub fn native_close_menu(&mut self, uuid: u128) {
+        if self.far(uuid) {
+            self.later(uuid, 1, move |there| there.native_close_menu(uuid));
+            return;
+        }
         self.h.close_menu(uuid);
     }
 
@@ -547,6 +564,69 @@ impl<'a> Game<'a> {
             write_slots(host, a_player, &a_before, a_after)?;
             write_slots(host, b_player, &b_before, b_after)
         })
+    }
+}
+
+impl Game<'_> {
+    /// The first half of a trade's swap for one player (in the game that holds them): checks that every offered
+    /// slot still holds the stack offered and that `incoming` will fit once the offer is out, then takes the offer
+    /// out of the inventory, in one transaction. The offer is the caller's to hand on or give back
+    /// ([`Self::native_put_stacks`]); `incoming` is only checked.
+    pub fn native_take_offer(
+        &mut self,
+        uuid: u128,
+        offer: &[(usize, ItemStack)],
+        incoming: &[ItemStack],
+    ) -> Result<(), String> {
+        use mod_api::HostTransaction;
+        let player = self.pref(uuid).ok_or("the player is not here")?;
+        if self
+            .h
+            .living(player.entity())
+            .and_then(|l| l.health(&*self.h))
+            <= Some(0.0)
+            || self.h.players().acting_player() == Some(player)
+        {
+            return Err("the player must be here and alive".into());
+        }
+        let before = self
+            .native_player_stacks(uuid)
+            .ok_or("the player is on another region")?;
+        let mut after = before.clone();
+        for (slot, expected) in offer {
+            match after.get_mut(*slot).filter(|_| *slot < MAIN) {
+                Some(cell) if cell.as_ref() == Some(expected) => *cell = None,
+                _ => return Err("the player no longer holds their offer".into()),
+            }
+        }
+        let mut planned = after.clone();
+        for stack in incoming {
+            let max = self.h.max_stack_size(stack.item()).unwrap_or(64);
+            if insert(&mut planned, stack, max, 0..MAIN, 0..MAIN) != stack.count() {
+                return Err("the player has no room".into());
+            }
+        }
+        self.h
+            .transaction(|host, _| write_slots(host, player, &before, after))
+    }
+
+    /// Puts `stacks` into one player's main inventory (the game that holds them), every one whole or none: the
+    /// second half of a swap, or an offer given back to the slots it left.
+    pub fn native_put_stacks(&mut self, uuid: u128, stacks: &[ItemStack]) -> Result<(), String> {
+        use mod_api::HostTransaction;
+        let player = self.pref(uuid).ok_or("the player is not here")?;
+        let before = self
+            .native_player_stacks(uuid)
+            .ok_or("the player is on another region")?;
+        let mut after = before.clone();
+        for stack in stacks {
+            let max = self.h.max_stack_size(stack.item()).unwrap_or(64);
+            if insert(&mut after, stack, max, 0..MAIN, 0..MAIN) != stack.count() {
+                return Err("the player has no room".into());
+            }
+        }
+        self.h
+            .transaction(|host, _| write_slots(host, player, &before, after))
     }
 }
 

@@ -4,7 +4,7 @@
 //! the mod's own hooks (a closed menu, a tossed item), which takes the state again.
 
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -17,6 +17,7 @@ use crate::invsee::{Invsee, Kind};
 use crate::invsee_glue::Held;
 use crate::lastpos::LastPositions;
 use crate::log::{Entry, StaffLog};
+use crate::owed::Owed;
 use crate::messages::Messages;
 use crate::reports::Reports;
 use crate::staffmode::Modes;
@@ -67,6 +68,15 @@ pub struct State {
     pub invsee: Invsee<Held>,
     /// Asked in a command, opened at the next tick: (viewer, target, name, which).
     pub invsee_pending: Vec<(u128, u128, String, Kind)>,
+    /// The refresh chain each open `/invsee` menu runs belongs to one opening: viewer → its chain id.
+    /// A menu opened again, or closed, ends the older one's chain.
+    pub invsee_chain: HashMap<u128, u64>,
+    pub invsee_next: u64,
+    /// Viewers whose last move is still on its way (a take in one region, a give in another): their clicks
+    /// wait for it. Cleared when the move lands, when its job expires unrun (`far.rs`), and when they leave.
+    pub invsee_busy: HashSet<u128>,
+    /// Stacks a move took out of an inventory and could not put back: handed back when their owner is on.
+    pub owed: Owed,
     /// The report menus open: viewer → (window, page).
     pub report_menus: HashMap<u128, (i32, usize)>,
     pub report_menus_pending: Vec<(u128, usize)>,
@@ -119,6 +129,10 @@ impl State {
             outbox: Vec::new(),
             invsee: Invsee::default(),
             invsee_pending: Vec::new(),
+            invsee_chain: HashMap::new(),
+            invsee_next: 0,
+            invsee_busy: HashSet::new(),
+            owed: Owed::open(dir),
             report_menus: HashMap::new(),
             report_menus_pending: Vec::new(),
             anchors: HashMap::new(),

@@ -29,10 +29,10 @@ version = "1.0.0"
 published = "2026-12-12"
 game = "26.3"
 file = "pluto_lib_pack.hmod"
-sha256 = "f6ae95874b37127555913009b0dff32660df17b0f8527cc87500f32258be7391"
-signature = """untrusted comment: signature from minisign secret key
-RUSv9pqujQwaoY7BRBD1eO5s9Xo+NUOXkasMsOZzw/kVxcRwr0SFwp3WYeV/jZG3i0enBY/zVnUuz5UvIzFMOFjT5dti+k/bSAI=
-trusted comment: timestamp:1797059324\tfile:pluto_lib_pack.hmod\thashed
-fSGZXTGTsH35Ia7dmPkwDOprWY1BMF5sAmQe5tBmcHuYQUcjSleEV2jHk/VenIV+l/s/QwOwNmvn9xZ8+OblDw==
+sha256 = "635e757800ea7caaf7f95ce543fbfc55b700145b9042ab53ed1b7ff4c0426b4e"
+signature = """untrusted comment: signature from rsign secret key
+RUSv9pqujQwaoQ0emB54fGbFAUHHx89NS/SVNs4ljau7AcAiYssK8MuZeStPylYKtDknVKpTaRN8ZxuYQvu1h4yV7ebLpY69wAU=
+trusted comment: timestamp:1797066249	file:pluto_lib_pack.hmod	prehashed
+ljYS8CPTifViEydlSYHcIchy1fUuwOsblnZi7Bfpgkoxh0Vk6+vNW3KCGtQapFgeP8Yu9EjxnFm3+dgrTimnBQ==
 """
 changelog = "First release. Made for Horizon build f1bb66f (game 26.3); requires PlutoLib (pluto_lib) v1.0.0 or later."

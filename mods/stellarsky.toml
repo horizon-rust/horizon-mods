@@ -1,3 +1,12 @@
+# PREPARED 2026-12-12 — NOT submitted. For a pull request on
+# horizon-rust/horizon-mods adding mods/stellarsky.toml
+# (+ icons/stellarsky.png, prepared in ../stellarsky.png).
+# Do not submit until the main chat confirms the owner's approval of
+# the page text (see ../../description-draft.md) and the release
+# blocker in ../../RELEASE-REPORT.md is resolved.
+# `published` must be the actual submission date, and `sha256` the
+# built package's real hash — the package is NOT built yet (see the
+# RELEASE-REPORT blocker), so both are placeholders below.
 id = "stellarsky"
 kind = "native-mod"
 name = "Stellarsky"
@@ -64,10 +73,10 @@ version = "1.0.0"
 published = "2026-12-12"
 game = "26.3"
 file = "stellarsky.hmod"
-sha256 = "7e1c86e9bb492ebd3080267f5334875a2214b632dcb98f08af901afb1f6bdee5"
-signature = """untrusted comment: signature from rsign secret key
-RUSv9pqujQwaofyy9EQ+ZHM7yaek1COf0x8W3gDWiYifm2Qq08GOaxCYqqO4g1LinKNrJEXpSnWrMXaEo2khLvzdIFPH2XanGwk=
-trusted comment: timestamp:1797067068	file:stellarsky.hmod	prehashed
-li/SUTKwPeB4I54Yc8Z0xxHLw4TxLd+aGbhJ/xI23GbcLQA2rEcgU/nUMCiMSjv9C09tAq2E91FX1G5IKwRDDA==
+sha256 = "1eab1a41affa45e346f06c7f51cf8d469c22142cb4973ccb3d9065ce896c7f3b"
+signature = """untrusted comment: signature from minisign secret key
+RUSv9pqujQwaoSgFMjxkDlPEtDESA2qm6+18F96fUBxWLHYa0dS5o37ZrkHbB0zPNQc9z77iPgNDMyT9TBEjNG+w1fTxyJjfqw8=
+trusted comment: timestamp:1797069258	file:stellarsky.hmod	hashed
+c6RthTck+W6lw2dSABx5hj2851d9KGuzKHfgXtf5sLrdMW8wf72w5AzGWA7QqBeDYKWpUsxaMIKI3BOfJcoDBA==
 """
 changelog = "First release"

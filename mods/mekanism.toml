@@ -30,6 +30,14 @@ categories = ["technology"]
 tags = ["port", "machines", "energy", "ore-processing"]
 
 [[versions]]
+version = "0.2.26"
+published = "2026-12-12"
+game = "26.3"
+file = "mekanism.hmod"
+sha256 = "53b234463b0f8cd19d46ca691dfad49db1095267ab40fcfce7f6e55ea9ecf317"
+changelog = """Mekanism 0.2.26 tier crafting recipes (slice 26): jar census 30 rows (27 factory/<tier>/<kind> ACA/IPI/ACA + 3 shaped circuits ACA). 18 carried (15 tier factory recipes for smelting/enriching/crushing/injecting/purifying + 3 shaped circuits; every alloy/circuit/ingot/previous-factory id registered), 12 blocked with printed reasons (combining/compressing/infusing/sawing factories not registered). Slice 23 blocked(alloy/circuit tiers not registered) row closed. Shipped verdicts stand: upgrades blocked(process_*_tick upgrade semantics), GUI install blocked(vanilla-furnace-menu-slot). Proved in game on exact bytes: advanced smelting factory crafts in real table (4 alloy_infused + 2 advanced_control_circuit + 2 osmium ingot + basic factory consumed -> advanced_smelting_factory x1), advanced control circuit shaped x1 ingredients consumed, wrong-grid AAA -> null; circuits/infuser/factories legs green, full package leg crafts forty shaped recipes. Default PASS EXIT:0; SELFTEST=tiercrafting FAIL EXIT:1; full SELFTEST FAIL EXIT:1. Ladder at pin 11cd443: 192 unit tests pass, clippy/fmt clean, package built twice byte-identical, check and both fits green, verify-package 1/1, launcher built. Forwarded compiles; scoped-local tables (HORIZON_RES prepared 26.3), check/fits-other, launcher. Attempt-1 no-env legs rename-preserved."""
+
+[[versions]]
 version = "0.2.25"
 published = "2026-12-12"
 game = "26.3"

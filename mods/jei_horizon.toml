@@ -12,7 +12,7 @@ Horizon port of mezz's [Just Enough Items](https://github.com/mezz/JustEnoughIte
 
 **Multiplayer warning**
 Cheat mode is off by default. Some features (such as cheat mode or fast recipe transfers) may be disallowed or trigger anticheats on multiplayer servers--check server rules before enabling them.
-''
+'''
 authors = ["TameemZ", "Nexus", "mezz"]
 owners = ["Tameem-Zargar"]
 owner_ids = [188186828]

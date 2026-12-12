@@ -35,4 +35,9 @@ published = "2026-12-12"
 game = "26.3"
 file = "pipes.hmod"
 sha256 = "f6b034b8ce866392c20d45f78f4bfec4820bacc77848e1e78d1cfb08888f629c"
+signature = """untrusted comment: signature from minisign secret key
+RUSv9pqujQwaoX1iWxBqUsV1BHcqwZv5jDVGIqB9+SEr8yPLeAklfZh16TMIGG0sBr/m4VGgTVmwLwyTAYkjBnuhMPFpQTOsqw4=
+trusted comment: timestamp:1797059814\tfile:pipes.hmod\thashed
+AQTAq5kI7G4p76ePvLWgV7Z4QnQICqLS6WWNkgay2EJd7fnbpYnpHrVEkj7d5lHauTcBY7aSURlfuo81xxYXDA==
+"""
 changelog = "First release"

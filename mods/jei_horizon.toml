@@ -1,14 +1,29 @@
 id = "jei_horizon"
+kind = "mod"
 name = "Just Enough Items (Horizon port)"
-version = "2.0.6"
-description = "Horizon port of mezz's Just Enough Items (https://github.com/mezz/JustEnoughItems): item list, recipes (R) and uses (U) of any item from vanilla, every mod and data packs, JEI search, bookmarks, cheat mode and recipe transfer."
-authors = ["TameemZ", "Nexus", "mezz"]
-license = "MIT"
-# A wasm mod: `cargo horizon-mod build --wasm` compiles src/ to mod.wasm and writes [wasm].
-api = "0.2"
-side = "both"
-capabilities = ["registries"]
+summary = "Horizon port of Just Enough Items (JEI); item list, recipes (R) and uses (U), search, bookmarks, and recipe transfer."
+description = '''
+Horizon port of mezz's [Just Enough Items](https://github.com/mezz/JustEnoughItems) for Horizon: item list, recipes (R) and uses (U) of any item from vanilla, every mod and data packs, JEI search, bookmarks, cheat mode and recipe transfer.
 
-[wasm]
-sha512 = "09b59be571553a744e08189b5808c624a8b6e911b673f2240b4220e90d6e09e7c01047d423a254d7ef2ba2f075905ed8fbf5f2522fe041f5e4e3758253bc4efc"
-toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"
+**In game**
+- Open any container to view the item list on the right and the search bar at the bottom.
+- Press **R** (or left-click an item in the list, inventory, recipe slot, or bookmark) to view recipes that make it.
+- Press **U** (or right-click) to view recipes that use it.
+
+**Multiplayer warning**
+Cheat mode is off by default. Some features (such as cheat mode or fast recipe transfers) may be disallowed or trigger anticheats on multiplayer servers--check server rules before enabling them.
+''
+authors = ["TameemZ", "Nexus", "mezz"]
+owners = ["Tameem-Zargar"]
+owner_ids = [188186828]
+license = "MIT"
+source = "https://github.com/Tameem-Zargar/JEI-Horizon"
+categories = ["utility"]
+tags = ["jei", "recipes", "port", "ui"]
+
+[[versions]]
+version = "2.0.6"
+published = "2026-12-11"
+game = "26.3"
+file = "https://github.com/Tameem-Zargar/JEI-Horizon/releases/download/2.0.6/jei_horizon.hmod"
+sha256 = "a47790d4599f3dd8b9d5fd982bb76f1e0aabd721e33c1e8eb7023bf3d1a13e95"

@@ -1,0 +1,42 @@
+id = "jei_horizon"
+kind = "mod"
+name = "Just Enough Items ( JEI Horizon )"
+summary = "Horizon port of mezz's Just Enough Items (https://github.com/mezz/JustEnoughItems): browse vanilla, mod, and data pack items, view recipes (R) and uses (U), sea"
+description = '''
+Just Enough Items (JEI) for Horizon is a Rust port of mezz's Just Enough Items (https://github.com/mezz/JustEnoughItems).
+
+Features:
+- Item and Recipe Browser: View vanilla, mod, and data pack items in a clean sidebar overlay.
+- Recipes and Uses: Hover any item and press R (or click) to see how to craft it, or U to see what it is used in across crafting, smelting, brewing, smithing, and workstation blocks.
+- Mod Search (@), Bookmarks, and History: Search by item name or @modid, pin favorites with A, and navigate back through your lookup history.
+- Recipe Transfer (+): Automatically move ingredients into your crafting grid with 3x3 grid and missing-ingredient validation.
+- Native Keybinds and Cheat Mode: Customize all JEI controls directly in Minecraft's native Controls -> Key Binds menu, or quick-give items when Cheat Mode is enabled.
+
+Installation:
+1. Download jei_horizon.hmod.
+2. Drop it into %APPDATA%\horizon\horizon-mods\.
+3. Launch Horizon and open your inventory.'''
+authors = ["TameemZ", "mezz", "Nexus"]
+owners = ["Tameem-Zargar"]
+owner_ids = [188186828]
+license = "MIT"
+source = "https://github.com/Tameem-Zargar/JEI-Horizon"
+icon = "icons/jei_horizon.png"
+categories = ["utility", "library"]
+tags = ["jei", "recipes", "items", "utility", "ui", "crafting", "brewing", "smelting"]
+screenshots = ["screenshots/jei_horizon/1.png", "screenshots/jei_horizon/2.png", "screenshots/jei_horizon/3.png", "screenshots/jei_horizon/4.png", "screenshots/jei_horizon/5.png", "screenshots/jei_horizon/6.png"]
+
+[[versions]]
+version = "2.0.6"
+published = "2026-12-12"
+game = "26.3"
+file = "jei_horizon-2.0.6.hmod"
+sha256 = "a47790d4599f3dd8b9d5fd982bb76f1e0aabd721e33c1e8eb7023bf3d1a13e95"
+changelog = """
+Added Brewing Stand UI and full potion brewing recipes.
+Added Furnace fuel/smelting views and workstation/tool station recipes.
+Added all potions, tipped arrows, and enchanted books to the item list.
+Added lookup history navigation and direct click-to-view recipe inspection.
+Moved all JEI keybinds into Minecraft's official Controls -> Key Binds menu (Ctrl+F, Ctrl+O, R, U, A, and Backspace).
+Added UI click sounds, streamlined config toggles, all-in-one recipe button improvements, and Survival HUD visibility fixes.
+Updated authors, LICENSE, and credits.md with full upstream attribution for mezz and Nexus."""

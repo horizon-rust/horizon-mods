@@ -40,6 +40,14 @@ categories = ["technology", "game-mechanics"]
 tags = ["port", "machines", "energy", "ore-processing"]
 
 [[versions]]
+version = "0.2.30"
+published = "2026-12-12"
+game = "26.3"
+file = "actuallyadditions.hmod"
+sha256 = "bd73a9d6d19b9ad84978c4c2f14c305b016c391b03e98fc2ac4cabb71c46ed6b"
+changelog = """Actually Additions 0.2.30 Ranged Collector (slice 28): gate first, all core parts open. Jar: single blockstate, glow texture, plain self-drop loot, craft iron_casing + c:ender_pearls + hopper + void_crystal (void crystal unshipped, not carried). Upstream semantics: RANGE 6, 6 slots, no FE, no cycle (sweeps every tick unpowered; pulse = rising edge only), !hasPickUpDelay gate, all-or-nothing canAddAll + discard, filter FilterSettings empty whitelist accepts nothing until set. Pin surfaces all open: entities_in, item_entity narrowing, ItemEntityRef stack + pickup_delay, EntityRef discard, has_neighbor_signal, trial add_drops insert. Filter screen blocked(no-single-player-mod-screen) — filter rule on BE set via harness /actuallyadditions filter. Proved in game on exact bytes (headless parsed, no visual claim): fresh collector leaves in-box drop standing (empty whitelist, box count 1); whitelisting collects cobblestone x1 to slot 0 entity gone (box 0, comparator 1->0); unwhitelisted dirt and outside-box cobble at x8.5 untouched; delayed x2 (PickupDelay 32767) waits then lands x2@0 after delay cleared; powered rig inert until unpowered; pulse rig sweeps once on rising edge. Long-range breaker/breaker/placer/XP/lava/fluid/oil/coffee/ferment legs + unmodded control green same run. Default PASS EXIT:0; SELFTEST=ranged-collector FAIL EXIT:1. Ladder at pin 11cd443: 173 unit tests pass (was 164; red-first 164 passed 7 todo failures exit 101), clippy/fmt clean, recipe-keys 10 recipes 44 craftable 0 blocked, package built twice byte-identical, check and fits green, verify-package 1/1, content rerun byte-identical, launcher built. Compiles forwarded; scoped local fmt-fix/package/check/fits/launcher/e2e legs."""
+
+[[versions]]
 version = "0.2.29"
 published = "2026-12-12"
 game = "26.3"

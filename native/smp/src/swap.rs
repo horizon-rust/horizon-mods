@@ -102,10 +102,7 @@ pub fn undelivered<'s, S>(
     inventory: Option<&mut impl Inventory<S>>,
     stacks: &'s [S],
 ) -> Option<&'s [S]> {
-    match inventory {
-        Some(inventory) if inventory.put(stacks).is_ok() => None,
-        _ => Some(stacks),
-    }
+    (!inventory.is_some_and(|bag| bag.put(stacks).is_ok())).then_some(stacks)
 }
 
 #[cfg(test)]

@@ -29,6 +29,14 @@ categories = ["utility"]
 tags = ["port", "horizon"]
 
 [[versions]]
+version = "0.2.34"
+published = "2026-12-12"
+game = "26.3"
+file = "computercraft.hmod"
+sha256 = "e87d8dda76fa3924f6eb1694ca95f5031c58178954ecde1e229286d0586626cf"
+changelog = """ComputerCraft 0.2.34 monitors term surface (slice 35): probe first (javap: MonitorPeripheral extends TermMethods, getType monitor; setTextScale quantises trunc(scale*2) halves 1..10 refusing otherwise; MonitorBlockEntity saves only multiblock geometry). First element pinned before minting (clear, setCursorPos(1,1), write hi -> monitor hi cursor (3,1)). Minted over per-monitor MonitorState (new monitor BE type; invocation snapshot in computer compound so replay lands writes exactly once): write/clear/clearLine/setCursorPos/getCursorPos/getSize/scroll via peripheral.call with new multi-value door, isColor (advanced flag), stored getTextScale/setTextScale. Blocked per part: colour family + blit blocked(term-colour-screen), blink pair blocked(term-cursor-blink). Deviations recorded (fixed 16x10 any scale, no multiblock grouping, persistence where upstream saves neither). Proved in game on exact bytes (phase AR, default PASS EXIT:0, phases A-AQ green same run): receiver cursor 3,1; right monitor hi then hahello; size 16x10 false 2; wrapped blocked refusal; back monitor true 1,1 + empty (isolation); timer replay cursor 4,1 monitor haxello (snapshot exactly-once proof); third computer nil. SELFTEST=monitor-term FAIL EXIT:1 at AR. Ladder at pin 11cd443: 392 unit tests pass (red-first 380 passed 11 failed exit 101), clippy/fmt clean, package built twice cmp-identical, check and fits green, verify-package 1/1, launcher built. BUILD_LOCAL=1 scoped leases as slice 34; launcher env in parent, SELFTEST parent-exported."""
+
+[[versions]]
 version = "0.2.33"
 published = "2026-12-12"
 game = "26.3"

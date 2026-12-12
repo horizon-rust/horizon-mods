@@ -37,10 +37,10 @@ version = "1.0.0"
 published = "2026-12-12"
 game = "26.3"
 file = "tconstruct.hmod"
-sha256 = "75bc6714c1333ee59d47e17a34e8c82ad62613761b2f79a0d1fe7718a350172a"
-signature = """untrusted comment: signature from rsign secret key
-RUSv9pqujQwaoQ4cdW0JIEmNkPcrbtO0Emz1hjpZeKMEw0ERCTFXMCsMJxUBDHgX/TXPrBJRam4hlU2njRxXD39u0AaJ0xA9sA0=
-trusted comment: timestamp:1797061140\tfile:tconstruct.hmod\tprehashed
-uK3QA4KtUfWSx6W9nvUjjNAXG6J9GTSXXLiTSyjLatb7I98nyW0IMmiKYwR7D20zeHIcEMik7mTL8oji9fmzCw==
+sha256 = "ae8dd5a05e6aa9be39fd914e5e1863da961a7e14c33d886b1fea34fb46d6a9aa"
+signature = """untrusted comment: signature from minisign secret key
+RUSv9pqujQwaocQGgMQDTk6JM/lGyk+r5QyYYS2GnSGjLuq7j231+F9IEO5AQFs8xRbNrAVo/8lKYt6bbBD+jektpb27CKBLogM=
+trusted comment: timestamp:1797070254	file:tconstruct.hmod	hashed
+1EOA3OJd67wod0sbBL88yzhCtdyKMpiMwgIWrUPMoIt+VzkFy6G4ankEqiskdKA69yafjs35uqcFAZ/FRZfQBA==
 """
 changelog = "First release"

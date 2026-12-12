@@ -29,6 +29,46 @@ categories = ["utility"]
 tags = ["port", "horizon"]
 
 [[versions]]
+version = "0.2.34"
+published = "2026-12-12"
+game = "26.3"
+file = "computercraft.hmod"
+sha256 = "e87d8dda76fa3924f6eb1694ca95f5031c58178954ecde1e229286d0586626cf"
+changelog = """ComputerCraft 0.2.34 monitors term surface (slice 35): probe first (javap: MonitorPeripheral extends TermMethods, getType monitor; setTextScale quantises trunc(scale*2) halves 1..10 refusing otherwise; MonitorBlockEntity saves only multiblock geometry). First element pinned before minting (clear, setCursorPos(1,1), write hi -> monitor hi cursor (3,1)). Minted over per-monitor MonitorState (new monitor BE type; invocation snapshot in computer compound so replay lands writes exactly once): write/clear/clearLine/setCursorPos/getCursorPos/getSize/scroll via peripheral.call with new multi-value door, isColor (advanced flag), stored getTextScale/setTextScale. Blocked per part: colour family + blit blocked(term-colour-screen), blink pair blocked(term-cursor-blink). Deviations recorded (fixed 16x10 any scale, no multiblock grouping, persistence where upstream saves neither). Proved in game on exact bytes (phase AR, default PASS EXIT:0, phases A-AQ green same run): receiver cursor 3,1; right monitor hi then hahello; size 16x10 false 2; wrapped blocked refusal; back monitor true 1,1 + empty (isolation); timer replay cursor 4,1 monitor haxello (snapshot exactly-once proof); third computer nil. SELFTEST=monitor-term FAIL EXIT:1 at AR. Ladder at pin 11cd443: 392 unit tests pass (red-first 380 passed 11 failed exit 101), clippy/fmt clean, package built twice cmp-identical, check and fits green, verify-package 1/1, launcher built. BUILD_LOCAL=1 scoped leases as slice 34; launcher env in parent, SELFTEST parent-exported."""
+
+[[versions]]
+version = "0.2.33"
+published = "2026-12-12"
+game = "26.3"
+file = "computercraft.hmod"
+sha256 = "1616e4a64b65a8e0976b2c96e43683ab02af36ca5fc87dd260ccadd9d90e6ba3"
+changelog = """ComputerCraft 0.2.33 the term library (slice 34): probe first (term-probe notes, javap -c semantics recorded before code): unclamped cursor stored 0-based, write clips at width with no wrap/newline/scroll and advances cursor by full length even off-grid, clear/clearLine/scroll never move cursor, blit refuses unequal lengths. First element pinned (term.clear, setCursorPos(1,1), write hi -> screen hi, cursor (3,1)) before minting. Minted: write, clear, clearLine, setCursorPos, getCursorPos, getSize, scroll, isColor/isColour (false, owned monochrome terminal). Blocked whole on call: colour family + blit blocked(term-colour-screen) (plain-text lines one ink, no parsed colour proof), blink blocked(term-cursor-blink), redirect/current/native blocked(term-redirect); term_resize not minted. Deviation recorded: print keeps append/wrap and ignores cursor. Proved in game on exact bytes (phase AQ, screen readouts only, no screenshot claim): clear/cursor/write screen hi; overwrite hallo cursor 3,1; scroll+clearLine two/x; size 16x10, colour flags false, blocked text wrapped as expected; third computer unchanged nil. Phases V-AP green same run, default PASS EXIT:0; SELFTEST=term FAIL EXIT:1 at AQ. Ladder at pin 11cd443: 381 unit tests pass (red-first 366 passed 15 failed exit 101), clippy/fmt clean, package built twice cmp-identical, check and fits green, verify-package 1/1, launcher built. BUILD_LOCAL=1 scoped leases for red/ladder/package/check/fits/verify/launcher/both e2e legs."""
+
+[[versions]]
+version = "0.2.32"
+published = "2026-12-12"
+game = "26.3"
+file = "computercraft.hmod"
+sha256 = "01f80c74eb864f5a66c15a714f46250f28572a6f995d62b8704aa607a2afb8d0"
+changelog = """ComputerCraft 0.2.32 coroutines (slice 33): probe first recorded before code (per-form verdicts with empirical lua5.4/luajit measurements); first element pinned — first resume of yield(42) prints exactly true TAB 42. Minted: create/resume/yield/wrap/status/running as resume-log replay over slices 12/16/20 (later resumes restore first-resume snapshot and re-execute body; prefix yields answer logged args, prints suppressed). Blocked by symbol: blocked(coroutine-host-suspend) for suspend escaping a prefix segment (live-segment suspensions replay whole-pass and are carried, unit-tested); blocked(coroutine-prefix-effect) for world-mutating calls in prefix replay; blocked(coroutine-builtin-body); threads join blocked(function-snapshot). Patterns remain blocked(pattern-engine). Proved in game on exact bytes (phase AP, offscreen screen readouts only): true TAB 42; true TAB 1|true TAB 2|suspended; true TAB 7|true TAB 50|true TAB 101; wrap 1|2|3; false TAB boom|dead; false|dead; segment prints A|B|C once each. Default PASS EXIT:0 phases V-AO green; SELFTEST=coroutines FAIL EXIT:1 at AP. Ladder at pin 11cd443: 366 unit tests pass (red-first 349 passed 17 failed exit 101), clippy/fmt clean, package built twice byte-identical, check and fits green, verify-package 1/1, launcher built. BUILD_LOCAL=1 scoped leases exactly for red, ladder, package, check/fits, verify, launcher and both e2e leases (slices 25-32 pattern)."""
+
+[[versions]]
+version = "0.2.31"
+published = "2026-12-12"
+game = "26.3"
+file = "computercraft.hmod"
+sha256 = "6a38bd0bed1241c97f354d73d8251266e8548be4c8c6f2c0e97730a540f41a95"
+changelog = """ComputerCraft 0.2.31 remaining metamethods (slice 32): probe first, recorded before code (per-metamethod verdicts with empirical lua5.4/luajit measurements); __len pinned as first element (answers 42). Minted: __len + rawlen, __unm, __concat, comparisons __lt/__le/__eq under Lua 5.2 shared-metamethod rule (also unblocks table.sort — slice 28 blocked(metamethod-lt) closed), __tostring via one helper shared by tostring/print/error/string.format, rawget/rawset/rawlen, and __newindex in both forms (proxy entries-equal write-back; first-parameter adoption bridge so the canonical rawset idiom stores; assignment now atomic clone-out/write-back). Blocked by symbol: blocked(no-newindex-intermediate-index), blocked(newindex-helper-rawset). Patterns remain blocked(pattern-engine). Proved in game on exact bytes (phases A-AO, V-AN green both runs): __len prints 42; __unm prints 7; __concat prints L TAB R; __lt/__le prints true TAB true | false TAB false; __eq true TAB false; __tostring TS|TS; rawget/rawset/rawlen 30 TAB 30|3 TAB 42; __newindex table-form 9 TAB nil; function-form print(t.x) 9; table.sort __lt 1 TAB 2 TAB 3. Default PASS EXIT:0; SELFTEST=metamethods2 FAIL EXIT:1 at AO. No screenshot leg (offscreen screen readouts only). Ladder at pin 11cd443: 349 unit tests pass (red-first 339 passed 10 failed exit 101), clippy/fmt clean, package built twice byte-identical, check/fits green, verify-package 1/1, launcher built. BUILD_LOCAL=1 scoped leases exactly for red, ladder, package, check/fits, verify, launcher and both e2e leases (slices 25-31 pattern)."""
+
+[[versions]]
+version = "0.2.30"
+published = "2026-12-12"
+game = "26.3"
+file = "computercraft.hmod"
+sha256 = "b34d249da21646762c9cc416b226d08b0ee6d911944ea64edaf04d4614bcdd82"
+changelog = """ComputerCraft 0.2.30 os library (slice 31): probe first, recorded before code (jar bios.lua/rom/help/os.txt vs javap OSAPI/ServerComputer vs current builtins, per-function verdicts). Minted: os.version, os.computerID alias, os.pullEventRaw + pullEvent terminate rule, os.queueEvent, os.sleep/global sleep, label pair + computerLabel alias, os.clock, ingame os.time/os.day/os.epoch, os.shutdown/os.reboot. Clock-shaped reads use recorded-by-call-order samples (new src/clock.rs, slice-16 timers pattern) — a host-sampled read cannot re-derive identically on replay, so samples are recorded per pass. Blocked: fs-loadfile (run/loadAPI/unloadAPI), lua-date-format (os.date), host-clock (utc/local), lua-date-table (os.time(table)); patterns remain blocked(pattern-engine). Proved in game on the exact bytes: phase AN screens exactly true; CraftOS 1.9; osprobe label round-trip (set, read, alias after reload); true TAB true TAB true; osprobe TAB 42; rawprobe TAB 7; before|after around sleep/queue; third computer nil; shutdown shutting + powered false; reboot booting. Default PASS EXIT:0 phases V-AM green in the same run; SELFTEST=os FAIL at AN EXIT:1. No screenshot leg (screen readouts only). Ladder at pin 11cd443: 339 unit tests pass (324+15; red-first 324 passed 14 failed exit 101), clippy/fmt clean, package built twice byte-identical, check and fits green, verify-package 1/1, launcher built. BUILD_LOCAL=1 scoped leases exactly for red, ladder, package, check/fits, verify, launcher and both e2e leases (slices 25-30 pattern)."""
+
+[[versions]]
 version = "0.2.29"
 published = "2026-12-12"
 game = "26.3"

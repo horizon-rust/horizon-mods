@@ -35,7 +35,7 @@ published = "2026-12-04"
 game = "26.3"
 file = "universal_viewer-0.2.3.hmod"
 sha256 = "8e3266d726384e3464de260d463a6269e286ffb13ca8ad5f8f874efedda9ef13"
-changelog = "Map answers from a server are kept only for maps the client asked for and still awaits: at most 16 requests at once, each dropped after 100 ticks, all cleared on leaving a server or world. Item search looks up to three levels deep (a bundle inside a shulker box), and Alt shows the list view in a locked panel too (both from the unlisted 0.2.2)."
+changelog = changelog = "Map answers from a server are kept only for maps the client asked for and still awaits: at most 16 requests at once, each dropped after 100 ticks, all cleared on leaving a server or world. Item search now looks up to three levels deep instead of one (a bundle inside a shulker box), and Alt shows the list view in a locked panel too (both from the unlisted 0.2.2)."
 
 [[versions]]
 version = "0.2.1"

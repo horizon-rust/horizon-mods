@@ -15,6 +15,8 @@ Login Guard is a server-side login and registration gate for Horizon dedicated s
 Configuration is in `config/login_guard.toml`: registration code on/off, language, minimum password length, attempt and lockout limits, login timeout, reminder interval, and the limbo coordinates. The default is open registration with no code.
 
 This is a native source package: Horizon Launcher builds it against the pinned SDK. Native code runs unsandboxed with the server's permissions. Login Guard protects account names on offline-mode servers, but it is not a replacement for Mojang authentication.
+
+The exact-SDK build record (the pinned SDK identity, the launcher's `native-mods.json`, the `cargo horizon-mod build` and `check` output, and every source file hash in the package) is in the source repository: [BUILD.md](https://github.com/Vincas94/login-guard/blob/4f88f55823d8322ebd1b6bee0112e22d26bf2b1c/BUILD.md).
 """
 authors = ["Vincas94"]
 owners = ["Vincas94"]

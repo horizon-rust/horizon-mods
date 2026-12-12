@@ -1,0 +1,38 @@
+id = "pluto_lib_pack"
+kind = "native-mod"
+name = "PlutoLib Native Pack"
+summary = "The build-locked native half of PlutoLib: the declared native seams the portable core cannot carry. Requires PlutoLib (pluto_lib)."
+description = """
+The PlutoLib Native Pack is the companion native pack for PlutoLib: the build-locked half of the library, holding the native seams the portable PlutoLib core cannot carry.
+
+Inside are the declared native seams — manifest-declared injections, support modules and declared game internals — that parts of PlutoLib stand on. Nothing is woven into the game ahead of time: the launcher applies these seams when it builds the mod for your game build. Among them are the worn-armour layer rendering for armour stands and mobs, block particle tinting, block fact publication at world load, mob-event and throw-sound seams, and the access modules behind PlutoLib's entity, block and item features.
+
+Install it together with PlutoLib (pluto_lib) v1.0.0 or later. Mods built on PlutoLib do not list this pack themselves; it belongs to PlutoLib, and PlutoLib's features that need these seams use it transparently.
+
+Limitations:
+
+- This package is made for exactly one game build (Horizon build f1bb66f, game 26.3). When a new game build ships, the pack is re-pinned and re-released for it; until then, only the features behind its seams stop — the PlutoLib core and the mods built on it keep running
+- The pack's modules are compiled by the launcher when it prepares the mod for your game build, so the first launch after installing or updating can take longer than usual
+"""
+authors = ["sofia-gros"]
+owners = ["sofia-gros"]
+owner_ids = [20180686]
+license = "MIT"
+source = "https://github.com/sofia-gros/horizon-mods"
+key = "RWSv9pqujQwaoTLsfaMMIYX0VLbv4D8/pKRo5wVqdS0EtAw/naVQiw/G"
+icon = "icons/pluto_lib_pack.png"
+categories = ["library"]
+tags = ["library", "api"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-12"
+game = "26.3"
+file = "pluto_lib_pack.hmod"
+sha256 = "6dbfba7539351328604fb009c37e987b3a499d66888a76f9d62ec59528af37a1"
+signature = """untrusted comment: signature from minisign secret key
+RUSv9pqujQwaoQZ0ZFbk7zb9Wgyx45hDg9+S9OlZnHXL0iEreOO/0/yNuyNI7F0nQCRmrARk2aphxQUZhsNS/ByBQRMZpIYxJAM=
+trusted comment: timestamp:1797069426	file:pluto_lib_pack.hmod	hashed
++HC1ewNY5Okj2HmrUyvzChZ5j32W+hgfFijv65F2IkMRcPRlDlZ97VlIcweJUEhS0qAoDGb2DkJa2Xs+FUJrCA==
+"""
+changelog = "First release. Made for Horizon build f1bb66f (game 26.3); requires PlutoLib (pluto_lib) v1.0.0 or later."

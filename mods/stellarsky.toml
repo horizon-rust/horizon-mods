@@ -64,10 +64,10 @@ version = "1.0.0"
 published = "2026-12-12"
 game = "26.3"
 file = "stellarsky.hmod"
-sha256 = "12a856c91ee13db9a232257592f8d420a4c99d46e2a12f40178b302c410f8904"
-signature = """untrusted comment: signature from minisign secret key
-RUSv9pqujQwaodhjj+XiXfqr/IqGwwLJz8qNi896Fj/T3ghATCZeJwn+SGWfgIvhiYXMYBCLCKXPQ+LgBE7wxg+j/r/1n7hWDw4=
-trusted comment: timestamp:1797061385\tfile:stellarsky.hmod\thashed
-e3I7BASQvvP6Fz7FVxuDINXS78uLuWCBzIswhHTxi6x149pf1ZlMK1L1XAeAjaHDs/j4xk+WTDZzMA9ymn78Ag==
+sha256 = "7e1c86e9bb492ebd3080267f5334875a2214b632dcb98f08af901afb1f6bdee5"
+signature = """untrusted comment: signature from rsign secret key
+RUSv9pqujQwaofyy9EQ+ZHM7yaek1COf0x8W3gDWiYifm2Qq08GOaxCYqqO4g1LinKNrJEXpSnWrMXaEo2khLvzdIFPH2XanGwk=
+trusted comment: timestamp:1797067068	file:stellarsky.hmod	prehashed
+li/SUTKwPeB4I54Yc8Z0xxHLw4TxLd+aGbhJ/xI23GbcLQA2rEcgU/nUMCiMSjv9C09tAq2E91FX1G5IKwRDDA==
 """
 changelog = "First release"

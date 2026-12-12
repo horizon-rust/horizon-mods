@@ -1,0 +1,61 @@
+id = "third_person_camera"
+kind = "native-mod"
+name = "Third Person Camera"
+summary = "Client-side over-the-shoulder camera: adjustable distance and offsets, block-aware fallback, an eye ray and an impact point drawn in the world."
+description = """A client-side over-the-shoulder camera for Horizon. It keeps vanilla's third-person view and moves the camera to the side and up, so the player stands clear of the centre of the screen, and it draws where you actually aim.
+
+## Features
+
+- **Shoulder** — left, right or centred, like the vanilla camera.
+- **Distance** — 1 to 12 blocks from the player, in steps of 0.25.
+- **Lateral and vertical offset** — how far to the side, up to 3 blocks, and how far up the camera sits, applied on top of the vanilla third-person position.
+- **Block-aware fallback** — before moving, the mod checks the collision boxes of the target block. If the offset would put the camera inside a block it retries at 66%, then 33% of the lateral offset, and finally keeps the vanilla position. The vertical offset is always kept.
+- **Eye ray** — draws the aim ray from the player's eyes into the world: solid for the first half, then fading over 48 segments to the hit. Width 1 to 6 pixels, opacity 0.05 to 1, depth-tested, so blocks in front hide it.
+- **Impact point** — a screen-aligned cross just before the hit, one pixel wider than the ray. It takes the nearest of the block under the crosshair, an entity traced along the ray within 32 blocks, and a 1024-block raycast, and interpolates entity motion between the last two ticks so it follows the frame instead of stepping at 20 Hz.
+- **Separate switches** — the mod, the ray and the impact point can each be turned off; turning the mod off restores the vanilla camera.
+
+Only the back third-person view is touched: first person and front third person behave as vanilla, and nothing is drawn there.
+
+## Settings
+
+| Setting | Values | Default |
+| --- | --- | --- |
+| Over-the-shoulder camera | on / off | on |
+| Camera distance | 1.0 – 12.0 blocks | 4.0 |
+| Shoulder | left / centre / right | right |
+| Lateral offset | 0.0 – 3.0 blocks | 0.45 |
+| Vertical offset | -0.5 – 1.5 blocks | 0.15 |
+| Eye ray | on / off | on |
+| Eye ray width | 1 – 6 px | 3 |
+| Eye ray opacity | 0.05 – 1.0 | 0.15 |
+| Impact point | on / off | on |
+| Impact point opacity | 0.05 – 1.0 | 0.20 |
+
+The shoulder picks the direction of the lateral offset, and the offsets apply on top of it. With both at zero the camera stays where vanilla puts it.
+
+## Requirements
+
+- Horizon 26.3, API 0.2, client side only.
+- Native mod: it compiles on the first launch, a few seconds, and runs with the player's permissions (`--trust-native-code`).
+- Built against Horizon build `f1bb66f` / mixins `e59da90`; the receipt with the exact digests is in `BUILD.md` of the source repository.
+
+## Source
+
+The source is in the linked repository under the MIT licence, and the package here is the exact source from the tagged release. No assets or code from other mods.
+"""
+authors = ["AevumTacet"]
+owners = ["AevumTacet"]
+owner_ids = [62273043]
+license = "MIT"
+source = "https://github.com/AevumTacet/third-person-camera-horizon"
+icon = "icons/third_person_camera.png"
+categories = ["utility", "game-mechanics"]
+tags = ["camera", "third-person", "over-the-shoulder", "crosshair", "aim", "client-side", "hud"]
+
+[[versions]]
+version = "0.2.0"
+published = "2026-12-12"
+game = "26.3"
+file = "third_person_camera.hmod"
+sha256 = "896922b1f97b7cdf3cfbe3106a8d412cd685fef629c202e5a88496dac873eda7"
+changelog = "The third-person crosshair is replaced by an eye ray and an impact point drawn in the world: solid first half, fading to the hit, 1-6 px wide, with its own toggles and opacity. The impact point takes the nearest of the crosshair block, traced entities and a 1024-block raycast. Lateral offset now reaches 3.0 blocks. No change to the camera offset itself."

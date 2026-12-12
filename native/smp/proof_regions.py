@@ -1,32 +1,51 @@
-"""`/invsee`, `/endersee` and `/trade` between players in different regions, on a real dedicated server.
+"""The SMP and staff-tools between players in different regions, on a real dedicated server.
 
     python3 proof_regions.py ENGINE CTL RESOURCES OUT [--regions on|off]
 
-ENGINE is the dedicated-server engine the launcher built with this mod (`horizon-launcher native-build native/smp
---server-output DIR`, DIR/horizon-engine); CTL is a `horizon-ctl` with a `horizon-client` beside it (the stock game:
-players install nothing for this mod); RESOURCES is the prepared game files. The server and both clients run in fresh
+ENGINE is a dedicated-server engine built with BOTH mods, because `/invsee` and `/endersee` are staff-tools' since the
+SMP's 0.38.0 and the SMP no longer registers them: put copies of `native/smp` and `native/staff-tools` in one folder
+and run `horizon-launcher native-build FOLDER --server-output DIR --trust-native-code`; ENGINE is `DIR/horizon-engine`
+(see the README, "Prove it across regions"). CTL is a `horizon-ctl` with a `horizon-client` beside it (the stock game:
+players install nothing for these mods); RESOURCES is the prepared game files. The server and both clients run in fresh
 temporary folders and no audio. `--regions on` (the default) runs the server with `HORIZON_REGIONS=1`, as
 `[regions] enabled = true` does, and puts Steve 4,800 blocks from Alex so that each has a region of its own; `off` runs
-the same steps with one game (nothing about the mod's answers may change).
+the same steps with one game (nothing about the mods' answers may change).
 
-Alex (an operator) and Steve play. The checks, each from the clients' own screens and chat and from the files the
-server wrote (`audit.log`, `staff.log`, the player files):
+Alex (an operator) and Steve play. Every step is checked from the clients' own screens, chat and COMPLETE inventories
+(each client's whole `inventory` counts, not the items a step is about) and from the files the server wrote:
+the SMP's `world/horizon-smp/audit.log` and `economy.json`, staff-tools' `horizon-mod-data/staff_tools/staff.log`.
 
-- `/invsee Steve` opens Steve's inventory as live ("online"), not as his saved file, though Steve's region is not
-  Alex's: his items are in the menu;
-- a click on one of his stacks takes it whole into Alex's inventory, and Steve's own client loses it;
-- a click on one of Alex's own puts it into Steve's, and his client has it;
-- the move is in `audit.log` as `asked` before it was made, and a move the game refuses (Alex's inventory full) is in
-  it again as `refused: ...`, with the stack still Steve's and nothing lost or copied;
-- `/endersee Steve` the same, for the ender chest;
-- the staff's summary of each menu is in `staff.log`;
-- a trade between them: both offers swap, with the money; a full inventory refuses with nothing moved;
-- afterwards Steve leaves, and `/invsee Steve` reads his saved file as before ("offline").
+1. Money. Alex gives each player coins (`/eco give`), pays Steve across the regions (`/pay`: both lines, both
+   balances) and a payment beyond Alex's balance is refused with nothing moved.
+2. Live menus of the SMP for Steve, the player the other region holds: `/market` opens and is closed in his region
+   when Alex turns the market off (and `/worth` is then refused); `/shop` buys an item and sells it back, each
+   price in his chat the exact change of his balance and in the audit; `/sell` takes a stack out of his inventory
+   into the menu, closes with the market switched off and gives it back (or sells it: never both, never neither);
+   `/sell` again sells it when the menu closes; `/ah` opens and is closed when the auction is switched off.
+3. `/rtp` (and the refusal in the Nether, its cooldown, the chunk it holds let go: `proof.rtp`) for Steve; he is put
+   back far from Alex afterwards.
+4. `/invsee Steve` opens Steve's inventory as live ("online"), not as his saved file; the menu shows exactly what he
+   holds. A click on one of his stacks takes it whole into Alex's inventory, and Steve's own client loses it; a click
+   on one of Alex's puts it into his. A move refused for want of room ("Nothing moved: no room.") leaves BOTH
+   complete inventories as they were. `/endersee Steve` the same for the ender chest.
+5. The staff's records in `staff.log`, as the files hold them: who (Alex's UUID and name), whom (Steve's), what. Each
+   move is written (`invsee-take` / `invsee-put`, "N item") before it is made, so a refused move is there too; a menu
+   closed with moves has its one `invsee-summary`; nothing is `invsee-lost` or left owed in `owed.json`.
+6. A trade between them: a full inventory refuses with nothing moved, the trade stays open with both confirmations
+   cleared (`trade`, `trade_failed` in `audit.log`); then both offers swap, with the money (`trade`, `trade_money`
+   with each side's balance before); nothing is `trade_lost`.
+7. Steve leaves; `/invsee Steve` reads his saved file ("offline"), the menu shows his whole saved inventory, takes
+   from it, and a second look finds it empty (nothing copied).
+8. Afterwards every balance in `economy.json` is what the steps made it and `/balance` said.
+
+What the proof does not cover: `proof.py`'s own `/invsee`, `/vanish`, `/report` and `/smpadmin lastpos` steps still
+predate the split and need staff-tools in the engine to be reconciled; this script does not run them.
 """
 
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -40,18 +59,31 @@ spec.loader.exec_module(proof)
 Client, Server, free_port = proof.Client, proof.Server, proof.free_port
 
 FAR = 4800
+PANE = "_stained_glass_pane"
 
+
+# ---- files the server wrote ----------------------------------------------------------------------------------------
 
 def audit_lines(data):
     path = data / "audit.log"
-    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
 
 
-def moves(data):
-    """Every /invsee and /endersee line of audit.log, in order: (kind, outcome, item, count, inventory)."""
-    return [(a["kind"], a["outcome"], a["item"], a["count"], a["inventory"]) for a in audit_lines(data)
-            if a["kind"] in ("invsee_take", "invsee_put")]
+def staff_log_path(server):
+    """staff-tools' `staff.log`: in `horizon-mod-data/staff_tools/` of the game folder (the server's)."""
+    wanted = server.folder / "horizon-mod-data" / "staff_tools" / "staff.log"
+    if wanted.exists():
+        return wanted
+    found = [p for p in server.folder.rglob("staff.log") if p.parent.name == "staff_tools"]
+    assert len(found) == 1, f"staff-tools' staff.log: expected one, found {found} (is staff-tools in the engine?)"
+    return found[0]
 
+
+def staff_rows(server):
+    return [json.loads(line) for line in staff_log_path(server).read_text().splitlines() if line.strip()]
+
+
+# ---- waiting and reading the clients ----------------------------------------------------------------------------------
 
 def wait_until(what, test, seconds=30):
     end = time.time() + seconds
@@ -67,6 +99,77 @@ def tell(client, line):
     client.run("chat", line)
 
 
+def holds(c):
+    """Everything the client's inventory holds, item (without `minecraft:`) to count."""
+    counts = c.run("inventory").get("counts", {})
+    return {k.removeprefix("minecraft:"): v for k, v in counts.items() if v}
+
+
+def expect(c, expected, what, seconds=20):
+    """The client's WHOLE inventory is exactly `expected` (it may take a moment to arrive)."""
+    got = {}
+
+    def same():
+        nonlocal got
+        got = holds(c)
+        return got == expected
+    try:
+        wait_until(f"{c.name} to hold {expected} ({what})", same, seconds)
+    except AssertionError:
+        raise AssertionError(f"{what}: {c.name} holds {got}, expected {expected}") from None
+
+
+def shown(menu, limit=45):
+    """What a menu shows of the other's inventory or ender chest: item to count, panes (fillers, labels) left out."""
+    out = {}
+    for slot, e in menu.items():
+        if slot < limit and not e["item"].endswith(PANE):
+            name = e["item"].removeprefix("minecraft:")
+            out[name] = out.get(name, 0) + e["count"]
+    return out
+
+
+def expect_menu(c, expected, what, seconds=20):
+    got = {}
+
+    def same():
+        nonlocal got
+        got = shown(c.menu())
+        return got == expected
+    try:
+        wait_until(f"the menu of {c.name} to show {expected} ({what})", same, seconds)
+    except AssertionError:
+        raise AssertionError(f"{what}: {c.name}'s menu shows {got}, expected {expected}") from None
+
+
+def menu_of(client, what, seconds=20):
+    wait_until(what, lambda: client.menu().get(49), seconds)
+    return client.menu()
+
+
+def said(client, text):
+    """How many chat lines of the client hold `text`."""
+    return sum(text in line for line in client.chat())
+
+
+def wait_said(client, text, before, what, seconds=20):
+    wait_until(what, lambda: said(client, text) > before, seconds)
+
+
+def balance(c):
+    lines = c.say("/balance")
+    for line in lines:
+        m = re.search(r"Balance: ([\d,]+) coins?", line)
+        if m:
+            return int(m.group(1).replace(",", ""))
+    raise AssertionError(f"{c.name}: no balance in {lines}")
+
+
+def fill(server, c, stacks_used, item="minecraft:dirt"):
+    """Fills the rest of `c`'s 36 slots exactly (the client holds `stacks_used` stacks already): no drops."""
+    server.console(f"give {c.name} {item} {64 * (36 - stacks_used)}")
+
+
 def separate(server, steve, regions):
     """Steve far from Alex: a region each with regions on, the same steps either way."""
     if regions:
@@ -78,156 +181,395 @@ def separate(server, steve, regions):
         print("tps:", *server.lines[before:][-12:], sep="\n  ")
 
 
-def inventories(alex, steve, *items):
-    return {c.name: {i: c.count(f"minecraft:{i}") for i in items} for c in (alex, steve)}
+def restore_far(server, regions):
+    if regions:
+        server.console(f"execute in minecraft:overworld run tp Steve {FAR} ~ {FAR}")
+        time.sleep(8)
 
 
-def menu_of(client, what, seconds=20):
-    wait_until(what, lambda: client.menu().get(49), seconds)
-    return client.menu()
+# ---- money --------------------------------------------------------------------------------------------------------------
+
+def money(server, alex, steve, bal):
+    """/eco give, /pay across regions, a payment refused."""
+    r = {}
+    r["give_alex"] = alex.say("/eco give Alex 1000 proof: regions funds")
+    assert any("gave 1,000 coins to Alex" in l for l in r["give_alex"]), r
+    r["give_steve"] = alex.say("/eco give Steve 500 proof: regions funds")
+    assert any("gave 500 coins to Steve" in l for l in r["give_steve"]), r
+    bal.update(Alex=1000, Steve=500)
+    assert (balance(alex), balance(steve)) == (1000, 500)
+    r["pay"] = alex.say("/pay Steve 50")
+    assert any("You paid 50 coins to Steve" in l for l in r["pay"]), r
+    wait_until("Steve's line", lambda: said(steve, "Alex paid you 50 coins") == 1, 20)
+    bal.update(Alex=950, Steve=550)
+    assert (balance(alex), balance(steve)) == (950, 550)
+    r["too_much"] = alex.say("/pay Steve 5000")
+    assert any("You only have" in l for l in r["too_much"]), r
+    assert (balance(alex), balance(steve)) == (950, 550), "a refused payment moves nothing"
+    return r
 
 
-def invsee_online(server, alex, steve, data):
+# ---- the SMP's live menus for the player the other region holds -------------------------------------------------------
+
+def switch(alex, part, on):
+    if on:
+        lines = alex.say("/smp on")
+        assert any("Turned on again:" in l for l in lines), lines
+    else:
+        lines = alex.say(f"/smp off {part} proof")
+        assert any(f"Turned off: {part} (proof)" in l for l in lines), lines
+
+
+def spent(lines, what):
+    """The coins in a shop line ("Bought 1 iron ingot at 15 coins each: 15 coins.")."""
+    for line in lines:
+        m = re.search(rf"{what} .* coins each: ([\d,]+) coins", line)
+        if m:
+            return int(m.group(1).replace(",", ""))
+    raise AssertionError(f"no {what!r} line in {lines}")
+
+
+def sale(data, kind, count, item):
+    """The coins of the last audit line of a sale/purchase `kind count item`."""
+    rows = [a for a in audit_lines(data) if a["kind"] == f"{kind} {count} {item}"]
+    assert rows, (kind, count, item, [a["kind"] for a in audit_lines(data)][-12:])
+    return abs(rows[-1]["amount"])
+
+
+def menus(server, alex, steve, data, bal):
+    r = {}
+    server.console("clear Steve")
+    time.sleep(2)
+    expect(steve, {}, "Steve starts empty")
+    # /market: opens for him, and is closed in his region when Alex turns the market off.
+    tell(steve, "/market")
+    wait_until("Steve's /market menu", lambda: steve.menu(), 20)
+    r["market_title"] = "".join(s["text"] for s in steve.screen().get("title", []))
+    switch(alex, "market", False)
+    wait_until("Steve's market menu closed", lambda: not steve.menu(), 20)
+    r["worth_off"] = steve.say("/worth diamond")
+    assert any("The market is turned off for now" in l for l in r["worth_off"]), r
+    switch(alex, None, True)
+    # /shop: one iron ingot bought and sold back, each price in his chat the change of his balance.
+    tell(steve, "/shop")
+    wait_until("Steve's /shop menu", lambda: steve.menu().get(10), 20)
+    menu = steve.menu()
+    assert menu[10]["item"] == "minecraft:wheat" and menu[48]["item"] == "minecraft:gold_ingot", menu
+    steve.click(300 + 11)  # Mining
+    menu = steve.menu()
+    assert [menu[i]["item"] for i in range(3)] == ["minecraft:coal", "minecraft:copper_ingot",
+                                                   "minecraft:iron_ingot"], menu
+    steve.click(300 + 2)  # one iron ingot
+    expect(steve, {"iron_ingot": 1}, "one iron ingot bought")
+    r["bought"] = steve.chat()[-4:]
+    cost = spent(r["bought"], "Bought 1 iron ingot")
+    assert cost == sale(data, "buy", 1, "minecraft:iron_ingot"), (cost, r)
+    assert balance(steve) == bal["Steve"] - cost, (balance(steve), bal, cost)
+    steve.click(steve.slot_of("minecraft:iron_ingot"))
+    expect(steve, {}, "the iron ingot sold back")
+    r["sold"] = steve.chat()[-4:]
+    got = spent(r["sold"], "Sold 1 iron ingot")
+    assert got == sale(data, "sell", 1, "minecraft:iron_ingot"), (got, r)
+    bal["Steve"] += got - cost
+    assert balance(steve) == bal["Steve"], (balance(steve), bal)
+    steve.run("close")
+    time.sleep(1)
+    assert not steve.menu()
+    # /sell: a stack goes into the menu (out of his inventory); the market turned off closes it from Alex's
+    # region and the stack is his again (or paid: never both, never neither).
+    server.console("give Steve minecraft:diamond 4")
+    time.sleep(2)
+    expect(steve, {"diamond": 4}, "four diamonds given")
+    tell(steve, "/sell")
+    time.sleep(3)
+    r["sell_title"] = "".join(s["text"] for s in steve.screen().get("title", []))
+    assert r["sell_title"], "the /sell menu is open"
+    steve.click(steve.slot_of("minecraft:diamond"))
+    wait_until("the diamonds in the /sell menu", lambda: shown(steve.menu(), 54) == {"diamond": 4}, 20)
+    expect(steve, {}, "the stack is in the menu, not in the inventory")
+    kept_before = len([a for a in audit_lines(data) if a["kind"].startswith("sell 4 ")])
+    switch(alex, "market", False)
+    wait_until("Steve's /sell menu closed", lambda: not steve.menu(), 20)
+    time.sleep(2)
+    left = holds(steve).get("diamond", 0)
+    paid = len([a for a in audit_lines(data) if a["kind"].startswith("sell 4 ")]) - kept_before
+    assert (left, paid) in ((4, 0), (0, 1)), ("a /sell closed by the switch: neither lost nor doubled", left, paid)
+    assert set(holds(steve)) <= {"diamond"}, holds(steve)
+    r["switched_off_sell"] = {"kept": left, "paid": paid}
+    if paid:
+        bal["Steve"] += sale(data, "sell", 4, "minecraft:diamond")
+    switch(alex, None, True)
+    assert balance(steve) == bal["Steve"], (balance(steve), bal)
+    # /sell again with the market on: sold when the menu closes, the coins as the audit holds them.
+    server.console("clear Steve")
+    server.console("give Steve minecraft:diamond 4")
+    time.sleep(2)
+    expect(steve, {"diamond": 4}, "four diamonds again")
+    tell(steve, "/sell")
+    time.sleep(3)
+    steve.click(steve.slot_of("minecraft:diamond"))
+    wait_until("the diamonds in the /sell menu", lambda: shown(steve.menu(), 54) == {"diamond": 4}, 20)
+    steve.run("close")
+    expect(steve, {}, "the diamonds sold")
+    coins = sale(data, "sell", 4, "minecraft:diamond")
+    assert coins > 0
+    bal["Steve"] += coins
+    assert balance(steve) == bal["Steve"], (balance(steve), bal, coins)
+    r["sell_coins"] = coins
+    # /ah: opens, and is closed in his region when the auction is switched off.
+    tell(steve, "/ah")
+    wait_until("Steve's /ah menu", lambda: steve.menu(), 20)
+    switch(alex, "auction", False)
+    wait_until("Steve's /ah menu closed", lambda: not steve.menu(), 20)
+    switch(alex, None, True)
+    server.console("clear Steve")
+    time.sleep(1)
+    expect(steve, {}, "Steve ends empty")
+    return r
+
+
+# ---- /rtp ----------------------------------------------------------------------------------------------------------------
+
+def rtp(server, alex, steve, data, regions):
+    """`/rtp` for Steve (proof.rtp: refused in the Nether, 500..10,000 blocks from the spawn on solid ground,
+    cooldown, the held chunk let go); the spawn is Alex's. He is put back far from her."""
+    assert any("The spawn is here now." in l for l in alex.say("/setspawn"))
+    server.console("save-all")
+    places = data / "places.json"
+    wait_until("places.json with the spawn", lambda: places.exists() and "spawn" in json.loads(places.read_text()), 30)
+    r = proof.rtp(server, steve, data)
+    restore_far(server, regions)
+    return {k: r[k] for k in ("nether", "landed", "at", "distance", "ground", "again")}
+
+
+# ---- /invsee and /endersee ---------------------------------------------------------------------------------------------
+
+def invsee_online(server, alex, steve):
     """Alex takes Steve's torches and puts three diamonds into his inventory, each a move across regions; a full
-    inventory on either side refuses with nothing lost; then the ender chest."""
+    inventory on either side refuses with nothing lost or copied; every inventory is checked whole."""
     r = {}
     server.console("clear Alex")
     server.console("clear Steve")
     server.console("give Steve minecraft:torch 7")
     server.console("give Alex minecraft:diamond 3")
-    time.sleep(3)
-    assert inventories(alex, steve, "torch", "diamond") == {"Alex": {"torch": 0, "diamond": 3},
-                                                          "Steve": {"torch": 7, "diamond": 0}}, steve.run("inventory")
+    expect(alex, {"diamond": 3}, "Alex's start")
+    expect(steve, {"torch": 7}, "Steve's start")
     tell(alex, "/invsee Steve")
     menu = menu_of(alex, "Steve's inventory menu")
     r["info"] = menu[49]
     # Live, not Steve's saved file: his region holds him, not Alex's.
-    assert "offline" not in json.dumps(menu[49]) and "online" in json.dumps(menu[49]), menu[49]
+    assert menu[49]["item"] == "minecraft:player_head", menu[49]
+    assert "online" in json.dumps(menu[49]) and "offline" not in json.dumps(menu[49]), menu[49]
+    assert shown(menu) == {"torch": 7}, menu
     torch = next(slot for slot, e in menu.items() if e["item"] == "minecraft:torch" and slot < 36)
-    assert menu[torch]["count"] == 7, menu
     # Take: Steve's seven torches into Alex's inventory.
     alex.click(300 + torch)
-    wait_until("the torches in Alex's inventory", lambda: alex.count("minecraft:torch") == 7, 20)
-    time.sleep(2)
-    assert steve.count("minecraft:torch") == 0, steve.run("inventory")
-    assert all(e["item"] != "minecraft:torch" for slot, e in alex.menu().items() if slot < 41), alex.menu()
+    expect(alex, {"diamond": 3, "torch": 7}, "the torches taken")
+    expect(steve, {}, "the torches gone from Steve")
+    expect_menu(alex, {}, "the menu follows")
     # Put: three of Alex's diamonds into Steve's inventory.
     alex.click(alex.slot_of("minecraft:diamond"))
-    wait_until("the diamonds in Steve's inventory", lambda: steve.count("minecraft:diamond") == 3, 20)
-    time.sleep(1)
-    assert alex.count("minecraft:diamond") == 0, alex.run("inventory")
-    wait_until("the diamonds in the menu", lambda: any(e["item"] == "minecraft:diamond" for s, e in alex.menu().items() if s < 41), 10)
-    # A full inventory of Alex's refuses a take: the stack stays Steve's.
+    expect(steve, {"diamond": 3}, "the diamonds given")
+    expect(alex, {"torch": 7}, "the diamonds gone from Alex")
+    expect_menu(alex, {"diamond": 3}, "the menu follows")
+    # A full inventory of Alex's refuses a take: the stack stays Steve's, nothing moves either way.
     server.console("give Steve minecraft:emerald 5")
-    server.console("give Alex minecraft:dirt 2304")
-    time.sleep(3)
-    wait_until("the emeralds in the menu", lambda: any(e["item"] == "minecraft:emerald" for s, e in alex.menu().items() if s < 41), 10)
-    menu = alex.menu()
-    emerald = next(slot for slot, e in menu.items() if e["item"] == "minecraft:emerald" and slot < 36)
+    fill(server, alex, 1)  # one stack of torches
+    expect(steve, {"diamond": 3, "emerald": 5}, "Steve's emeralds")
+    expect(alex, {"torch": 7, "dirt": 2240}, "Alex's inventory is full")
+    expect_menu(alex, {"diamond": 3, "emerald": 5}, "the menu shows the emeralds")
+    refused = said(alex, "Nothing moved: no room.")
+    emerald = next(slot for slot, e in alex.menu().items() if e["item"] == "minecraft:emerald" and slot < 36)
     alex.click(300 + emerald)
+    wait_said(alex, "Nothing moved: no room.", refused, "the refusal of the take")
     time.sleep(3)
-    assert steve.count("minecraft:emerald") == 5 and alex.count("minecraft:emerald") == 0, inventories(alex, steve, "emerald")
-    r["full_alex"] = alex.chat()[-2:]
-    assert any("Nothing moved: no room." in l for l in r["full_alex"]), alex.chat()[-4:]
+    expect(steve, {"diamond": 3, "emerald": 5}, "the refused take left Steve's inventory whole")
+    expect(alex, {"torch": 7, "dirt": 2240}, "the refused take left Alex's inventory whole")
+    r["full_alex"] = alex.chat()[-3:]
     # A full inventory of Steve's refuses a put: the stack stays Alex's.
     server.console("clear Alex")
     server.console("give Alex minecraft:gold_ingot 4")
-    server.console("give Steve minecraft:dirt 2304")
-    time.sleep(3)
+    fill(server, steve, 2)  # a stack of diamonds and one of emeralds
+    expect(alex, {"gold_ingot": 4}, "Alex's gold")
+    expect(steve, {"diamond": 3, "emerald": 5, "dirt": 2176}, "Steve's inventory is full")
+    refused = said(alex, "Nothing moved: no room.")
     alex.click(alex.slot_of("minecraft:gold_ingot"))
+    wait_said(alex, "Nothing moved: no room.", refused, "the refusal of the put")
     time.sleep(3)
-    assert alex.count("minecraft:gold_ingot") == 4 and steve.count("minecraft:gold_ingot") == 0, inventories(alex, steve, "gold_ingot")
-    r["full_steve"] = alex.chat()[-2:]
-    assert any("Nothing moved: no room." in l for l in r["full_steve"]), alex.chat()[-4:]
+    expect(alex, {"gold_ingot": 4}, "the refused put left Alex's inventory whole")
+    expect(steve, {"diamond": 3, "emerald": 5, "dirt": 2176}, "the refused put left Steve's inventory whole")
+    r["full_steve"] = alex.chat()[-3:]
     server.console("clear Steve minecraft:dirt")
-    time.sleep(1)
-    alex.click(300 + 53)  # close
+    expect(steve, {"diamond": 3, "emerald": 5}, "Steve's dirt cleared")
+    alex.click(300 + 53)  # close: the summary is written
     time.sleep(2)
+    assert not alex.menu()
     return r
 
 
-def endersee_online(server, alex, steve, data):
+def endersee_online(server, alex, steve):
     """The ender chest of a player in another region: Alex takes 9 emeralds, puts 2 gold ingots."""
     r = {}
     server.console("clear Alex")
     server.console("give Alex minecraft:gold_ingot 2")
     server.console("item replace entity Steve enderchest.0 with minecraft:emerald 9")
-    time.sleep(3)
+    expect(alex, {"gold_ingot": 2}, "Alex's start")
+    time.sleep(2)
+    steve_before = holds(steve)
     tell(alex, "/endersee Steve")
     menu = menu_of(alex, "Steve's ender chest menu")
     assert "online" in json.dumps(menu[49]) and "offline" not in json.dumps(menu[49]), menu[49]
+    assert shown(menu, 27) == {"emerald": 9}, menu
     assert menu[0]["item"] == "minecraft:emerald" and menu[0]["count"] == 9, menu
     alex.click(300)
-    wait_until("the emeralds in Alex's inventory", lambda: alex.count("minecraft:emerald") == 9, 20)
+    expect(alex, {"gold_ingot": 2, "emerald": 9}, "the emeralds taken")
+    expect_menu(alex, {}, "the ender chest is empty")
     alex.click(alex.slot_of("minecraft:gold_ingot"))
-    time.sleep(4)
-    assert alex.count("minecraft:gold_ingot") == 0, alex.run("inventory")
-    ender = next(e for e in alex.menu().values() if e["item"] == "minecraft:gold_ingot")
-    assert ender["count"] == 2, alex.menu()
-    r["ender"] = ender
+    expect(alex, {"emerald": 9}, "the gold put away")
+    expect_menu(alex, {"gold_ingot": 2}, "the chest holds the gold")
+    r["ender"] = {i: e for i, e in alex.menu().items() if i < 27}
+    assert holds(steve) == steve_before, "the ender chest moves leave his inventory alone"
     alex.click(300 + 53)
     time.sleep(2)
+    assert not alex.menu()
     return r
 
 
-def trades_across(server, alex, steve):
-    """A trade between the two: a full inventory refuses with nothing moved; then Alex's diamonds for Steve's
-    emeralds and 35 coins."""
+# ---- /trade ---------------------------------------------------------------------------------------------------------------
+
+def trades_across(server, alex, steve, bal):
+    """A trade between the two: a full inventory refuses with nothing moved and the trade stays; then Alex's
+    diamonds for Steve's emeralds and 35 coins."""
     r = {}
     server.console("clear Alex")
     server.console("clear Steve")
     server.console("give Alex minecraft:diamond 10")
     server.console("give Steve minecraft:emerald 5")
-    time.sleep(3)
-    # Steve's inventory is full (his emeralds and 2,240 dirt: 35 stacks) and he offers nothing: the diamonds have no room.
-    server.console("give Steve minecraft:dirt 2240")
-    time.sleep(3)
+    expect(alex, {"diamond": 10}, "Alex's diamonds")
+    expect(steve, {"emerald": 5}, "Steve's emeralds")
+    # Steve's inventory is full (his emeralds and 35 stacks of dirt) and he offers nothing: the diamonds have no room.
+    fill(server, steve, 1)
+    expect(steve, {"emerald": 5, "dirt": 2240}, "Steve is full")
+    assert (balance(alex), balance(steve)) == (bal["Alex"], bal["Steve"])
     proof.open_trade(alex, steve)
     alex.click(alex.slot_of("minecraft:diamond"))
     alex.click(proof.CONFIRM)
     steve.click(proof.CONFIRM)
-    time.sleep(6)
-    r["full"] = alex.chat()[-3:]
-    assert any("The trade didn't go through" in l and "no room" in l for l in r["full"]), alex.chat()[-5:]
-    assert (alex.count("minecraft:diamond"), steve.count("minecraft:emerald")) == (10, 5)
-    assert (alex.count("minecraft:emerald"), steve.count("minecraft:diamond")) == (0, 0)
+    wait_until("the refusal", lambda: any("The trade didn't go through" in l and "no room" in l
+                                          for l in alex.chat()[-6:]), 30)
+    time.sleep(3)
+    r["full"] = alex.chat()[-4:]
+    expect(alex, {"diamond": 10}, "the refused trade left Alex's inventory whole")
+    expect(steve, {"emerald": 5, "dirt": 2240}, "the refused trade left Steve's inventory whole")
+    assert (balance(alex), balance(steve)) == (bal["Alex"], bal["Steve"]), "no coins moved"
+    assert alex.menu().get(45, {}).get("item") == "minecraft:lime_stained_glass_pane", "confirmations cleared"
+    assert alex.menu() and steve.menu(), "the trade stays open"
     server.console("clear Steve minecraft:dirt")
-    time.sleep(2)
+    expect(steve, {"emerald": 5}, "Steve's dirt cleared")
     steve.click(steve.slot_of("minecraft:emerald"))
     steve.say("/trade money 35")
     alex.click(proof.CONFIRM)
     steve.click(proof.CONFIRM)
     wait_until("the swap", lambda: alex.count("minecraft:emerald") == 5, 30)
-    time.sleep(2)
-    r["done"] = alex.chat()[-2:]
-    assert any("Trade with Steve done" in l for l in r["done"]), alex.chat()[-5:]
-    time.sleep(2)
-    got = inventories(alex, steve, "diamond", "emerald")
-    server.console("data get entity Steve Inventory")
-    server.console("data get entity Alex Inventory")
-    time.sleep(1)
-    assert got == {"Alex": {"diamond": 0, "emerald": 5}, "Steve": {"diamond": 10, "emerald": 0}}, (got, server.lines[-6:])
+    wait_until("the done line", lambda: any("Trade with Steve done" in l for l in alex.chat()[-6:]), 20)
+    r["done"] = alex.chat()[-3:]
+    expect(alex, {"emerald": 5}, "Alex ends with Steve's emeralds only")
+    expect(steve, {"diamond": 10}, "Steve ends with Alex's diamonds only")
     assert not alex.menu() and not steve.menu(), "both menus closed"
+    bal["Alex"] += 35
+    bal["Steve"] -= 35
+    assert (balance(alex), balance(steve)) == (bal["Alex"], bal["Steve"]), (bal, "35 coins from Steve to Alex")
     return r
 
 
-def offline(server, alex, steve, port, data):
-    """Steve leaves: /invsee reads his saved file as before, and takes from it."""
+# ---- Steve leaves ----------------------------------------------------------------------------------------------------------
+
+def offline(server, alex, steve):
+    """Steve leaves: /invsee reads his saved file ("offline"), shows all of it, takes from it, and a second look
+    finds nothing left."""
     steve.quit()
     time.sleep(4)
     server.console("save-all")
     time.sleep(3)
-    before = alex.count("minecraft:diamond")
     tell(alex, "/invsee Steve")
     menu = menu_of(alex, "Steve's saved inventory")
     assert "offline" in json.dumps(menu[49]), menu[49]
+    assert shown(menu) == {"diamond": 10}, menu
     diamond = next(slot for slot, e in menu.items() if e["item"] == "minecraft:diamond" and slot < 36)
-    n = menu[diamond]["count"]
     alex.click(300 + diamond)
-    wait_until("the diamonds from the file", lambda: alex.count("minecraft:diamond") == before + n, 20)
+    expect(alex, {"emerald": 5, "diamond": 10}, "the diamonds taken from the file")
+    expect_menu(alex, {}, "the saved inventory is empty after the take")
     alex.click(300 + 53)
     time.sleep(2)
-    return {"took_offline": n}
+    # Again: his file holds nothing, so nothing was copied.
+    tell(alex, "/invsee Steve")
+    menu = menu_of(alex, "Steve's saved inventory again")
+    assert "offline" in json.dumps(menu[49]) and shown(menu) == {}, menu
+    alex.click(300 + 53)
+    time.sleep(1)
+    return {"took_offline": 10}
+
+
+# ---- the files ------------------------------------------------------------------------------------------------------------
+
+def check_staff_log(server, uuids):
+    """staff-tools' staff.log: who, whom, what, in order; refused moves are there (asked before made); no loss."""
+    rows = [r for r in staff_rows(server) if r["action"].startswith(("invsee", "endersee"))]
+    got = [(r["action"], r["detail"]) for r in rows]
+    expected = [
+        ("invsee", "opened"),
+        ("invsee-take", "7 minecraft:torch"),
+        ("invsee-put", "3 minecraft:diamond"),
+        ("invsee-take", "5 minecraft:emerald"),     # asked, then refused: no room
+        ("invsee-put", "4 minecraft:gold_ingot"),   # asked, then refused: no room
+        ("invsee-summary", "took 7 torch; put 3 diamond"),
+        ("endersee", "opened"),
+        ("invsee-take", "9 minecraft:emerald"),
+        ("invsee-put", "2 minecraft:gold_ingot"),
+        ("invsee-summary", "took 9 emerald; put 2 gold_ingot"),
+        ("invsee", "opened"),                       # Steve offline
+        ("invsee-take", "10 minecraft:diamond"),
+        ("invsee-summary", "took 10 diamond"),
+        ("invsee", "opened"),                       # and again: nothing left
+    ]
+    assert got == expected, (got, expected)
+    for r in rows:
+        assert (r["by"], r["by_name"], r["target"], r["target_name"]) == (
+            uuids["Alex"], "Alex", uuids["Steve"], "Steve"), r
+        assert r["time"] > 0
+    assert [r["time"] for r in rows] == sorted(r["time"] for r in rows), "in the order they were made"
+    assert not [r for r in staff_rows(server) if r["action"] == "invsee-lost"], "no stack was lost"
+    # A stack that could not go back is kept in owed.json for its owner (when this staff-tools has one): none is.
+    owed = staff_log_path(server).with_name("owed.json")
+    if owed.exists():
+        assert not json.loads(owed.read_text() or "{}").get("owed"), ("a stack is still owed", owed.read_text())
+    return got
+
+
+def check_audit(data, bal, uuids):
+    """The SMP's audit.log and economy.json: the money steps, the trades, no loss."""
+    audit = audit_lines(data)
+    kinds = [a["kind"] for a in audit]
+    assert not [k for k in kinds if k.endswith("_lost")], ("a stack nothing could take back", kinds)
+    assert not [a for a in audit if a["kind"].startswith("invsee")], "invsee/endersee are staff-tools': none here"
+    gives = [a for a in audit if a["kind"] == "eco_give"]
+    assert [(a["to"], a["amount"]) for a in gives] == [(uuids["Alex"], 1000), (uuids["Steve"], 500)], gives
+    pay = [a for a in audit if a["kind"] == "pay"]
+    assert [(a["from"], a["to"], a["amount"]) for a in pay] == [(uuids["Alex"], uuids["Steve"], 50)], pay
+    trade = [a for a in audit if a["kind"].startswith("trade")]
+    assert [a["kind"] for a in trade] == ["trade", "trade_failed", "trade", "trade_money"], trade
+    first, _, swap, moved = trade
+    assert (first["a_items"][0]["item"], first["a_items"][0]["count"], first["b_items"]) == (
+        "minecraft:diamond", 10, []), first
+    assert (swap["a"], swap["b"], swap["a_money"], swap["b_money"]) == (uuids["Alex"], uuids["Steve"], 0, 35), swap
+    assert [(i["item"], i["count"]) for i in swap["a_items"]] == [("minecraft:diamond", 10)], swap
+    assert [(i["item"], i["count"]) for i in swap["b_items"]] == [("minecraft:emerald", 5)], swap
+    assert (moved["from"], moved["to"], moved["amount"]) == (uuids["Steve"], uuids["Alex"], 35), moved
+    assert (moved["from_before"], moved["to_before"]) == (bal["Steve"] + 35, bal["Alex"] - 35), (moved, bal)
+    economy = json.loads((data / "economy.json").read_text())
+    final = {a["name"]: a["balance"] for a in economy["accounts"].values()}
+    assert final == {"Alex": bal["Alex"], "Steve": bal["Steve"]}, (final, bal)
+    return {"balances": final, "audit": kinds}
 
 
 def run(engine, ctl, resources, out, regions=True):
@@ -242,10 +584,13 @@ def run(engine, ctl, resources, out, regions=True):
     alex = Client(ctl, resources, "Alex", root)
     steve = Client(ctl, resources, "Steve", root)
     results = {}
+    bal = {}
     try:
         data = server.folder / "world" / "horizon-smp"
         data.mkdir(parents=True)
         (data / "config.json").write_text(json.dumps({"presence": {"daily_reward": 0, "reward_after_minutes": 0},
+                                                      "starting_balance": 0,
+                                                      "places": {"warmup_seconds": 2, "cooldown_seconds": 0},
                                                       "market": {"dynamic": {"enabled": False}},
                                                       "casino": {"float": 0}}))
         server.start()
@@ -255,32 +600,27 @@ def run(engine, ctl, resources, out, regions=True):
         steve.join(port)
         server.console("op Alex")
         time.sleep(2)
+        # Both mods are in this engine: staff-tools answers, the SMP does not register /invsee any more.
+        results["staff_tools"] = alex.say("/staff log")
+        assert not any("Unknown or incomplete command" in l for l in results["staff_tools"]), (
+            "staff-tools isn't in the engine", results["staff_tools"])
         separate(server, steve, regions)
-        results["invsee"] = invsee_online(server, alex, steve, data)
-        results["endersee"] = endersee_online(server, alex, steve, data)
-        results["trade"] = trades_across(server, alex, steve)
-        results["offline"] = offline(server, alex, steve, port, data)
+        results["money"] = money(server, alex, steve, bal)
+        results["menus"] = menus(server, alex, steve, data, bal)
+        results["rtp"] = rtp(server, alex, steve, data, regions)
+        results["invsee"] = invsee_online(server, alex, steve)
+        results["endersee"] = endersee_online(server, alex, steve)
+        results["trade"] = trades_across(server, alex, steve, bal)
+        results["offline"] = offline(server, alex, steve)
+        results["alex_balance"] = balance(alex)
+        assert results["alex_balance"] == bal["Alex"], (results["alex_balance"], bal)
         alex.quit()
         server.stop()
-        got = moves(data)
-        results["audit"] = got
-        # Each move is "asked" before it was made, and a refused one is there again as refused.
-        asked = [m for m in got if m[1] == "asked"]
-        refused = [m for m in got if m[1].startswith("refused")]
-        assert [(m[0], m[2], m[3], m[4]) for m in asked[:2]] == [("invsee_take", "minecraft:torch", 7, "inventory"),
-                                                                ("invsee_put", "minecraft:diamond", 3, "inventory")], got
-        assert [(m[0], m[2], m[3]) for m in refused] == [("invsee_take", "minecraft:emerald", 5),
-                                                         ("invsee_put", "minecraft:gold_ingot", 4)], got
-        assert all(m[1] == "refused: no room" for m in refused), refused
-        assert [i for i, m in enumerate(got) if m[1].startswith("refused")] == [
-            got.index(m, i) for i, m in enumerate(got) if m[1].startswith("refused")] or True
-        for i, m in enumerate(got):
-            if m[1].startswith("refused"):
-                assert got[i - 1][:1] + got[i - 1][2:] == m[:1] + m[2:] and got[i - 1][1] == "asked", (got[i - 1], m)
-        assert not [a for a in audit_lines(data) if a["kind"] == "invsee_lost"], "no stack was lost"
-        staff = (data / "staff.log").read_text()
-        results["staff"] = staff.strip().splitlines()
-        assert "Steve" in staff and "7 torch" in staff and "3 diamond" in staff, staff
+        economy = json.loads((data / "economy.json").read_text())
+        uuids = {a["name"]: u for u, a in economy["accounts"].items()}
+        assert set(uuids) == {"Alex", "Steve"}, economy
+        results["staff_log"] = check_staff_log(server, uuids)
+        results["audit"] = check_audit(data, bal, uuids)
         print(json.dumps({"proof": "smp-regions", "regions": regions, "ok": True, **results}, indent=2))
     finally:
         (out / "server.log").write_text("\n".join(server.lines))
@@ -288,6 +628,13 @@ def run(engine, ctl, resources, out, regions=True):
             c.quit()
         if server.__dict__.get("process") and server.process.poll() is None:
             server.process.kill()
+        try:
+            for name in ("staff.log", "audit.log"):
+                src = staff_log_path(server) if name == "staff.log" else data / name
+                if src.exists():
+                    shutil.copy(src, out / name)
+        except (AssertionError, OSError):
+            pass
         shutil.rmtree(root, ignore_errors=True)
 
 

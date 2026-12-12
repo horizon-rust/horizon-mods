@@ -31,6 +31,7 @@ use crate::{
     smp_store,
     smp_switch::{self, Part, Switches},
     smp_trade::{self, Act, Cell, Trades},
+    swap,
     text::{self, Text, TextExt},
 };
 use mod_api::ItemStack;
@@ -582,6 +583,25 @@ fn whole_of(game: &Game<'_>, stack: &ItemStack) -> Option<smp_auction::Whole> {
         count: stack.count(),
         data: encode_stack(game, stack)?,
     })
+}
+
+/// Why `stack` can't be kept in the mail whole, if it can't: its data has to be written and read back the same.
+fn unmailable(game: &Game<'_>, stack: &ItemStack) -> Option<String> {
+    let Some(data) = encode_stack(game, stack) else {
+        return Some("a stack in the trade can't be kept in the mail: its data can't be written".into());
+    };
+    if data.len() > 2 * MAX_STACK_DATA
+        || decode_stack(game, &data)
+            .and_then(|stack| encode_stack(game, &stack))
+            .as_deref()
+            != Some(data.as_str())
+    {
+        return Some(
+            "a stack in the trade can't be kept in the mail whole between regions: some of its data wouldn't come back the same"
+                .into(),
+        );
+    }
+    None
 }
 
 /// Why `stack` can't be listed whole, if it can't: only what comes back
@@ -1651,6 +1671,7 @@ fn settle(game: &mut Game<'_>, smp: &mut Smp, uuid: u128) {
             .iter()
             .any(|p| p.uuid == u && matches!(p.game_mode, 0 | 2))
     };
+    let has_mail = smp.auction.is_some();
     let Ok(economy) = &mut smp.economy else {
         return;
     };
@@ -1668,20 +1689,46 @@ fn settle(game: &mut Game<'_>, smp: &mut Smp, uuid: u128) {
     };
     let (a_items, b_items) = (stacks(game, a), stacks(game, b));
     let across = game.far(a.uuid) || game.far(b.uuid);
+    // Between regions every stack that can't be given where its owner is waits in their mail, so each must be
+    // mailable whole, and the auction house that keeps the mail must be on: otherwise the trade is refused now,
+    // before anything moves.
+    let unmailed = across
+        .then(|| {
+            t.sides
+                .iter()
+                .flat_map(|s| s.offer.iter())
+                .find_map(|(_, stack)| unmailable(game, stack))
+        })
+        .flatten();
     let out = if !may(a.uuid) || !may(b.uuid) {
         fail("both must be here, in survival or adventure mode".into())
     } else if economy.balance(a.uuid) < a.money || economy.balance(b.uuid) < b.money {
         fail("one of you no longer has the money offered".into())
     } else if across && (settling(a.uuid) || settling(b.uuid)) {
         fail("the last swap is still on its way".into())
+    } else if across && !has_mail {
+        fail("trades between regions need the auction house's mail, which isn't available".into())
+    } else if let Some(why) = unmailed {
+        fail(why)
     } else if let Err(e) = economy.record(serde_json::json!({
         "kind": "trade",
         "a": smp_store::uuid_string(a.uuid), "a_items": a_items, "a_money": a.money,
         "b": smp_store::uuid_string(b.uuid), "b_items": b_items, "b_money": b.money,
     })) {
         fail(e)
+    } else if across {
+        // One of them is in another region: no one game holds both inventories. Their menus are left alone
+        // until the swap lands. No money moves yet: `swap_take_b` pays when both offers are out, so a failure
+        // before that has nothing to refund.
+        SETTLING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend([a.uuid, b.uuid]);
+        swap_across(game, uuid, t.clone());
+        return;
     } else {
-        // Settle net coins before moving items; refund if the item swap fails.
+        // Settle net coins before moving items; refund if the item swap fails. One game holds both
+        // inventories and the state is held here: nothing can spend the coins in between.
         let net = a.money - b.money;
         let paid = match net.signum() {
             1 => economy.transfer("trade_money", a.uuid, b.uuid, net),
@@ -1691,15 +1738,6 @@ fn settle(game: &mut Game<'_>, smp: &mut Smp, uuid: u128) {
         if let Err(e) = paid {
             let _ = economy.record(serde_json::json!({ "kind": "trade_failed", "why": &e }));
             fail(e)
-        } else if across {
-            // One of them is in another region: no one game holds both inventories. Their menus are left alone
-            // until the swap lands (`swapped` refunds the coins if it does not).
-            SETTLING
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .extend([a.uuid, b.uuid]);
-            swap_across(game, uuid, t.clone());
-            return;
         } else if let Err(e) = game.native_exchange_items(a.uuid, &a.offer, b.uuid, &b.offer) {
             let refund = match net.signum() {
                 1 => economy.transfer("trade_money_refund", b.uuid, a.uuid, net),
@@ -1719,8 +1757,8 @@ fn settle(game: &mut Game<'_>, smp: &mut Smp, uuid: u128) {
     refused(game, smp, &t, out);
 }
 
-/// The swap of a trade is made and its money settled (`settle` moved it before the items, with regions on
-/// `swapped` once the swap lands): the trade ends, the menus close and both players are told.
+/// The swap of a trade is made and its money settled (`settle` moved it before the items; with regions on,
+/// `swap_take_b` pays once both offers are out): the trade ends, the menus close and both players are told.
 fn traded(game: &mut Game<'_>, smp: &mut Smp, t: &smp_trade::Trade<ItemStack>, uuid: u128) {
     let [a, b] = &t.sides;
     let (_, acts) = smp.trades.end(uuid, "");
@@ -1781,17 +1819,53 @@ impl Swap {
             .map(|(_, s)| s.clone())
             .collect()
     }
+    /// The two offers, side by side.
+    fn offers(&self) -> [Vec<ItemStack>; 2] {
+        [self.stacks(0), self.stacks(1)]
+    }
+    /// The swap is over: `Ok` when the trade was made (its stacks and money are delivered or owed in the mail),
+    /// `Err` when nothing was paid and both offers are on their way home.
     fn done(self, game: &mut Game<'_>, result: Result<(), String>) {
         swapped(game, self.uuid, self.t, result);
     }
 }
 
+/// One player's inventory in the game that holds them, for the steps of `swap.rs`.
+struct Here<'a, 'b> {
+    game: &'a mut Game<'b>,
+    uuid: u128,
+    offer: &'a [(usize, ItemStack)],
+}
+
+impl swap::Inventory<ItemStack> for Here<'_, '_> {
+    fn take(&mut self, incoming: &[ItemStack]) -> Result<(), String> {
+        self.game.native_take_offer(self.uuid, self.offer, incoming)
+    }
+    fn put(&mut self, stacks: &[ItemStack]) -> Result<(), String> {
+        self.game.native_put_stacks(self.uuid, stacks)
+    }
+}
+
+/// The note on a parcel of a trade that could not be delivered.
+const TRADE_MAIL: &str = "a trade";
+
 /// The swap of a trade whose players are in different regions: each offer is taken out where its player is, each
-/// given where the other is. A stack is in no inventory between its take and its give, so never in two; one that
-/// cannot be given goes back to the player it came from. The rest of the trade (`traded` or `refused`) runs in the
-/// game where the last step ended.
+/// given where the other is (`swap.rs` has the rules). A stack is in no inventory between its take and its give, so
+/// never in two. What can't be given is delivered to the mail of the player it belongs to (`/ah claim`), which is
+/// on disk: the trade is paid once, in step 2, when both offers are out; before that it is refused and both offers
+/// go home, after it every stack is delivered. The first step runs at the next tick and never now: `settle` holds
+/// the SMP's state, which a step that ends the swap takes again. The rest of the trade (`traded` or `refused`) runs
+/// in the game where the last step ended.
 fn swap_across(game: &mut Game<'_>, uuid: u128, t: smp_trade::Trade<ItemStack>) {
-    swap_take_a(game, Swap { uuid, t });
+    let sw = Swap { uuid, t };
+    let (a, _) = sw.ids();
+    let expired = sw.clone();
+    game.later_guarded(
+        a,
+        1,
+        move |g| expired.done(g, Err("the first player left".into())),
+        move |ga| swap_take_a(ga, sw),
+    );
 }
 
 /// Step 1, where A is: A's offer out of A, if it is all still there and B's will fit. Guarded: if the job never
@@ -1815,9 +1889,9 @@ fn swap_take_a(game: &mut Game<'_>, sw: Swap) {
     );
 }
 
-/// Step 2, where B is: B's offer out of B, if it is all still there and A's will fit, and A's stacks into B.
-/// Guarded: A's offer is already out of A's inventory, so if the job never runs (B left) it goes back to A and
-/// the trade is refused, as when the step ran and refused A its room.
+/// Step 2, where B is: B's offer out of B, if it is all still there and A's will fit; then the money, now that both
+/// offers are out; then A's stacks into B. Guarded: A's offer is already out of A, so if the job never runs (B
+/// left) it goes back to A and the trade is refused.
 fn swap_take_b(game: &mut Game<'_>, sw: Swap) {
     let (_, b) = sw.ids();
     let expired = sw.clone();
@@ -1825,91 +1899,154 @@ fn swap_take_b(game: &mut Game<'_>, sw: Swap) {
         b,
         move |g| give_back_offer(g, expired, Err("the other player left".into())),
         move |gb| {
-            let (a_stacks, b_stacks) = (sw.stacks(0), sw.stacks(1));
-            let refuse = |gb: &mut Game<'_>, sw: Swap, why: String| give_back_offer(gb, sw, Err(why));
-            if let Err(e) = gb.native_take_offer(b, &sw.t.sides[1].offer, &a_stacks) {
-                let why = format!("{}: {e}", sw.t.sides[1].name);
-                return refuse(gb, sw, why);
-            }
-            if let Err(e) = gb.native_put_stacks(b, &a_stacks) {
-                // B's own offer goes home too.
-                if let Err(e2) = gb.native_put_stacks(b, &b_stacks) {
-                    lost_stacks(gb, "trade", b, &b_stacks, &e2);
+            let offers = sw.offers();
+            let dir = gb.native_world_dir();
+            let taken = swap::take_b(
+                &mut Here {
+                    game: &mut *gb,
+                    uuid: b,
+                    offer: &sw.t.sides[1].offer,
+                },
+                &offers,
+                || pay_trade(dir, &sw.t),
+            );
+            match taken {
+                swap::Taken::Refused { refusal, owed } => {
+                    let why = match refusal.side {
+                        Some(i) => format!("{}: {}", sw.t.sides[i].name, refusal.why),
+                        None => refusal.why,
+                    };
+                    deliver_owed(gb, &sw, owed);
+                    sw.done(gb, Err(why));
                 }
-                let why = format!("{}: {e}", sw.t.sides[1].name);
-                return refuse(gb, sw, why);
+                swap::Taken::Paid { owed } => {
+                    deliver_owed(gb, &sw, owed);
+                    swap_give_a(gb, sw);
+                }
             }
-            swap_give_a(gb, sw);
         },
     );
 }
 
-/// Step 3, where A is: B's stacks into A. Guarded: if the job never runs, B's stacks are in hand and A's are
-/// with B, so B's goes home (guarded again) and what is owed to A is written down, then the trade is refused.
+/// The money of a trade, moved once, in step 2 when both offers are out of their inventories (a payer who spent it
+/// since the click refuses the trade there, with nothing yet paid).
+fn pay_trade(dir: Option<PathBuf>, t: &smp_trade::Trade<ItemStack>) -> Result<(), String> {
+    let dir = dir.ok_or("the world is closing")?;
+    let mut guard = state(dir.join(smp_store::DIR));
+    let smp = guard.as_mut().expect("opened");
+    let Ok(economy) = &mut smp.economy else {
+        return Err("the economy is off".into());
+    };
+    let [a, b] = &t.sides;
+    if economy.balance(a.uuid) < a.money || economy.balance(b.uuid) < b.money {
+        return Err("one of you no longer has the money offered".into());
+    }
+    let net = a.money - b.money;
+    let paid = match net.signum() {
+        1 => economy.transfer("trade_money", a.uuid, b.uuid, net),
+        -1 => economy.transfer("trade_money", b.uuid, a.uuid, -net),
+        _ => Ok(()),
+    };
+    if let Err(e) = &paid {
+        let _ = economy.record(serde_json::json!({ "kind": "trade_failed", "why": e }));
+    }
+    paid
+}
+
+/// Step 3, where A is: B's stacks into A (the trade is made and paid): into A's inventory where A is, else, when
+/// they have no room or have left, into A's mail. Guarded: a job that never runs mails them.
 fn swap_give_a(game: &mut Game<'_>, sw: Swap) {
-    let (a, b) = sw.ids();
-    let expired = sw.clone();
+    let (a, _) = sw.ids();
+    let stacks = sw.stacks(1);
+    let expired = (sw.clone(), stacks.clone());
     game.at_guarded(
         a,
         move |g| {
-            lost_stacks(g, "trade", a, &expired.stacks(0), "the first player left");
-            let b_stacks = expired.stacks(1);
-            let lost_b = b_stacks.clone();
-            g.at_guarded(
-                b,
-                move |gb| lost_stacks(gb, "trade", b, &lost_b, "the first player left"),
-                move |gb| {
-                    if let Err(e) = gb.native_put_stacks(b, &b_stacks) {
-                        lost_stacks(gb, "trade", b, &b_stacks, &e);
-                    }
-                },
-            );
-            expired.done(g, Err("the other player left".into()));
+            mail_stacks(g, a, &expired.1, "the first player left");
+            expired.0.done(g, Ok(()));
         },
         move |ga| {
-            let b_stacks = sw.stacks(1);
-            let result = ga.native_put_stacks(a, &b_stacks);
-            if let Err(e) = &result {
-                // A's offer is with B and B's is in hand: B's goes back to B, and what B holds of A's is written
-                // down for the staff.
-                lost_stacks(ga, "trade", a, &sw.stacks(0), e);
-                let back = b_stacks.clone();
-                let lost_back = back.clone();
-                ga.at_guarded(
-                    b,
-                    move |gb| lost_stacks(gb, "trade", b, &lost_back, "they left"),
-                    move |gb| {
-                        if let Err(e2) = gb.native_put_stacks(b, &back) {
-                            lost_stacks(gb, "trade", b, &back, &e2);
-                        }
-                    },
-                );
+            if let Err(e) = ga.native_put_stacks(a, &stacks) {
+                mail_stacks(ga, a, &stacks, &e);
             }
-            sw.done(ga, result);
+            sw.done(ga, Ok(()));
         },
     );
 }
 
-/// Returns A's offer (already out of A's inventory) to A, in the game that holds them, then finishes the swap
-/// with `result` there. Guarded: if the give-back job never runs, the stacks are written down as lost, not
-/// dropped with the closure.
+/// Returns A's offer (already out of A's inventory) to A, in the game that holds them or their mail, then finishes
+/// the swap with `result`.
 fn give_back_offer(game: &mut Game<'_>, sw: Swap, result: Result<(), String>) {
-    let (a, _) = sw.ids();
     let stacks = sw.stacks(0);
-    let expired = (sw.clone(), stacks.clone(), result.clone());
+    let (a, _) = sw.ids();
+    deliver(game, a, stacks);
+    sw.done(game, result);
+}
+
+/// Delivers what a step left owed (`swap::Owed`), each to the player it belongs to.
+fn deliver_owed(game: &mut Game<'_>, sw: &Swap, owed: Vec<swap::Owed<ItemStack>>) {
+    for o in owed {
+        deliver(game, sw.t.sides[o.side].uuid, o.stacks);
+    }
+}
+
+/// `stacks` to `owner`: into their inventory in the game that holds them, else their mail. Guarded: a delivery that
+/// never runs is mailed by its expiry.
+fn deliver(game: &mut Game<'_>, owner: u128, stacks: Vec<ItemStack>) {
+    let expired = stacks.clone();
     game.at_guarded(
-        a,
-        move |g| {
-            lost_stacks(g, "trade", a, &expired.1, "the first player left");
-            expired.0.done(g, expired.2);
-        },
+        owner,
+        move |g| mail_stacks(g, owner, &expired, "they left"),
         move |there| {
-            if let Err(e) = there.native_put_stacks(a, &stacks) {
-                lost_stacks(there, "trade", a, &stacks, &e);
+            let mut inventory = Here {
+                game: &mut *there,
+                uuid: owner,
+                offer: &[],
+            };
+            if swap::undelivered(Some(&mut inventory), &stacks).is_some() {
+                mail_stacks(there, owner, &stacks, "no room");
             }
-            sw.done(there, result);
         },
     );
+}
+
+/// Stacks owed to `owner` into their auction-house mail, written to disk now: it needs no player and no region,
+/// and `/ah claim` gives them whole. Only a stack whose data can't be kept (it was checked when the trade was
+/// settled) or a world with no auction house is written down as lost instead.
+fn mail_stacks(game: &mut Game<'_>, owner: u128, stacks: &[ItemStack], why: &str) {
+    let wholes: Vec<_> = stacks.iter().map(|s| whole_of(game, s)).collect();
+    let mut lost: Vec<ItemStack> = Vec::new();
+    let mut mailed = 0u32;
+    if let Some(dir) = game.native_world_dir() {
+        let mut guard = state(dir.join(smp_store::DIR));
+        let smp = guard.as_mut().expect("opened");
+        for (stack, whole) in stacks.iter().zip(wholes) {
+            match (whole, smp.auction.as_mut()) {
+                (Some(whole), Some(auction)) => {
+                    mailed += whole.count;
+                    auction.mail_whole(owner, whole, TRADE_MAIL);
+                }
+                _ => lost.push(stack.clone()),
+            }
+        }
+        if mailed > 0 {
+            save(smp);
+        }
+    } else {
+        lost.extend(stacks.iter().cloned());
+    }
+    if !lost.is_empty() {
+        lost_stacks(game, "trade", owner, &lost, why);
+    }
+    if mailed > 0 {
+        tell(
+            game,
+            owner,
+            vec![Out::Error(format!(
+                "{mailed} items from your trade couldn't go into your inventory: they wait in your mail (/ah claim)."
+            ))],
+        );
+    }
 }
 
 /// Stacks owed to a player that no inventory holds: written down for the staff in `audit.log` and the log.
@@ -1938,8 +2075,8 @@ fn lost_stacks(game: &mut Game<'_>, why: &str, owner: u128, stacks: &[ItemStack]
     }
 }
 
-/// The swap across regions is over (in whichever game its last step ran): its money was settled in `settle`
-/// before the items moved, so a failure refunds it here; then the trade is ended, or refused with both told why.
+/// The swap across regions is over (in whichever game its last step ran): the money moved in step 2 or not at all, so
+/// there is nothing to refund here. The trade is ended, or refused with both told why.
 fn swapped(
     game: &mut Game<'_>,
     uuid: u128,
@@ -1959,16 +2096,6 @@ fn swapped(
         Ok(()) => traded(game, smp, &t, uuid),
         Err(e) => {
             if let Ok(economy) = &mut smp.economy {
-                let (a, b) = (&t.sides[0], &t.sides[1]);
-                let net = a.money - b.money;
-                let refund = match net.signum() {
-                    1 => economy.transfer("trade_money_refund", b.uuid, a.uuid, net),
-                    -1 => economy.transfer("trade_money_refund", a.uuid, b.uuid, -net),
-                    _ => Ok(()),
-                };
-                if let Err(re) = refund {
-                    log::error!("[smp] failed to refund trade money after a failed swap: {re}");
-                }
                 let _ = economy.record(serde_json::json!({ "kind": "trade_failed", "why": &e }));
             }
             let out = t

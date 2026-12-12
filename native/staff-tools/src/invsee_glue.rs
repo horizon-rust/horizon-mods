@@ -7,7 +7,8 @@
 //! menu. A move between two regions is a take in one and a give in the other; the stack is in
 //! neither inventory in between, so a refusal in the second puts it back, never a copy. A step
 //! that never runs (its player left and the engine pruned it) is guarded (`far.rs`): the stack
-//! goes back where it can and is written `invsee-lost` in `staff.log` where nothing took it.
+//! goes back where it can; where nothing took it, it is written to `owed.json` (`invsee-owed` in `staff.log`)
+//! and handed back to its owner the next time they are on with room.
 //! While a menu is open its refresh is a chain of tasks in the operator's region, re-armed
 //! whether or not a read lands, so a target logging out cannot freeze the menu.
 
@@ -17,9 +18,10 @@ use mod_api::{ItemStack, PlayerInventoryKind, PlayerInventoryMove, ServerHost};
 
 use crate::far;
 use crate::invsee::{self, Cell, Click, Kind, Move, MovePlan, Stack, Summary, World};
+use crate::owed::Entry;
 use crate::staffmode::MARK;
 use crate::state::{self, Actor};
-use crate::{menu, perm};
+use crate::{menu, modes, perm, store};
 
 /// A stack with its item id, which the stack alone can't give without the game.
 #[derive(Clone, Debug, PartialEq)]
@@ -187,8 +189,11 @@ const REFRESH: u32 = 20;
 
 /// Opens the menus asked for. Open menus refresh themselves (see [`refresh`]), each in its
 /// operator's region; this tick only flushes jobs whose player left before they ran.
-pub fn tick(host: &mut dyn ServerHost, _second: bool) {
+pub fn tick(host: &mut dyn ServerHost, second: bool) {
     far::sweep_expired(host);
+    if second {
+        deliver_owed(host);
+    }
     let pending = state::with(|s| std::mem::take(&mut s.invsee_pending)).unwrap_or_default();
     for (viewer, target, name, kind) in pending {
         // In the operator's game, a tick after the ask: menus are theirs to open and own.
@@ -503,10 +508,10 @@ fn give_back(
     far::at_guarded(
         host,
         target,
-        move |h| lost(h, &lost_ctx, &lost_stack, "they left"),
+        move |h| owe(h, (target, kind), &lost_ctx, &lost_stack, "they left"),
         move |there| {
             if let Err(e) = give_whole_here(there, target, kind, &stack) {
-                lost(there, &work_ctx, &stack, &e);
+                owe(there, (target, kind), &work_ctx, &stack, &e);
             }
         },
     );
@@ -550,8 +555,7 @@ fn put_into_far(
                     there,
                     op,
                     move |h| {
-                        lost(h, &lost_ctx, &lost_stack, "the operator left");
-                        clear_busy(op);
+                        owe(h, (op, Kind::Player), &lost_ctx, &lost_stack, "the operator left");
                     },
                     move |here| give_back(here, op, (op, Kind::Player), back, &ctx_refused, e),
                 );
@@ -578,24 +582,87 @@ fn clear_busy(op: u128) {
     });
 }
 
-/// A stack that could not go back where it came from: in no inventory, so written in `staff.log` for the staff.
-fn lost(host: &mut dyn ServerHost, ctx: &Ctx, stack: &ItemStack, why: &str) {
+/// A stack that could not go back where it came from: in no inventory. It is written to `owed.json` for its owner
+/// (`owner`: the inventory it left) and handed back by [`deliver_owed`] the next time they are on with room, and
+/// `staff.log` says so (`invsee-owed`). Only a stack that can't be written down (its data can't be saved, or the
+/// state is gone) is a `invsee-lost` line, for the staff to hand back by hand.
+fn owe(host: &mut dyn ServerHost, owner: (u128, Kind), ctx: &Ctx, stack: &ItemStack, why: &str) {
     let item = stack.item().id(host);
+    let (uuid, kind) = owner;
+    let name = if uuid == ctx.m.target {
+        ctx.target_name.clone()
+    } else {
+        state::name_of(host, uuid)
+    };
     eprintln!(
-        "[staff-tools] invsee: {} x{} owed to {} is in no inventory: {why}",
+        "[staff-tools] invsee: {} x{} owed to {name} is in no inventory: {why}",
         item,
         stack.count(),
-        ctx.target_name
     );
+    let entry = modes::encode_stack(host, stack).map(|saved| Entry {
+        owner: store::uuid_string(uuid),
+        kind: match kind {
+            Kind::Player => "player",
+            Kind::Ender => "ender",
+        }
+        .into(),
+        saved,
+        item: item.clone(),
+        count: stack.count(),
+        why: why.to_owned(),
+        at: store::now_ms(),
+    });
+    let kept = match entry {
+        Some(entry) => match state::with(|s| s.owed.add(entry)) {
+            Some(Ok(())) => true,
+            Some(Err(e)) => {
+                eprintln!("[staff-tools] !! owed.json: {e}");
+                true // still kept in memory: the next write takes it
+            }
+            None => false,
+        },
+        None => false,
+    };
     let actor = Actor::player(host, ctx.m.op);
     let detail = format!("{} x{}: {why}", item, stack.count());
-    let _ = state::record(
-        &actor,
-        "invsee-lost",
-        Some((ctx.m.target, &ctx.target_name)),
-        &detail,
-    );
+    let action = if kept { "invsee-owed" } else { "invsee-lost" };
+    let _ = state::record(&actor, action, Some((uuid, &name)), &detail);
     clear_busy(ctx.m.op);
+}
+
+/// Once a second, in the game that holds the owner: the stacks owed to them go into their inventory, where they
+/// fit whole. An entry leaves `owed.json` only after its stack is in; one that doesn't fit stays for the next
+/// second. A player in staff mode waits: their own inventory is saved away, and a stack given now would be mixed
+/// into the kit's.
+fn deliver_owed(host: &mut dyn ServerHost) {
+    let owners = state::with(|s| s.owed.owners()).unwrap_or_default();
+    for key in owners {
+        let Some(uuid) = store::parse_uuid(&key) else {
+            continue;
+        };
+        if !far::holds(host, uuid) || state::with(|s| s.in_mode.contains(&uuid)) != Some(false) {
+            continue;
+        }
+        for entry in state::with(|s| s.owed.of(&key)).unwrap_or_default() {
+            let Some(stack) = modes::decode_stack(host, &entry.saved) else {
+                eprintln!("[staff-tools] !! an owed {} x{} can't be read back", entry.item, entry.count);
+                continue;
+            };
+            let kind = if entry.kind == "ender" { Kind::Ender } else { Kind::Player };
+            if give_whole_here(host, uuid, kind, &stack).is_err() {
+                continue;
+            }
+            if let Some(Err(e)) = state::with(|s| s.owed.paid(&entry)) {
+                eprintln!("[staff-tools] !! owed.json: {e}");
+            }
+            let count = entry.count.to_string();
+            let line = state::message(
+                "invsee-owed-returned",
+                &[("item", &entry.item), ("count", &count)],
+            );
+            state::tell(host, uuid, line);
+        }
+    }
 }
 
 /// A move is over, in the operator's game: it is recorded for the summary, the menu shows what both inventories
@@ -767,7 +834,7 @@ pub fn closed(host: &mut dyn ServerHost, viewer: u128, window: i32) -> bool {
 }
 
 /// The viewer left with a menu open: its summary is written, and whatever was waiting on it (its refresh
-/// chain, a move still on its way) is let go - the move's own expiry gives its stack back or writes it lost.
+/// chain, a move still on its way) is let go - the move's own expiry gives its stack back or writes it owed.
 pub fn left(host: &mut dyn ServerHost, viewer: u128) {
     state::with(|s| {
         s.invsee_pending.retain(|p| p.0 != viewer);

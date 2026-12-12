@@ -18,6 +18,7 @@ pub mod nbt_codec;
 mod perm_glue;
 mod ping_glue;
 mod smp_chat;
+mod swap;
 pub mod text;
 
 use host::Game;

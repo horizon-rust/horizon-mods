@@ -43,6 +43,10 @@ const DEFAULTS: &[(&str, &str)] = &[
         "&cCan't open {player}'s inventory: {error}.",
     ),
     ("invsee-nothing-moved", "&cNothing moved: {error}."),
+    (
+        "invsee-owed-returned",
+        "&aA stack a staff member moved out of your inventory could not go back then: {item} x{count} is back now.",
+    ),
     ("invsee-title", "{player}'s inventory"),
     ("endersee-title", "{player}'s ender chest"),
     ("invsee-close", "&cClose"),

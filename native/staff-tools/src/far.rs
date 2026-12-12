@@ -66,6 +66,15 @@ fn queue_expired(expire: Expire, now: i64) {
     );
 }
 
+/// A job whose scheduling was refused is given up now: its work is dropped unrun and its expiry (if it has one)
+/// is left for the next sweep.
+fn give_up(map: &mut HashMap<u64, Job>, token: u64, now: i64) {
+    if let Some(job) = map.get_mut(&token) {
+        job.made = now - GIVE_UP_MS;
+        job.work = Box::new(|_| {});
+    }
+}
+
 /// Takes the jobs given up by `now` out of the table.
 fn take_expired(now: i64) -> Vec<Job> {
     let mut jobs = jobs();
@@ -122,12 +131,9 @@ fn later_boxed(
     match host.schedule_entity_task(player.entity(), delay.max(1), token) {
         Ok(Some(_)) => true,
         _ => {
-            // Refused: the work will never run, so queue its expiry for the tick's sweep.
-            if let Some(mut job) = jobs().as_mut().expect("made").remove(&token) {
-                job.made = now - GIVE_UP_MS;
-                job.work = Box::new(|_| {});
-                jobs().as_mut().expect("made").insert(token, job);
-            }
+            // Refused: the work will never run, so queue its expiry for the tick's sweep. One lock for the
+            // whole change: `JOBS` is not reentrant, so taking it again while it is held would hang the tick.
+            give_up(jobs().as_mut().expect("made"), token, now);
             false
         }
     }
@@ -250,5 +256,33 @@ mod tests {
         let map = jobs.as_mut().expect("made");
         assert!(!map.contains_key(&900_101), "gone from the table");
         assert!(map.remove(&900_102).is_some(), "the new job is still waiting");
+    }
+
+    #[test]
+    fn a_refused_job_is_given_up_with_its_expiry_kept_and_its_work_dropped() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let (worked, expired_ran) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (w, e) = (worked.clone(), expired_ran.clone());
+        let now = 5 * GIVE_UP_MS;
+        let mut map = HashMap::new();
+        map.insert(
+            1,
+            Job {
+                made: now,
+                work: Box::new(move |_| w.store(true, SeqCst)),
+                expire: Some(Box::new(move |_| e.store(true, SeqCst))),
+            },
+        );
+        assert!(!expired(map[&1].made, now), "waiting while the scheduler is asked");
+        give_up(&mut map, 1, now);
+        // Done under the one lock the caller holds: nothing here takes `JOBS`, so a refusal cannot hang the tick.
+        assert!(expired(map[&1].made, now), "the next sweep takes it");
+        let mut job = map.remove(&1).expect("still there");
+        assert!(job.expire.take().is_some(), "its expiry survived");
+        assert!(!worked.load(SeqCst) && !expired_ran.load(SeqCst));
+        // Its work was dropped: whatever it carried is the expiry's to give back.
+        drop(job);
+        assert!(!worked.load(SeqCst), "the work never ran");
     }
 }

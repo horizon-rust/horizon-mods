@@ -24,6 +24,7 @@ mod messages;
 mod migrate;
 mod modes;
 mod nbt_codec;
+mod owed;
 mod perm;
 mod reports;
 mod staffmode;

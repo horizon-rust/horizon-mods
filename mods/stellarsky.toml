@@ -65,4 +65,9 @@ published = "2026-12-12"
 game = "26.3"
 file = "stellarsky.hmod"
 sha256 = "12a856c91ee13db9a232257592f8d420a4c99d46e2a12f40178b302c410f8904"
+signature = """untrusted comment: signature from minisign secret key
+RUSv9pqujQwaodhjj+XiXfqr/IqGwwLJz8qNi896Fj/T3ghATCZeJwn+SGWfgIvhiYXMYBCLCKXPQ+LgBE7wxg+j/r/1n7hWDw4=
+trusted comment: timestamp:1797061385\tfile:stellarsky.hmod\thashed
+e3I7BASQvvP6Fz7FVxuDINXS78uLuWCBzIswhHTxi6x149pf1ZlMK1L1XAeAjaHDs/j4xk+WTDZzMA9ymn78Ag==
+"""
 changelog = "First release"

@@ -1,6 +1,6 @@
 id = "theurgy"
 kind = "native-mod"
-name = "theurgy"
+name = "Theurgy"
 summary = "A Horizon port of theurgy."
 description = """
 A port of [Theurgy](https://github.com/klikli-dev/theurgy) (MIT for the code, CC-BY-SA-4.0 for the assets — by klikli-dev) for Horizon. This first slice is the **calcination** chain: the pyromantic brazier, the calcination oven and the alchemical salts they produce.
@@ -28,6 +28,30 @@ source = "https://github.com/AdLf0208/theurgy"
 icon = "icons/theurgy.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "0.2.15"
+published = "2026-12-12"
+game = "26.3"
+file = "theurgy.hmod"
+sha256 = "37ee34dc2201ccd68268dca0b8dbdd4f475a69bb8918d5255039d84f89e26521"
+changelog = """Theurgy 0.2.15 sal ammoniac ores (both, in full, no blocked parts, worldgen included): jar-first cited — DropExperienceBlock 2-5 XP, strength 3.0/4.5, correct-tool; loot alternatives (silk -> ore block; else crystal with fortune ore_drops + explosion decay); tags c:ores/sal_ammoniac, c:ores_in_ground/*, c:ores nesting, appended mineable/pickaxe + needs_stone_tool; configured size 9 / placed count 20 trapezoid -64..200 features + neoforge:add_features over #minecraft:is_overworld. Gate verdict per part: block/item/loot/tags present (shipped shape); worldgen configured/placed/biome present at 11cd443 (26.3 worldgen/feature shape + silentgems precedent), proven in generated terrain; XP has no content property, shipped via BlockPart::exp_drop (present in surface.json). One dialect correction engine-verified: object tool/can_silk_touch predicate fails closed; shipped jar inline match_tool predicate instead (checker green, silk leg proves it). Proved in game on exact bytes (same run A-R regressions): stone ore +1 crystal xp total 0->4, deepslate +1 crystal, bare hand 306 ticks drops nothing, silk-touch iron pickaxe drops ore block, find-block in fresh overworld = 1113 generated ore blocks nearest 8.4. Default PASS EXIT:0; SELFTEST FAIL EXIT:1. Ladder at pin 11cd443: 117 unit tests pass (red-first 114 passed 3 ore failures exit 101), clippy/fmt clean, generators --check green, assemble --check 984 files, dialect 53 files ok tree+package, package built twice byte-identical (lock-free build), check and fits green, verify-package 1/1. BUILD_LOCAL=1 scoped only unit/clippy/fmt/package/check; launcher e2e legs unset. Six harness-only e2e attempts kept (fluid-filled cell, void falls, missed orb poll, lost silk selection; no product defect)."""
+
+[[versions]]
+version = "0.2.14"
+published = "2026-12-12"
+game = "26.3"
+file = "theurgy.hmod"
+sha256 = "0866544f3ffa20d90f6b31b84fda4d1cfc4ccc4dab8446be1a4023166597f8a1"
+changelog = """Theurgy 0.2.14 logistics nodes + copper wire: jar derivation finds FIVE logistics blocks, not six (logistics_connector_node, logistics_item_extractor, logistics_item_inserter, logistics_fluid_extractor, logistics_fluid_inserter) plus copper_wire (WireItem, Manhattan 32). Wire = undirected graph edges; leaf sub-networks key by (capability, frequency=0); extractors move every 20 ticks, fluid at most 5000 mB simulate-then-execute, items at most 64 from first matching slot, round-robin. No node/wire recipe names a sal ammoniac ore — ores not pulled in. Surface verdict present at pin 11cd443, nothing blocked (FLUIDS/ITEMS capabilities, BE types/Parts, data/merge_data, game_time grepped first). Shipped: pure src/logistics.rs (9 tests, TDD red first, 7 failures), five declared BEs with extractor ticks, copper-wire click joining/removing with spend/refund, /theurgy info arms, carried models/recipes/loot (958 content files). Deviations recorded: connector gains a BE; leaf target = first adjacent handler not placement-facing; pending endpoint session-scoped and spent in creative; frequency/filters/wand/wire-rendering/break-refund not ported. Defect found and fixed in game: first full run wired correctly but moved nothing — tick seeded BFS from block_entity(self), empty during its own tick; seeded from tick event NBT instead (probes document it, probe4 shows whole 1000 mB crossing). Proved in game on delivered bytes: Q bucket-filled tank 160 ticks disconnected control empty, wired via connector far tank parsed sal_ammoniac x1000 source drained; R 5 stone chest-to-chest over one wire; A-P regressions green same run; default PASS EXIT:0; SELFTEST FAIL EXIT:1. Ladder at pin 11cd443: 113 unit tests pass (104+9), clippy/fmt clean, generators --check green, dialect 51 files ok tree and package, package built twice byte-identical, check and fits green, verify-package 1/1. BUILD_LOCAL=1 scoped only to unit/clippy/fmt/package/check; launcher legs unset."""
+
+[[versions]]
+version = "0.2.13"
+published = "2026-12-11"
+game = "26.3"
+file = "theurgy.hmod"
+sha256 = "694b7f01688aabd26a0f873e24eb80be595677fdedd3f4b61ae64b670de55474"
+changelog = """Adds the Caloric Flux Emitter (remote heat), closing the "Heat beyond the brazier" gap. Jar/surface derivation: store 1000 flux, 100 per push every 20 ticks, 120 hot ticks, book range 8 (inclusive ruling over upstream strict less-than-8, recorded), redstone-off gate, one linked target, consumers sample hotUntil. All surfaces present at Horizon 11cd443; nothing blocked. Proved in game on the exact bytes: fed emitter 8 blocks from a stone-backed oven (not under it) reads parsed heatCache 1 at progress 79/100 and completes one strata salt; redstone gate off/on proven; unfed cold control stays progress 0 with heatCache 0; retargeted emitter heats the distiller to one mercury shard; phases A-O regressions green in the same run; SELFTEST ends FAIL/EXIT:1. Ladder: 104 unit tests pass, clippy/fmt clean, all generators check green (907 content files, dialect clean on tree and package), check + fits green, package built twice byte-identical, runtime.rs untouched. Respawn note: a predecessor had landed the implementation and package but its in-game leg never passed (nine FAIL attempts); the respawn adopted the verified code/package unchanged and redid only the phase-P harness (fresh PX=240 column, loaded-chunk floor fill, enabled-pattern parser fix, redstone leg reordered to wait out the residual 120-tick hot window), the SELFTEST leg, notes and report."""
 
 [[versions]]
 version = "0.2.12"

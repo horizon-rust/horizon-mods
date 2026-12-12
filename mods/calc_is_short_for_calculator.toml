@@ -1,0 +1,36 @@
+id = "calc_is_short_for_calculator"
+kind = "native-mod"
+name = "Calc Is Short For Calculator"
+summary = "Chat calculator with Minecraft shortcuts, crafting plans, a material tracker on the HUD and a memory of your containers."
+description = """
+A calculator in the chat with Minecraft shortcuts: `/calc 2*sb+5`, or just `=2*sb+5`, which is answered on your side and never sent (off by default; turn it on in the mod's settings).
+
+- Math with `stack`, `sb`, `dub`, `ans`, your own variables and functions; green results copy on click.
+- Stacks and shulker boxes, portal coordinates, distances, farm rates, item sorters, comparator signals, redstone timing, piglin bartering.
+- Crafting plans with the crafting table, furnace and stonecutter, counting what you carry (shulker boxes and bundles included).
+- A tracker on the HUD for several goals, with saved projects.
+- Remembers what you saw in containers you opened (on your computer only): `/calc find <item>`.
+- Optional, unbound keys to plan or track the item under the cursor.
+
+**Multiplayer:** client side only. The HUD, the container memory and the `=` shortcut send nothing to the server; `/calc share` sends your last result to chat when you run it. Some servers may disallow helper mods, so check a server's rules first. The `=` shortcut (off by default), the HUD and the container memory each have a switch in the mod's settings.
+
+The features and command names follow [CalcMod](https://modrinth.com/plugin/calcmod) by js802025 (MIT); none of its code is used. No game data is part of the package: recipes and the barter loot table are read from your own game while you play. The icon is Ionicons' `calculator-outline` (MIT).
+
+**Pinned to `f1bb66f`**, a Horizon build with a published signed SDK (`sdk-f1bb66f`).
+"""
+authors = ["ZiQu-dev"]
+owners = ["ZiQu-dev"]
+owner_ids = [75249449]
+license = "MIT"
+source = "https://github.com/ZiQu-dev/horizon-calculator"
+icon = "icons/calc_is_short_for_calculator.png"
+categories = ["utility"]
+tags = ["calculator", "crafting", "hud", "quality-of-life"]
+
+[[versions]]
+version = "0.3.5"
+published = "2026-12-11"
+game = "26.3"
+file = "calc_is_short_for_calculator-0.3.5.hmod"
+sha256 = "93c40511654c27fa2c2199433f720b994b6802718754298dfa2b37e9ddc9c3af"
+changelog = "First registry version, also known as Calculator in earlier drafts. Pinned to f1bb66f353cf67f2aa4665293fc75c8d91186fc7, which has a published signed SDK."

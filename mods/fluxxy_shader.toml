@@ -8,7 +8,7 @@ An edit of [Bliss](https://github.com/X0nk/Bliss-Shader) by X0nk, itself an edit
 shader packs.
 
 - **The End**: violet light, auroras, a nebula, twinkling stars, a slow void pulse.
-- **The Nether**: a scorched look with heat haze and rising embers.
+- **The Nether**: a scorched look with rising embers, and a heat haze you can turn on.
 - **The Overworld**: a warmer look, AgX tonemapping, contrast adaptive sharpening and light fog.
 - **End Awakening's Dawn**: pastel light with pink and gold auroras, when that mod is installed.
 
@@ -28,6 +28,19 @@ icon = "icons/fluxxy_shader.png"
 key = "RWQnIFtA7/srIncsnAajOFynZXh4zjq4YeCe/WPETz7FaDl6TzCVvf55"
 categories = ["fantasy", "atmosphere", "shadows"]
 tags = ["end", "nether", "aurora", "bliss", "chocapic13", "iris"]
+
+[[versions]]
+version = "1.0.1"
+published = "2026-12-08"
+game = "26.3"
+file = "fluxxy_shader-1.0.1.zip"
+sha256 = "36329d168ea4944bd7cffb00d481dd4c9bc6721c7fb470b8c96d351bcbf65039"
+signature = """
+untrusted comment: signature from minisign secret key
+RUQnIFtA7/srIvuDSZ1Iif/N4lc5RDz89Lmp3gJ9bL0yrtvmQcsJIgD01X/EGcdzrNF1RxuKvKY92lFqzqs6+C0g1Sxi92GTmAs=
+trusted comment: timestamp:1796745050	file:fluxxy_shader-1.0.1.zip	hashed
+fnc3Sz+i7kVvAGVQUKRFfQgx14W94UG86Zj7LpE5/hd5HsUP6rzbsfkm+ILbeVCURgO3X+lVYIxPWo22vaYfDg=="""
+changelog = "The Nether heat haze is off by default, as its moving view could give headaches; it stays an option."
 
 [[versions]]
 version = "1.0.0"

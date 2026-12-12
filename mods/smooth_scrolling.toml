@@ -1,0 +1,38 @@
+id = "smooth_scrolling"
+kind = "native-mod"
+name = "Smooth Scrolling for Horizon"
+summary = "Unofficial client-side port of Smooth Scrolling: smooth chat, hotbar, Creative inventory, menus, settings pages and text fields."
+description = """
+## Smooth Scrolling for Horizon
+
+An unofficial Rust port of [Smooth Scrolling](https://github.com/SmajloSlovakian/Minecraft-Smooth-Scrolling) 3.0.2 for Horizon. The original Java mod is by SmajloSlovakian (Smajslo) and is licensed GPL-3.0; this port keeps that licence and credits the original author.
+
+100% AI-written Rust port, developed with OpenAI Codex, Google Antigravity (Gemini) and Claude Code, with human direction and testing.
+
+### Features
+
+- Smooth scrolling in chat, command suggestions, the hotbar selector, the Creative inventory, supported menus and text fields, including two-axis movement in Advancements.
+- Horizon settings, mod pages and graphics or controller screens use the configured Entry List step in GUI pixels.
+- Right-stick scrolling, smooth keyboard focus movement and touchpad inertia.
+- In-game settings in English and Russian under **Options, Mods, Smooth Scrolling, Config**, with per-group toggles, speed and smoothness.
+
+### Compatibility
+
+Native source package for Horizon Nightly 2026-12-06 (`11cd443`), Minecraft 26.3, Windows x64. Full visual parity with the Java mod is not claimed. It works alongside GUI Tween.
+"""
+authors = ["sivorytks"]
+owners = ["sivorytks"]
+owner_ids = [212354936]
+license = "GPL-3.0-only"
+source = "https://github.com/sivorytks/smooth-scrolling-horizon"
+icon = "icons/smooth_scrolling.png"
+categories = ["utility"]
+tags = ["scrolling", "animation", "ui", "chat", "hotbar", "client-side", "rust"]
+
+[[versions]]
+version = "0.1.2"
+published = "2026-12-10"
+game = "26.3"
+file = "smooth_scrolling-0.1.2-horizon-11cd443.hmod"
+sha256 = "c8397daf2b4bd5866840f61e9564a4af563d37315d6d8f4aa4a1dccc914483eb"
+changelog = "Package for Horizon Nightly 2026-12-06 (11cd443). The title-screen frame hook now targets Game::hud_layers_into because hud_layers is test-only in that build. No other behavior change."

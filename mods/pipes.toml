@@ -1,0 +1,49 @@
+# PREPARED 2026-12-12 — NOT submitted. For a pull request on
+# horizon-rust/horizon-mods adding mods/pipes.toml (+ icons/pipes.png,
+# not yet prepared). Do not submit until the main chat confirms the
+# owner's approval of the page text (see ../../description-draft.md)
+# and the release blocker in ../../RELEASE-REPORT.md is resolved.
+# `published` must be the actual submission date.
+id = "pipes"
+kind = "native-mod"
+name = "Classic Pipes"
+summary = "Classic Pipes: item and fluid transport pipes — extraction and transport between chests, tanks, furnaces and Tinkers' Construct stations, built on PlutoLib."
+description = """
+Classic Pipes adds transport pipes in the classic extraction-pipe style:
+an item pipe and an extraction pipe for items, and a fluid pipe and a
+fluid extraction pipe for fluids. Pipes connect to chests, tanks,
+furnaces and Tinkers' Construct blocks and move items and fluids
+between neighbours; an extraction pipe pulls from the block behind it.
+
+Every behaviour is implemented through PlutoLib's public API — the mod
+injects nothing itself, on Horizon exactly as on Sunrise, and the same
+source ships on both platforms.
+
+PlutoLib v1.0.0以降が必要。v1.0.0向けに作成されました。新しいバージョンで動作しない場合は1.0.0を使用してください
+
+This package is the Horizon edition, built for Horizon game 26.3. It
+ships as source; the launcher builds it on the player's computer for
+the exact game build it is made for.
+"""
+authors = ["sofia-gros"]
+owners = ["sofia-gros"]
+owner_ids = [20180686]
+license = "MIT"
+source = "https://github.com/sofia-gros/horizon-mods"
+icon = "icons/pipes.png"
+key = "RWSv9pqujQwaoTLsfaMMIYX0VLbv4D8/pKRo5wVqdS0EtAw/naVQiw/G"
+categories = ["transportation", "technology"]
+tags = ["pipes", "item-transport", "fluid-transport", "automation"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-12"
+game = "26.3"
+file = "pipes.hmod"
+sha256 = "32093c667a35f0ff8395b65b478c252ef43acbc1368e076fe0427149337167cf"
+signature = """untrusted comment: signature from minisign secret key
+RUSv9pqujQwaoUBi4E0CrY7bScmfrztBXg5dcAM4E/asEwlP9Nr/YL7y0GyiV25XG3WemzvoGygtnK44GrVOcnT1YlkxqKyfYg0=
+trusted comment: timestamp:1797069077	file:pipes.hmod	hashed
+X6AN23KXuw1gpKR4mctIqZ0N887CGKNi2QTjKBVzAr+v2oi9WK6+vSS91HmCQc5lJRUZOXkhZopCY3dE0O3UCw==
+"""
+changelog = "First release"

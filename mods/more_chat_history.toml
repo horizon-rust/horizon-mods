@@ -7,20 +7,22 @@ Keeps up to 16384 chat messages instead of vanilla's 100, so you can scroll back
 
 - Chat messages, wrapped lines and the up-arrow history of sent messages all keep 16384 entries.
 - The chat is saved to `chat_history.log` in the game folder and shown again next session, under a grey divider. Only the text is kept, not colours or click events.
-- `chat_memory.properties` (written on first run): `save_history=false` turns the saved history off, `max_file_mib` caps the log. The log holds everything the chat shows, private messages included.
+- A settings page (Options > Mods): keep the chat between sessions, cap the log's size, and a keyboard click on chat messages with its volume. The log holds everything the chat shows, private messages included.
+- The click is picked at random from six Pixabay sounds (Pixabay Content License, not MIT; credits in the README).
 - The saved command history (`command_history.txt`) keeps 1000 commands instead of 50.
-- Nothing else about the chat changes: scrolling, search and resizing work as before.
+- Scrolling, search and resizing work as before.
 
 Made for Horizon from the idea of [More Chat History](https://modrinth.com/mod/morechathistory) by JackFredMods (CC0-1.0)
 and the session history of [Chat Patches](https://modrinth.com/mod/chatpatches) (LGPL-3.0). None of their code is used.
-This is a native mod: mixins replace the chat's trimming functions with copies that use the new limit.
+This is a native mod: the limit comes from Horizon's `chat_history_capacity` hook, and two mixins replace chat functions to save the chat and the commands.
 
-Pinned to Nightly 2026-11-20 (`0a875da`). Needs launcher 0.2.89 or later. The icon is Ionicons' `chatbubbles-outline` (MIT).
+The two mixin helpers that copy Horizon's function bodies are LGPL-3.0-or-later (Horizon's licence), the rest of the mod is
+MIT; the licence texts and the notice are in the package. 0.5.3 is pinned to Nightly 2026-12-06 (`11cd443`).
 """
 authors = ["ZiQu-dev"]
 owners = ["ZiQu-dev"]
 owner_ids = [75249449]
-license = "MIT"
+license = "MIT AND LGPL-3.0-or-later"
 source = "https://github.com/ZiQu-dev/horizon-more-chat-history"
 icon = "icons/more_chat_history.png"
 categories = ["utility"]
@@ -49,3 +51,11 @@ game = "26.3"
 file = "more_chat_history-0.2.2.hmod"
 sha256 = "5b713906b306210a93862941e984d292af0b173621b60120bea3a6a1db8474ee"
 changelog = "Keeps the chat between sessions in chat_history.log, shown under a divider; keeps 1000 saved commands instead of 50. Renamed to Chat Memory and History (same id). Pinned to Nightly 2026-11-20 (0a875da); needs launcher 0.2.89 or later."
+
+[[versions]]
+version = "0.5.3"
+published = "2026-12-12"
+game = "26.3"
+file = "more_chat_history-0.5.3.hmod"
+sha256 = "2da9e42ea9828857a979851a490ca5459b4b17f8a404264e3f07282ffeb502b0"
+changelog = "Settings page and a message sound. The history limit uses the chat_history_capacity hook. Restoring no longer lets older messages push newer lines out. The two files that copy Horizon function bodies are marked LGPL-3.0-or-later, with the notice and licence texts in the package. Pinned to Nightly 2026-12-06 (11cd443)."

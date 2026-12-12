@@ -33,6 +33,22 @@ categories = ["equipment", "technology"]
 tags = ["port", "tools", "armour", "equipment"]
 
 [[versions]]
+version = "0.2.4"
+published = "2026-12-12"
+game = "26.3"
+file = "mekanismtools.hmod"
+sha256 = "ff99b1320a7c3eb55e0786f72e91c9695bb83a9bd9695857adf0c6b93890e813"
+changelog = """Carries the banner-shield recipe faithfully — not as a shaped recipe (a shaped result cannot copy an arbitrary banner's pattern layers/base colour, so shaped would have been unfaithful), but as the pin's minecraft:crafting_special_shielddecoration special recipe, matching upstream MekBannerShieldRecipe field-for-field (matches MekBannerShieldRecipe.java:24-48, assemble :52-71): exactly one banner + one bare mek shield gives a copy of the shield carrying the banner's minecraft:banner_patterns layers and minecraft:base_color, banner consumed. Since a vanilla-shaped result names one shield id, the jar's one recipe is carried as six per-material recipes (banner_shield_<material>.json, generator-written, mirroring vanilla shield_decoration.json). Jar audit first: the jar recipe is only {"type":"mekanismtools:banner_shield","category":"misc"} (pattern lives in code, upstream tag v1.21.1-10.7.19.85 commit a00109e4); pin surface present (parse crafting.rs:1884-1892, matches :747-770 exactly-2-stacks + bare-shield guard, assemble :1019-1041); all six shield declarations present with stamped max_damage; delivered 0.2.3 zip had no banner recipe. Gap-2 re-check this slice: parent delivered bytes changed (0.2.23, sha256 5628908a..., 543 entries, loaded read-only) but all four metals (steel/bronze/refined_glowstone/refined_obsidian ingots) still absent — blocked(parent-symbol) x4 stands, no both-packages craft leg. Proved in game on the exact bytes: all six shields decorated from distinct patterned banners — parsed result id/count/max_damage (448/403/224/672/381/1680) and result components carrying each banner's pattern layer + base colour verbatim (e.g. steel cross/white on red), banner consumed, grid empty; already-decorated / stick / three-stack / shield-alone controls all null; stats/paxel/lapis legs green in the same run; default PASS/EXIT:0; SELFTEST inverts the steel pattern expectation inside the banner leg itself and ends FAIL/EXIT:1. Ladder at Horizon 11cd443: 11 unit tests pass (red-first census), clippy/fmt/carry clean, check + fits green, package built twice byte-identical. One harness-only attempt (multi-component give SNBT) preserved as evidence."""
+
+[[versions]]
+version = "0.2.3"
+published = "2026-12-11"
+game = "26.3"
+file = "mekanismtools.hmod"
+sha256 = "d7ddd2b13385fe89298bce9bb314f6a7916ea094b3ed3540907226026aef6be3"
+changelog = """Adds paxel crafting (Gap 3). Audit first: the jar carries 11 mekanismtools:paxel recipes, all shaped APS over R over R (pickaxe head row, axe+shovel handles, rod column), and the pin shaped surface is present for all 11; steel's rod ingredient is #c:ingots/iron, fixed by shipping the convention tag so the steel paxel assembles from the port's own steel tools. One residue recorded: blocked(paxel-assemble-durability-scaling) — assembled paxels take template durability for the material (steel 1000 = 2x steel pickaxe uses, per the stats table) rather than summing component damage; no shaped surface can express damage-sum assembly at this pin. Proved in game on the exact bytes: all 11 paxels craft via the screen with parsed result slot, grid empty and inputs consumed — steel durability_left/max_damage 1000, bronze 750, lapis 256, osmium 2048, glowstone 768, obsidian 8192, wood 118, stone 262, iron 500, gold 64, diamond 3122; wrong-combo differentials stay empty (mixed materials null, steel tools with sticks null); stats legs green in the same run (control refuses ids, 72/72 census, equips, tags, unknown ids refused). SELFTEST disclosure: the plain SELFTEST harness fails at the earlier stats-phase steel-pickaxe inversion (500 vs 1561) before reaching the paxel leg, so the paxel-specific 1000-to-1561 counterfactual in craft_paxel.py was not executed this slice — stated plainly, not claimed. Ladder at Horizon 11cd443: 10 unit tests pass (red-first), clippy/fmt/carry clean, check + fits green, package built twice byte-identical, verify-sdk-package 1/1. Gap 2 metals remain blocked(parent-symbol) — parent zip re-censused concurrently (still no steel/bronze/glowstone/obsidian ingots); osmium both-packages proof from 0.2.2 stands (slice changes no osmium recipe/declaration, leg not re-run)."""
+
+[[versions]]
 version = "0.2.2"
 published = "2026-12-11"
 game = "26.3"

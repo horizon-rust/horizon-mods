@@ -1,0 +1,68 @@
+id = "stellarsky"
+kind = "native-mod"
+name = "Stellarsky"
+summary = "Stellarsky: a real night sky — the pre-industrial sky drawn star by star: 523 bright stars at their true positions, each with its own twinkling, and the black hole at Sagittarius A* over the galactic centre, built on PlutoLib."
+description = """
+Stellarsky replaces the Overworld's night sky with the real one:
+the sky as it was before industrial light pollution, when stars
+were visible down to about magnitude 6.5–7.0 and the Milky Way
+stood out with its dark bands. No resource pack is needed — the
+whole sky is carried inside the mod.
+
+The bright end is drawn star by star, because a texture cannot
+twinkle: 523 stars of magnitude 4 and brighter from the HYG star
+catalog, each at its true position, in its spectral colour, with
+its own scintillation. Over the galactic centre sits the dark
+patch of Sagittarius A*, the black hole at the heart of the Milky
+Way, culminating high in the south at midnight — and the vanilla
+star field is replaced entirely.
+
+Under it lie the three static texture layers: the faint star
+sphere carrying the Milky Way and its dark bands (magnitudes
+4–7), the airglow band standing over the horizon, and the
+zodiacal light along the ecliptic.
+
+A setting on the mod's own page in Options > Mods — Dynamic
+Stars — turns the dynamic layer (the twinkling bright stars and
+the Sagittarius A* darkening) on or off; the static texture sky
+always stays.
+
+## Requirements
+
+**Requires PlutoLib v1.0.0 or later. Built for v1.0.0; if a newer
+PlutoLib version does not work, use 1.0.0.**
+
+PlutoLib v1.0.0以降が必要。v1.0.0向けに作成されました。新しいバージョンで動作しない場合は1.0.0を使用してください
+
+Every layer is registered through PlutoLib's public sky surface —
+the mod injects nothing itself, and the same mod source ships for
+Horizon and Sunrise.
+
+## In this Horizon release
+
+Both halves of the sky are registered with PlutoLib: the dynamic
+layer described above, and the static texture layers — the faint
+star sphere with the Milky Way and its dark bands, the airglow
+band, and the zodiacal light.
+
+This is the Horizon edition, for Horizon game 26.3. It ships as
+source; the launcher builds it on the player's computer for the
+exact game build it is made for.
+"""
+authors = ["sofia-gros"]
+owners = ["sofia-gros"]
+owner_ids = [20180686]
+license = "MIT"
+source = "https://github.com/sofia-gros/horizon-mods"
+icon = "icons/stellarsky.png"
+key = "RWSv9pqujQwaoTLsfaMMIYX0VLbv4D8/pKRo5wVqdS0EtAw/naVQiw/G"
+categories = ["visual", "world"]
+tags = ["sky", "stars", "night-sky", "realism"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-12"
+game = "26.3"
+file = "stellarsky.hmod"
+sha256 = "12a856c91ee13db9a232257592f8d420a4c99d46e2a12f40178b302c410f8904"
+changelog = "First release"

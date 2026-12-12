@@ -21,7 +21,7 @@ Everything else — registration and all content, materials, tools, stations and
 
 This package is built for Horizon build f1bb66f (game 26.3), signed with minisign. It declares a floor-only dependency on PlutoLib (pluto_lib >= 1.0.0), so newer PlutoLib releases keep working with it — and connect more of it — without a new Tinkers release.
 
-Tinkers' Construct is by SlimeKnights. The icon is the project's official logo, from the project's own Modrinth page, used under the MIT License: the project's page states that its binaries, textures and code are licensed under the MIT License, and the MIT LICENSE (Copyright (c) 2022 SlimeKnights) ships inside this package. This is an unofficial port — please report problems with this port on the mod page or the GitHub repository, not to SlimeKnights.
+Tinkers' Construct is by SlimeKnights — the original project is https://github.com/SlimeKnights/TinkersConstruct. The icon is the project's official logo, from the project's own Modrinth page, used under the MIT License: the project's page states that its binaries, textures and code are licensed under the MIT License, and the MIT LICENSE (Copyright (c) 2022 SlimeKnights) ships inside this package. This is an unofficial port — please report problems with this port on the mod page or the GitHub repository, not to SlimeKnights.
 """
 authors = ["sofia-gros"]
 owners = ["sofia-gros"]

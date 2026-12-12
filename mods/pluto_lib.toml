@@ -33,10 +33,10 @@ version = "1.0.0"
 published = "2026-12-12"
 game = "26.3"
 file = "pluto_lib.hmod"
-sha256 = "4568f113ebea171cca3c43efbfc62720e93f41d1a7eab88e3564e92c389f7310"
+sha256 = "1d506aefe237051786a3e54fd3a078d52a4460c69ca99949ef732501b9707df2"
 signature = """untrusted comment: signature from minisign secret key
-RUSv9pqujQwaoaGQBgP2Iyb7CwuUNb60xnGsVDFh6gnQ/OXsJXNupl6LNuvP39bw+6BS0+Wxgrg1ka+3CZjY9qdlCXGSX6w16QM=
-trusted comment: timestamp:1797060783\tfile:pluto_lib.hmod\thashed
-bpTWmIzTEhA4ttImgUZO/J+ipBCLW94EtEfky6ZCfUhQQqTM8PeCb1h/hC8XS3bNjGJYXh1ucqhBpxd3aS6FBA==
+RUSv9pqujQwaobKtiQVvwSKhdKbngAGqEgoFbiWzfjzjEXztegjplN/gkAONSJssFBtfRvEAe+cI3rdiJ6HaC4lW3vQB0qOb7wQ=
+trusted comment: timestamp:1797068049\tfile:pluto_lib.hmod\thashed
+zUwSRMQtM0QxfL7h9ZISfp/CR87GgCvGMI6s/4FTN5Hp+TZp1MciJqZQf7OKhGp3j5T2m+HWiAn6VOxUuTygDA==
 """
 changelog = "First release"

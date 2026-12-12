@@ -25,5 +25,5 @@ tags = ["jei", "recipes", "port", "ui"]
 version = "2.0.6"
 published = "2026-12-11"
 game = "26.3"
-file = "https://github.com/Tameem-Zargar/JEI-Horizon/releases/download/2.0.6/jei_horizon.hmod"
+file = "jei_horizon-2.0.6.hmod"
 sha256 = "a47790d4599f3dd8b9d5fd982bb76f1e0aabd721e33c1e8eb7023bf3d1a13e95"

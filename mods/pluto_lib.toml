@@ -1,0 +1,37 @@
+id = "pluto_lib"
+kind = "native-mod"
+name = "PlutoLib"
+summary = "A library that absorbs the API differences between Horizon and Sunrise, so a mod built on it can release for both platforms."
+description = """
+PlutoLib is the library that mods such as Classic Pipes, Stellarsky and Tinkers are built on. It absorbs the API differences between Horizon and Sunrise: a mod is written once against PlutoLib's API, and the same mod can then be released for both platforms.
+
+PlutoLib adds no items, blocks or content of its own. If a mod you want to play is built on PlutoLib, you install PlutoLib alongside it — the mod will say "PlutoLib v1.0.0 or later required" — and PlutoLib does the platform work underneath.
+
+What it provides to the mods built on it:
+
+- One shared API shape on both platforms: content registries, items, blocks, fluids and tanks, entities, menus, recipes, loot, networking and lifecycle events
+- A portable core: this package uses only the public mod API and carries a uses table, so it keeps working on later game builds as long as the API items it uses are unchanged
+- The build-locked seams are kept out of the core, in the separate PlutoLib Native Pack, so a new game build never takes the whole library down with it
+
+Limitations:
+
+- On the Horizon new-API line, a few API areas are not connected yet and stay inert; the slot-listener subscriptions in particular are not live in this release (the handlers ship in the package and will be connected in a later release)
+- Features that need source-level seams require the PlutoLib Native Pack as well; without it, those features stop and everything else keeps running
+"""
+authors = ["sofia-gros"]
+owners = ["sofia-gros"]
+owner_ids = [20180686]
+license = "MIT"
+source = "https://github.com/sofia-gros/horizon-mods"
+key = "RWSv9pqujQwaoTLsfaMMIYX0VLbv4D8/pKRo5wVqdS0EtAw/naVQiw/G"
+icon = "icons/pluto_lib.png"
+categories = ["library"]
+tags = ["library", "api"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-12"
+game = "26.3"
+file = "pluto_lib.hmod"
+sha256 = "4568f113ebea171cca3c43efbfc62720e93f41d1a7eab88e3564e92c389f7310"
+changelog = "First release"

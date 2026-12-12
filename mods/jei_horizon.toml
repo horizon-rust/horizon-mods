@@ -1,0 +1,33 @@
+id = "jei_horizon"
+kind = "mod"
+name = "Just Enough Items (Horizon port)"
+summary = "Horizon port of Just Enough Items (JEI); item list, recipes (R) and uses (U), search, bookmarks, and recipe transfer."
+description = '''
+Horizon port of mezz's [Just Enough Items](https://github.com/mezz/JustEnoughItems) for Horizon: item list, recipes (R) and uses (U) of any item from vanilla, every mod and data packs, JEI search, bookmarks, cheat mode and recipe transfer.
+
+**In game**
+- Open any container to view the item list on the right and the search bar at the bottom.
+- Press **R** (or left-click an item in the list, inventory, recipe slot, or bookmark) to view recipes that make it.
+- Press **U** (or right-click) to view recipes that use it.
+
+**Multiplayer warning**
+Cheat mode is off by default. Some features (such as cheat mode or fast recipe transfers) may be disallowed or trigger anticheats on multiplayer servers--check server rules before enabling them.
+'''
+authors = ["TameemZ", "Nexus", "mezz"]
+owners = ["Tameem-Zargar"]
+owner_ids = [188186828]
+license = "MIT"
+source = "https://github.com/Tameem-Zargar/JEI-Horizon"
+icon = 'icons/jei_horizon.png'
+categories = ["utility"]
+tags = ["jei", "recipes", "port", "ui"]
+
+[[versions]]
+version = "2.0.6"
+published = "2026-12-11"
+game = "26.3"
+file = "jei_horizon-2.0.6.hmod"
+sha256 = "dc84a178a10867e9e415a544cec7720b771bcfd860cd1c1d28878195db977458"
+
+
+

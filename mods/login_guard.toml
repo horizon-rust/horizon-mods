@@ -35,4 +35,6 @@ file = "login_guard.hmod"
 sha256 = "34b10b862c485afef6c017be66c83ed3d5a1525898f9721e918bbc3589914dda"
 changelog = """
 First release: Argon2id accounts, a limbo login hold, interaction and command gates, `/login`, `/register`, `/logout` and `/changepassword`, operator `/auth` tools, English and Lithuanian with external `.lang` files, and open registration with no code by default.
+
+Exact-SDK build record: [BUILD.md](https://github.com/Vincas94/login-guard/blob/4f88f55823d8322ebd1b6bee0112e22d26bf2b1c/BUILD.md) (pinned Horizon and Mixins, launcher `native-mods.json`, build and check output, source file hashes).
 """

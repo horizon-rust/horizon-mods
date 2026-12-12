@@ -1,3 +1,9 @@
+# PREPARED 2026-12-12 — NOT submitted. For a pull request on
+# horizon-rust/horizon-mods adding mods/pipes.toml (+ icons/pipes.png,
+# not yet prepared). Do not submit until the main chat confirms the
+# owner's approval of the page text (see ../../description-draft.md)
+# and the release blocker in ../../RELEASE-REPORT.md is resolved.
+# `published` must be the actual submission date.
 id = "pipes"
 kind = "native-mod"
 name = "Classic Pipes"
@@ -34,10 +40,10 @@ version = "1.0.0"
 published = "2026-12-12"
 game = "26.3"
 file = "pipes.hmod"
-sha256 = "f6b034b8ce866392c20d45f78f4bfec4820bacc77848e1e78d1cfb08888f629c"
+sha256 = "32093c667a35f0ff8395b65b478c252ef43acbc1368e076fe0427149337167cf"
 signature = """untrusted comment: signature from minisign secret key
-RUSv9pqujQwaoX1iWxBqUsV1BHcqwZv5jDVGIqB9+SEr8yPLeAklfZh16TMIGG0sBr/m4VGgTVmwLwyTAYkjBnuhMPFpQTOsqw4=
-trusted comment: timestamp:1797059814\tfile:pipes.hmod\thashed
-AQTAq5kI7G4p76ePvLWgV7Z4QnQICqLS6WWNkgay2EJd7fnbpYnpHrVEkj7d5lHauTcBY7aSURlfuo81xxYXDA==
+RUSv9pqujQwaoUBi4E0CrY7bScmfrztBXg5dcAM4E/asEwlP9Nr/YL7y0GyiV25XG3WemzvoGygtnK44GrVOcnT1YlkxqKyfYg0=
+trusted comment: timestamp:1797069077	file:pipes.hmod	hashed
+X6AN23KXuw1gpKR4mctIqZ0N887CGKNi2QTjKBVzAr+v2oi9WK6+vSS91HmCQc5lJRUZOXkhZopCY3dE0O3UCw==
 """
 changelog = "First release"

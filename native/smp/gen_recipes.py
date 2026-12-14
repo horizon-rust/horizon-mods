@@ -115,6 +115,9 @@ def parse(j):
             ins = [(choices(j[side]), 1) for side in ("back", "front", "left", "right")]
         elif kind == "crafting_imbue":
             ins = [(choices(j["material"]), 8), (choices(j["source"]), 1)]
+        elif kind == "crafting_special_firework_rocket":
+            # The star is optional; the cheapest rocket is paper + gunpowder.
+            ins = [(choices(j["shell"]), 1), (choices(j["fuel"]), 1)]
         elif kind in ("smelting", "blasting", "smoking", "campfire_cooking", "stonecutting"):
             ins = [(choices(j["ingredient"]), 1)]
         elif kind == "smithing_transform":

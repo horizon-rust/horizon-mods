@@ -36,10 +36,48 @@ pub struct Loop {
     pub cost: f64,
 }
 
+/// Items used up in crafting that leave another item behind (their
+/// `craft_remainder`): a cake eats three milk buckets and hands back three
+/// empty buckets. Costing such an ingredient at its full price would miss
+/// that the leftovers are themselves sellable.
+const REMAINDERS: &[(&str, &str)] = &[
+    ("minecraft:milk_bucket", "minecraft:bucket"),
+    ("minecraft:water_bucket", "minecraft:bucket"),
+    ("minecraft:lava_bucket", "minecraft:bucket"),
+    ("minecraft:honey_bottle", "minecraft:glass_bottle"),
+    ("minecraft:dragon_breath", "minecraft:glass_bottle"),
+];
+
+/// Conversions no crafting recipe describes: using an item empties it
+/// (a milk bucket drinks to an empty bucket, a stew eats to a bowl).
+/// The market's guards must see these or the empties are free money
+/// whenever the filled form is priced under the empty one.
+const EMPTYING: &[(&str, &str)] = &[
+    ("minecraft:milk_bucket", "minecraft:bucket"),
+    ("minecraft:water_bucket", "minecraft:bucket"),
+    ("minecraft:lava_bucket", "minecraft:bucket"),
+    ("minecraft:powder_snow_bucket", "minecraft:bucket"),
+    ("minecraft:cod_bucket", "minecraft:bucket"),
+    ("minecraft:salmon_bucket", "minecraft:bucket"),
+    ("minecraft:tropical_fish_bucket", "minecraft:bucket"),
+    ("minecraft:pufferfish_bucket", "minecraft:bucket"),
+    ("minecraft:tadpole_bucket", "minecraft:bucket"),
+    ("minecraft:axolotl_bucket", "minecraft:bucket"),
+    ("minecraft:sulfur_cube_bucket", "minecraft:bucket"),
+    ("minecraft:honey_bottle", "minecraft:glass_bottle"),
+    ("minecraft:dragon_breath", "minecraft:glass_bottle"),
+    ("minecraft:potion", "minecraft:glass_bottle"),
+    ("minecraft:mushroom_stew", "minecraft:bowl"),
+    ("minecraft:rabbit_stew", "minecraft:bowl"),
+    ("minecraft:beetroot_soup", "minecraft:bowl"),
+    ("minecraft:suspicious_stew", "minecraft:bowl"),
+];
+
 /// Vanilla 26.3's recipes (`smp_recipes_data::VANILLA`: result, count,
-/// inputs; ids without the `minecraft:` prefix, added back here).
+/// inputs; ids without the `minecraft:` prefix, added back here), plus
+/// the [`EMPTYING`] conversions.
 pub fn recipes() -> Vec<Recipe> {
-    super::smp_recipes_data::VANILLA
+    let mut out: Vec<Recipe> = super::smp_recipes_data::VANILLA
         .iter()
         .map(|(result, count, inputs)| Recipe {
             result: format!("minecraft:{result}"),
@@ -54,7 +92,21 @@ pub fn recipes() -> Vec<Recipe> {
                 })
                 .collect(),
         })
-        .collect()
+        .collect();
+    out.extend(EMPTYING.iter().map(|(from, to)| Recipe {
+        result: (*to).to_owned(),
+        count: 1,
+        inputs: vec![(vec![(*from).to_owned()], 1)],
+    }));
+    out
+}
+
+/// What using `item` in a recipe leaves behind, if anything.
+fn remainder_of(item: &str) -> Option<&'static str> {
+    REMAINDERS
+        .iter()
+        .find(|(from, _)| *from == item)
+        .map(|(_, to)| *to)
 }
 
 /// The least each item costs from the market: bought, or crafted from what
@@ -76,10 +128,22 @@ pub fn costs(prices: &BTreeMap<String, Price>, recipes: &[Recipe]) -> BTreeMap<S
             let mut total = 0.0;
             let mut makeable = true;
             for (choices, n) in &r.inputs {
+                // An ingredient that leaves something behind (a milk
+                // bucket returns its empty bucket) costs only what it
+                // costs minus what the leftover sells for: a cake made
+                // of three 11-coin milk buckets whose buckets resell for
+                // 27 each is not a 42-coin cake.
                 let best = choices
                     .iter()
-                    .filter_map(|c| cost.get(c))
-                    .fold(f64::INFINITY, |a, &b| a.min(b));
+                    .filter_map(|c| {
+                        let have = cost.get(c)?;
+                        let back = remainder_of(c)
+                            .and_then(|left| prices.get(left))
+                            .filter(|p| p.sell > 0)
+                            .map_or(0.0, |p| p.sell as f64);
+                        Some(have - back)
+                    })
+                    .fold(f64::INFINITY, f64::min);
                 if !best.is_finite() {
                     makeable = false;
                     break;
@@ -338,6 +402,34 @@ mod tests {
     }
 
     #[test]
+    fn a_recipe_that_hands_back_its_container_is_not_free_money() {
+        // Bucket at exactly its 3-ingot cost (27), milk_bucket cheap (11),
+        // cake at exactly its ingredient sum (42): no plain recipe loop —
+        // but drinking the milk sells the empty bucket for 27, and a cake
+        // hands back three buckets, so both sell sides must close.
+        let mut config = Config {
+            items: prices(&[
+                ("iron_ingot", 9, 9),
+                ("bucket", 27, 27),
+                ("milk_bucket", 11, 11),
+                ("sugar", 2, 2),
+                ("egg", 2, 2),
+                ("wheat", 1, 1),
+                ("cake", 42, 42),
+            ]),
+            ..Config::default()
+        };
+        super::super::smp_market::validate(&mut config);
+        for item in ["minecraft:bucket", "minecraft:cake"] {
+            assert_eq!(
+                config.items.get(item).map_or(0, |price| price.sell),
+                0,
+                "{item} still sellable"
+            );
+        }
+    }
+
+    #[test]
     fn validate_leaves_no_loop_in_a_fuzzed_price_list() {
         // Every item any embedded recipe mentions, at pseudo-random
         // prices (some sides closed): after `validate`, no sell side may
@@ -372,7 +464,11 @@ mod tests {
                 .collect(),
             ..Config::default()
         };
-        super::super::smp_market::validate(&mut config);
+        let closed = super::super::smp_market::validate(&mut config);
+        assert!(
+            closed.iter().any(|l| l.contains("won't buy it")),
+            "the fuzzed list closed nothing; the test would pass vacuously"
+        );
         assert_eq!(
             loops(&config.items, &recipes()),
             [],
@@ -478,10 +574,76 @@ mod tests {
         p.join("recipe").is_dir().then_some(p)
     }
 
+    /// The worst drift: prices moved 0.2x..1.6x, an item sold at the top
+    /// while what makes it is bought at the bottom, unless they share one
+    /// price (a family), must not loop; and the checker must find the
+    /// loops that are there.
+    fn worst_drift_check(config: &Config, recipes: &[Recipe]) {
+        // Nor once prices have moved as far as they may (0.2 to 1.6 times
+        // their base): an item sold at the top while what makes it is
+        // bought at the bottom, unless both share one price (a family).
+        let families = super::super::smp_market::families(&config.items);
+        let (lo, hi) = (config.dynamic.min_factor, config.dynamic.max_factor);
+        let worst = |items: &BTreeMap<String, Price>, families: &[Vec<String>]| {
+            let mut worst = Vec::new();
+            for (id, p) in items.iter().filter(|(_, p)| p.sell > 0) {
+                let kin = |other: &String| {
+                    other == id || families.iter().any(|f| f.contains(id) && f.contains(other))
+                };
+                let moved: BTreeMap<String, Price> = items
+                    .iter()
+                    .map(|(other, q)| {
+                        let f = if kin(other) { hi } else { lo };
+                        // In hundredths, so rounding hides nothing.
+                        let scale = |v: i64| (v as f64 * f * 100.0).round() as i64;
+                        (
+                            other.clone(),
+                            Price {
+                                buy: scale(q.buy),
+                                sell: scale(q.sell),
+                            },
+                        )
+                    })
+                    .collect();
+                if let Some(c) = costs(&moved, recipes).get(id)
+                    && p.sell as f64 * hi * 100.0 > c + 1e-6
+                {
+                    worst.push((id.clone(), p.sell as f64 * hi, *c / 100.0));
+                }
+            }
+            worst
+        };
+        assert_eq!(
+            worst(&config.items, &families),
+            [],
+            "loops once prices move"
+        );
+        // A gold block sold for its 9 ingots: no loop while they share one
+        // price; one once the ingots drift down and the block up.
+        let mut blocks = config.items.clone();
+        blocks.insert("minecraft:gold_block".into(), Price { buy: 0, sell: 180 });
+        assert_eq!(
+            worst(&blocks, &super::super::smp_market::families(&blocks)),
+            []
+        );
+        assert_eq!(worst(&blocks, &[])[0].0, "minecraft:gold_block");
+        // The checker does find a loop through the real recipes.
+        let mut cheap = config.items.clone();
+        cheap.insert("minecraft:iron_block".into(), Price { buy: 0, sell: 300 });
+        assert_eq!(loops(&cheap, recipes)[0].item, "minecraft:iron_block");
+    }
+
     #[test]
     fn the_default_prices_have_no_loop_through_any_vanilla_recipe() {
+        // The checks below run on the game's own recipe files when they
+        // are at hand, and on the embedded table otherwise, so CI always
+        // checks the worst drift over a full graph.
         let Some(data) = vanilla_data() else {
-            eprintln!("no vanilla data (SMP_VANILLA_DATA): only the embedded table is checked");
+            let graph = recipes();
+            assert!(graph.len() > 1000, "{} recipes", graph.len());
+            let config = Config::default();
+            assert_eq!(loops(&config.items, &graph), []);
+            worst_drift_check(&config, &graph);
             return;
         };
         let read = |p: &std::path::Path| -> serde_json::Value {
@@ -530,57 +692,6 @@ mod tests {
         assert!(recipes.len() > 1000, "{} recipes", recipes.len());
         let config = Config::default();
         assert_eq!(loops(&config.items, &recipes), []);
-        // Nor once prices have moved as far as they may (0.2 to 1.6 times
-        // their base): an item sold at the top while what makes it is
-        // bought at the bottom, unless both share one price (a family).
-        let families = super::super::smp_market::families(&config.items);
-        let (lo, hi) = (config.dynamic.min_factor, config.dynamic.max_factor);
-        let worst = |items: &BTreeMap<String, Price>, families: &[Vec<String>]| {
-            let mut worst = Vec::new();
-            for (id, p) in items.iter().filter(|(_, p)| p.sell > 0) {
-                let kin = |other: &String| {
-                    other == id || families.iter().any(|f| f.contains(id) && f.contains(other))
-                };
-                let moved: BTreeMap<String, Price> = items
-                    .iter()
-                    .map(|(other, q)| {
-                        let f = if kin(other) { hi } else { lo };
-                        // In hundredths, so rounding hides nothing.
-                        let scale = |v: i64| (v as f64 * f * 100.0).round() as i64;
-                        (
-                            other.clone(),
-                            Price {
-                                buy: scale(q.buy),
-                                sell: scale(q.sell),
-                            },
-                        )
-                    })
-                    .collect();
-                if let Some(c) = costs(&moved, &recipes).get(id)
-                    && p.sell as f64 * hi * 100.0 > c + 1e-6
-                {
-                    worst.push((id.clone(), p.sell as f64 * hi, *c / 100.0));
-                }
-            }
-            worst
-        };
-        assert_eq!(
-            worst(&config.items, &families),
-            [],
-            "loops once prices move"
-        );
-        // A gold block sold for its 9 ingots: no loop while they share one
-        // price; one once the ingots drift down and the block up.
-        let mut blocks = config.items.clone();
-        blocks.insert("minecraft:gold_block".into(), Price { buy: 0, sell: 180 });
-        assert_eq!(
-            worst(&blocks, &super::super::smp_market::families(&blocks)),
-            []
-        );
-        assert_eq!(worst(&blocks, &[])[0].0, "minecraft:gold_block");
-        // The checker does find a loop through the real recipes.
-        let mut cheap = config.items.clone();
-        cheap.insert("minecraft:iron_block".into(), Price { buy: 0, sell: 300 });
-        assert_eq!(loops(&cheap, &recipes)[0].item, "minecraft:iron_block");
+        worst_drift_check(&config, &recipes);
     }
 }

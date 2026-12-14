@@ -944,8 +944,12 @@ def market(server, alex, out, data):
 
     def worth():
         lines = alex.say("/worth diamond")
-        line = next(l for l in lines if "diamond: " in l and "each, to buy or sell." in l)
-        return int(re.search(r"diamond: ([\d,]+) coins each", line)[1].replace(",", "")), lines
+        line = next(l for l in lines if "diamond: " in l and " to buy, " in l)
+        buy = int(re.search(r"diamond: ([\d,]+) coins to buy", line)[1].replace(",", ""))
+        sell = int(re.search(r", ([\d,]+) coins to sell", line)[1].replace(",", ""))
+        # /worth shows the floored ask and plain bid in whole coins; the
+        # mid lies between sell/0.8 and buy/1.2 at the 20% spread.
+        return round((sell / 0.8 + buy / 1.2) / 2), lines
 
     # Her 9 diamonds lowered the price as they sold: 200 * e^-0.045 = 191.2 (it drifts back slowly, 6 h half-life).
     price, lines = worth()
@@ -989,8 +993,12 @@ def market(server, alex, out, data):
         time.sleep(5)
     results["web"] = {k: diamond[k] for k in ("price", "buy", "sell", "change_1h", "volume_24h", "category")}
     assert doc["schema"] == 1 and doc["moving"] and diamond["category"] == "Mining", results["web"]
-    # One price, which buying and selling both use.
-    assert 190 < diamond["price"] < 200 and diamond["buy"] == diamond["sell"] == diamond["price"], results["web"]
+    # The mid price, with the floored ask and plain bid either side of it
+    # at the 20% spread.
+    assert 190 < diamond["price"] < 200, results["web"]
+    assert diamond["buy"] > diamond["price"] > diamond["sell"], results["web"]
+    assert abs(diamond["buy"] / diamond["price"] - 1.2) < 0.03, results["web"]
+    assert abs(diamond["sell"] / diamond["price"] - 0.8) < 0.03, results["web"]
     assert diamond["volume_24h"] == 10 and diamond["day"]["price"], results["web"]
     return paid, results
 
@@ -1002,8 +1010,12 @@ def farm(server, alex):
 
     def worth():
         lines = alex.say("/worth wheat")
-        line = next(l for l in lines if "wheat: " in l and "each, to buy or sell." in l)
-        return float(re.search(r"wheat: ([\d.,]+) coins? each", line)[1].replace(",", "")), lines
+        line = next(l for l in lines if "wheat: " in l and " to buy, " in l)
+        buy = int(re.search(r"wheat: ([\d,]+) coins to buy", line)[1].replace(",", ""))
+        sell = int(re.search(r", ([\d,]+) coins to sell", line)[1].replace(",", ""))
+        # The mid lies between sell/0.8 and buy/1.2 at the 20% spread;
+        # whole-coin quotes quantize a 2-coin item's estimate coarsely.
+        return (sell / 0.8 + buy / 1.2) / 2, lines
 
     server.console("give Alex minecraft:wheat 1000")
     time.sleep(2)
@@ -1027,12 +1039,14 @@ def farm(server, alex):
         assert minute == 3 or any("kept: its price moved 5% this minute" in l for l in lines), lines
         assert not any("limit" in l for l in lines), lines
         price, wl = worth()
-        assert price < prices[-1], (prices, wl)
+        # Whole-coin quotes quantize the estimate: it may tie a step.
+        assert price <= prices[-1], (prices, wl)
         prices.append(price)
     assert alex.count("minecraft:wheat") == 0, alex.run("inventory")
     results["sales"], results["prices"], results["coins"] = sales, prices, got
-    # Four 5% steps down from 2 (a little drift back between): about 2 * e^-0.2 = 1.64.
-    assert 1.6 < prices[-1] < 1.7 and 1500 < got < 2000, results
+    # Four 5% steps down from 2 (a little drift back between): about 2 * e^-0.2 = 1.64
+    # (the quote-derived estimate lands near 1.46: both quotes are whole coins).
+    assert 1.3 < prices[-1] < 1.6 and prices[-1] < prices[0] and 1500 < got < 2000, results
     return got, results
 
 

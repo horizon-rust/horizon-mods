@@ -2295,11 +2295,23 @@ fn shop_items(g: &Game<'_>, smp: &Smp, uuid: u128) -> Vec<Option<ItemStack>> {
                 C::Category(icon, name, n) => {
                     g.button(&icon, &format!("{name} ({n} items)"), "yellow")
                 }
-                C::Item(id, price) => g.button(
-                    &id,
-                    &smp_shop::item_label(&id, price, smp.market.base(&id).sell > 0, &money),
-                    "white",
-                ),
+                C::Item(id, price) => {
+                    // The live quote, not the configured base price (the
+                    // layout's copy), so a 1-coin item whose one-item
+                    // quote rounds to 0 takes the "under a coin" label;
+                    // the base price only stands in when nothing quotes.
+                    let live = smp.market.price(&id);
+                    let shown = if live.buy == 0 && live.sell == 0 {
+                        price
+                    } else {
+                        live
+                    };
+                    g.button(
+                        &id,
+                        &smp_shop::item_label(&id, shown, smp.market.base(&id).sell > 0, &money),
+                        "white",
+                    )
+                }
                 C::Back => g.button("minecraft:arrow", "Back", "white"),
                 C::Prev => g.button("minecraft:arrow", "Previous page", "white"),
                 C::Next => g.button("minecraft:arrow", "Next page", "white"),

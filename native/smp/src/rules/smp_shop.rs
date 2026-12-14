@@ -506,5 +506,15 @@ mod tests {
             ),
             "Melon Slice: buy 1 coins, sell under a coin each"
         );
+        // Sell-only with its live quote rounded to 0 on both sides.
+        assert_eq!(
+            item_label(
+                "minecraft:rotten_flesh",
+                Price { buy: 0, sell: 0 },
+                true,
+                &money
+            ),
+            "Rotten Flesh: sell under a coin each"
+        );
     }
 }

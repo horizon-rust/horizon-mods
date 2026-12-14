@@ -2298,17 +2298,21 @@ fn shop_items(g: &Game<'_>, smp: &Smp, uuid: u128) -> Vec<Option<ItemStack>> {
                 C::Item(id, price) => {
                     // The live quote, not the configured base price (the
                     // layout's copy), so a 1-coin item whose one-item
-                    // quote rounds to 0 takes the "under a coin" label;
-                    // the base price only stands in when nothing quotes.
+                    // quote rounds to 0 takes the "under a coin" label.
+                    // The base price only stands in for an item the
+                    // market does not trade at all: a sell-only item
+                    // whose quote rounds to 0 must still take the live
+                    // quote (both sides 0), not its stale base price.
+                    let base = smp.market.base(&id);
                     let live = smp.market.price(&id);
-                    let shown = if live.buy == 0 && live.sell == 0 {
-                        price
-                    } else {
+                    let shown = if base.buy > 0 || base.sell > 0 {
                         live
+                    } else {
+                        price
                     };
                     g.button(
                         &id,
-                        &smp_shop::item_label(&id, shown, smp.market.base(&id).sell > 0, &money),
+                        &smp_shop::item_label(&id, shown, base.sell > 0, &money),
                         "white",
                     )
                 }

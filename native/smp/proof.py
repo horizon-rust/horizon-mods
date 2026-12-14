@@ -945,16 +945,16 @@ def market(server, alex, out, data):
     def worth():
         lines = alex.say("/worth diamond")
         line = next(l for l in lines if "diamond: " in l and " to buy, " in l)
-        buy = int(re.search(r"diamond: ([\d,]+) coins to buy", line)[1].replace(",", ""))
         sell = int(re.search(r", ([\d,]+) coins to sell", line)[1].replace(",", ""))
-        # /worth shows the floored ask and plain bid in whole coins; the
-        # mid lies between sell/0.8 and buy/1.2 at the 20% spread.
-        return round((sell / 0.8 + buy / 1.2) / 2), lines
+        # Only the bid tracks the mid here: below factor 1 the ask is
+        # floored at 1.2 * base (240), not proportional to the mid, so
+        # the mid estimate comes from the bid alone (152 / 0.8 = 190).
+        return round(sell / 0.8), lines
 
     # Her 9 diamonds lowered the price as they sold: 200 * e^-0.045 = 191.2 (it drifts back slowly, 6 h half-life).
     price, lines = worth()
     results["after_sale"] = lines
-    assert price == 191, lines
+    assert price == 190, lines
     # The move itself is checked above; "Moves" compares with the oldest point of the last hour, which on a history
     # this young can be the first minute's own (0.0%).
     assert any("Moves: " in l and "traded in 24 h: 9" in l for l in lines), lines
@@ -997,7 +997,10 @@ def market(server, alex, out, data):
     # at the 20% spread.
     assert 190 < diamond["price"] < 200, results["web"]
     assert diamond["buy"] > diamond["price"] > diamond["sell"], results["web"]
-    assert abs(diamond["buy"] / diamond["price"] - 1.2) < 0.03, results["web"]
+    # The ask is floored at 1.2 * base while the mid sits below it, so it
+    # is checked against 1.2 * max(mid, base), not 1.2 * mid alone.
+    assert diamond["buy"] >= 1.2 * diamond["price"] - 1, results["web"]
+    assert abs(diamond["buy"] - 1.2 * max(diamond["price"], diamond["base"])) <= 2, results["web"]
     assert abs(diamond["sell"] / diamond["price"] - 0.8) < 0.03, results["web"]
     assert diamond["volume_24h"] == 10 and diamond["day"]["price"], results["web"]
     return paid, results

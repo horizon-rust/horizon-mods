@@ -134,13 +134,11 @@ times a factor that supply and demand move as each trade happens. Every item bou
 sold; `depth` overrides it per item). A trade of N is
 worth the area under that curve (`price / step × (e^(N × step) - 1)`), rounded up to whole coins when buying and down
 when selling: with no spread, one diamond at 200 costs 201 and sells for 199, and a sale walks back the
-exact path of the purchase. Trading never stops: every item bought trades, every item sold trades while it still
-brings at least a coin (below that the rest are kept and handed back: the market is saturated, and no item is ever taken for
-nothing; an item under a coin on its sell side at its base price — the 1-coin items — does not sell until buying pushes it over a coin, and a sell-only one never does), and the price keeps moving until it reaches the floor or the ceiling. The market asks `spread_percent` (20) over the mid price and pays that much under it, so
+exact path of the purchase. Trading never stops: every item bought trades, and a sale takes the fewest items that pay its payout, handing back any trailing items that add no whole coin to it (the market is saturated; no trailing item adding no whole coin is ever taken, and a stack paying under a coin in all does not sell at all, so even 1-coin items sell in stacks that pool to a payout), and the price keeps moving until it reaches the floor or the ceiling. The market asks `spread_percent` (20) over the mid price and pays that much under it, so
 what it asks is 50% more than what it pays. Buys are priced at the factor floored at `buy_min_factor` (1.0: a dumped item is still asked at its base price, never at the flooded sell price; it stays above what a sale brings, so a round trip still loses). The factor goes back to 1 with a half-life of `half_life_hours` (6) and stays within `min_factor` (0.2, down to 0.01)
 and `max_factor` (1.6), where the rest of a trade goes at that price. With no daily sale caps (since 0.33), the floor
 is what bounds a farm: selling one item without end takes its price down to a fifth of its base, where it stays while
-the selling goes on (or stops above it once a unit brings under a coin, keeping the rest); a config with the old floor (0.6) gets 0.2 when it loads. There is no tax on trades (an older config's
+the selling goes on (trailing items that add no whole coin are kept and handed back, above); a config with the old floor (0.6) gets 0.2 when it loads. There is no tax on trades (an older config's
 `tax_percent` is ignored): the receipt is the price ("Sold 3 diamond at 159 coins each: 476 coins."). Market purchases can be sold back immediately;
 the former `round_trip_hours` setting and saved purchase receipts are ignored. (`max_trade_impact_percent` and
 `max_player_impact_percent` are no longer used: the curve and the

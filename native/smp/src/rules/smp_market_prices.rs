@@ -9,8 +9,9 @@
 // however the price was pushed. Below `buy_min_factor` a purchase is priced
 // at that floor instead, so a glut that crashes the sell price never makes
 // buying cheap (a round trip that crosses the floor loses the difference).
-// A sale also stops before a unit worth less than 1 coin: the market never
-// takes an item for nothing (see `fill`). Within a minute the price moves at most `max_minute_move_percent`
+// A sale trades the fewest items still paying the batch's whole payout:
+// no trailing item adding no whole coin is taken, and nothing at all
+// when the batch pays 0 coins (see `fill`). Within a minute the price moves at most `max_minute_move_percent`
 // from where the minute began: the rest of a trade waits for the next minute
 // (never priced flat: buying slowly while the price drifts back, then
 // dumping at a flat edge, would earn). At `min_factor`..`max_factor` the
@@ -103,8 +104,8 @@ impl Dynamic {
     pub fn validate(&mut self) {
         let ok = |v: f64, lo: f64, hi: f64, d: f64| if v.is_finite() { v.clamp(lo, hi) } else { d };
         let d = Dynamic::default();
-        // The sell floor may now go to 1% of base: with the marginal stop in
-        // `fill`, a high base price still stops selling below 1 coin a unit
+        // The sell floor may now go to 1% of base: with the payout stop in
+        // `fill`, a sale still never takes an item adding no whole coin
         // instead of printing the flat-floor price for ever.
         self.min_factor = ok(self.min_factor, 0.01, 1.0, d.min_factor);
         self.max_factor = ok(self.max_factor, 1.0, 20.0, d.max_factor);
@@ -401,49 +402,28 @@ impl Book {
         ((curve + flat) * spread, s1)
     }
 
-    /// What the `unit`-th item of a sale (1-based) brings, spread included:
-    /// the area under the sell curve over that item's own step of the log
-    /// factor, with the part past `min_factor` at the floor price. These
-    /// fall as `unit` grows (each step sits lower on the curve, and the
-    /// flat tail is the lowest of all), so the units worth at least
-    /// 1 coin always form a prefix of a sale.
-    fn sell_unit(&self, config: &Dynamic, id: &str, mid: f64, delta: f64, unit: u32) -> f64 {
-        let spread = side(config, false);
-        let s0 = self.factor(id).ln();
-        if delta <= 0.0 {
-            return mid * s0.exp() * spread;
-        }
-        let sf = config.min_factor.ln();
-        if s0 <= sf {
-            return mid * s0.exp() * spread;
-        }
-        let start = s0 - f64::from(unit.saturating_sub(1)) * delta;
-        if start <= sf {
-            return mid * sf.exp() * spread;
-        }
-        let end = start - delta;
-        if end >= sf {
-            return mid / delta * (start.exp() - end.exp()) * spread;
-        }
-        // This unit straddles the floor: part curve, part flat at it.
-        let curve = mid / delta * (start.exp() - sf.exp());
-        let flat = (sf - end) / delta * mid * sf.exp();
-        (curve + flat) * spread
-    }
-
-    /// How many of `n` sold now each bring at least 1 coin: the longest
-    /// prefix whose every unit does (`sell_unit` falls with the unit, so
-    /// the first unit below 1 coin ends it). Selling more would take items
-    /// for less than a coin apiece — at the floor, for a fraction of one,
-    /// without end.
+    /// How many of `n` sold now to take: the fewest whose whole-coin
+    /// payout (`to_get` of the curve area) equals selling all `n`. The
+    /// payout for `k` items is the integral of a positive curve, floored
+    /// to whole coins, so it never falls as `k` grows and `n` itself
+    /// always reaches the target: the smallest such `k` is exact by
+    /// binary search. Trailing items that add no whole coin are never
+    /// taken, and when the whole batch pays 0 coins nothing is taken at
+    /// all — while a stack whose items are each worth a fraction of a
+    /// coin still sells, pooling to its full payout.
     fn sell_prefix(&self, config: &Dynamic, id: &str, mid: f64, delta: f64, n: u32) -> u32 {
-        let (mut lo, mut hi) = (0u64, u64::from(n));
+        let total = |k: u32| to_get(self.fill_curve(config, id, mid, delta, k, false).0);
+        let target = total(n);
+        if target == 0 {
+            return 0;
+        }
+        let (mut lo, mut hi) = (1u64, u64::from(n));
         while lo < hi {
-            let m = (lo + hi).div_ceil(2);
-            if self.sell_unit(config, id, mid, delta, m as u32) >= 1.0 {
-                lo = m;
+            let m = (lo + hi) / 2;
+            if total(m as u32) == target {
+                hi = m;
             } else {
-                hi = m - 1;
+                lo = m + 1;
             }
         }
         lo as u32
@@ -453,11 +433,12 @@ impl Book {
     /// `delta`) are worth bought (`buy`) or sold now: the area under the
     /// price as the trade moves it, exactly, so the same items sold back
     /// retrace it above the buy floor, each side against the mid by the
-    /// spread. A buy trades all `n`. A sell trades only the prefix whose
-    /// units each bring at least 1 coin (`sell_prefix`): the rest are the
-    /// caller's to keep and give back, never taken for nothing. At a bound
-    /// the price stops and the rest of a buy goes at it. The value, the log
-    /// factor after, and how many of the `n` go.
+    /// spread. A buy trades all `n`. A sell trades only the fewest items
+    /// paying the whole batch's payout (`sell_prefix`): trailing items
+    /// adding no whole coin — and a batch paying 0 coins in all — stay
+    /// with the caller, never taken for nothing. At a bound the price
+    /// stops and the rest of a buy goes at it. The value, the log factor
+    /// after, and how many of the `n` go.
     pub fn fill(
         &self,
         config: &Dynamic,
@@ -1128,58 +1109,97 @@ mod tests {
     }
 
     #[test]
-    fn selling_stops_at_the_last_unit_worth_a_coin() {
+    fn selling_takes_only_the_items_that_add_a_coin() {
         let c = Dynamic {
             min_factor: 0.01,
             ..Dynamic::default()
         };
-        let (mid, dl) = (100.0, 0.01);
+        // Independent oracle: each unit's worth is the area under the sell
+        // curve over its own step (spread 20% included), floored at 0.01;
+        // cumulative sums are the batch values for selling that many.
+        let sf = 0.01f64.ln();
+        let oracle = |mid: f64, dl: f64, s0: f64, n: u32| {
+            let unit = |i: u32| {
+                let start = s0 - f64::from(i - 1) * dl;
+                let end = start - dl;
+                let (hi, lo) = (start.max(sf), end.max(sf));
+                let curve = if hi > lo {
+                    mid / dl * (hi.exp() - lo.exp())
+                } else {
+                    0.0
+                };
+                let flat = ((sf - end) / dl).clamp(0.0, 1.0) * mid * sf.exp();
+                (curve + flat) * 0.8
+            };
+            let mut v = vec![0.0];
+            for i in 1..=n {
+                let prev = v[i as usize - 1];
+                v.push(prev + unit(i));
+            }
+            assert!(v.windows(2).all(|w| w[1] >= w[0]), "payouts never fall");
+            v
+        };
+        let whole = |v: f64| (v + 0.01).floor().max(0.0) as i64;
+        let fewest = |values: &[f64], n: u32| {
+            (1..=n).find(|&k| whole(values[k as usize]) == whole(values[n as usize]))
+        };
+        // A deep dump: the payout reaches the whole stack's value before
+        // the stack ends, and the trailing items adding no whole coin
+        // stay. (Pick the stack size the oracle says has a trailing tail.)
+        let (mid, dl, s0) = (2.0, 0.01, 0.2f64.ln());
+        let values = oracle(mid, dl, s0, 600);
+        let (n, k) = (400..=600u32)
+            .find_map(|n| fewest(&values, n).filter(|&k| k < n).map(|k| (n, k)))
+            .expect("a stack with trailing items");
+        let target = whole(values[n as usize]);
+        assert!(target > 0, "{target}");
+        assert!(whole(values[k as usize - 1]) < target, "k is the fewest");
         let mut b = book();
         b.track(D).factor = 0.2;
-        // Independent oracle: each unit's worth is the area under the sell
-        // curve over its own step (spread 20% included), floored at 0.01.
-        let s0 = 0.2f64.ln();
-        let sf = 0.01f64.ln();
-        let unit = |i: u32| {
-            let start = s0 - f64::from(i - 1) * dl;
-            let end = start - dl;
-            let (hi, lo) = (start.max(sf), end.max(sf));
-            let curve = if hi > lo {
-                mid / dl * (hi.exp() - lo.exp())
-            } else {
-                0.0
-            };
-            let flat = ((sf - end) / dl).clamp(0.0, 1.0) * mid * sf.exp();
-            (curve + flat) * 0.8
-        };
-        let mut k = 0;
-        while unit(k + 1) >= 1.0 {
-            k += 1;
-        }
-        assert!(k > 1 && k < 500, "cutoff at {k}");
+        let (v, s1, done) = b.fill(&c, D, mid, dl, n, false);
+        assert_eq!(done, k, "n {n}");
         assert!(
-            unit(k) >= 1.0 && unit(k + 1) < 1.0,
-            "{} {}",
-            unit(k),
-            unit(k + 1)
+            (v - values[k as usize]).abs() < 1e-6 * values[k as usize].max(1.0),
+            "{v} {}",
+            values[k as usize]
         );
-        let sum: f64 = (1..=k).map(unit).sum();
-        let (v, s1, done) = b.fill(&c, D, mid, dl, 500, false);
-        assert_eq!(done, k);
-        assert!((v - sum).abs() < 1e-6 * sum, "{v} {sum}");
-        assert!((s1 - (s0 - f64::from(k) * dl)).abs() < 1e-9, "{s1}");
-        assert!(to_get(v) >= i64::from(k), "{v}");
-        // Only the prefix trades: the factor stops there, the volume is it.
-        b.trade(&c, D, &[], mid, dl, 500, false);
-        assert!((b.factor(D) - (s0 - f64::from(k) * dl).exp()).abs() < 1e-9);
+        assert_eq!(to_get(v), target);
+        let s1_want = (s0 - f64::from(k) * dl).max(sf);
+        assert!((s1 - s1_want).abs() < 1e-9, "{s1} {s1_want}");
+        // Only those items trade: the factor stops there, volume is it.
+        b.trade(&c, D, &[], mid, dl, n, false);
+        assert!((b.factor(D) - s1_want.exp()).abs() < 1e-9);
         assert_eq!(b.items[D].sold, k);
-        // Saturated at the floor: each unit would bring 100 * 0.01 * 0.8,
-        // under a coin, so nothing trades at all.
+        // A stack of 1-coin items still sells, pooling fractions to the
+        // full payout for the stack (64 of them at factor 1).
+        let values = oracle(1.0, dl, 0.0, 64);
+        let target = whole(values[64]);
+        assert!(target > 0, "{}", values[64]);
+        let k = fewest(&values, 64).unwrap();
+        let mut b = book();
+        b.track(D).factor = 1.0;
+        let (v, _s1, done) = b.fill(&c, D, 1.0, dl, 64, false);
+        assert_eq!(done, k);
+        assert_eq!(to_get(v), target);
+        b.trade(&c, D, &[], 1.0, dl, 64, false);
+        assert_eq!(b.items[D].sold, k);
+        // One such item alone pays 0 coins: it is returned, never taken.
+        let mut b = book();
+        b.track(D).factor = 1.0;
+        let (v, _s1, done) = b.fill(&c, D, 1.0, dl, 1, false);
+        assert_eq!((done, v), (0, 0.0));
+        b.trade(&c, D, &[], 1.0, dl, 1, false);
+        assert_eq!(b.factor(D), 1.0);
+        assert_eq!(b.items[D].sold, 0);
+        // Saturated at the floor: even 64 items pay 0 coins in all
+        // (64 * 0.01 * 0.8), so the whole stack stays.
+        let values = oracle(1.0, dl, sf, 64);
+        assert_eq!(whole(values[64]), 0, "{}", values[64]);
         let mut b = book();
         b.track(D).factor = 0.01;
-        let (v, _s1, done) = b.fill(&c, D, mid, dl, 500, false);
+        let (v, _s1, done) = b.fill(&c, D, 1.0, dl, 64, false);
         assert_eq!((done, v), (0, 0.0));
-        b.trade(&c, D, &[], mid, dl, 500, false);
+        b.trade(&c, D, &[], 1.0, dl, 64, false);
         assert!((b.factor(D) - 0.01).abs() < 1e-12, "{}", b.factor(D));
         assert_eq!(b.items[D].sold, 0);
     }

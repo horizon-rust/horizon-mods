@@ -2295,9 +2295,11 @@ fn shop_items(g: &Game<'_>, smp: &Smp, uuid: u128) -> Vec<Option<ItemStack>> {
                 C::Category(icon, name, n) => {
                     g.button(&icon, &format!("{name} ({n} items)"), "yellow")
                 }
-                C::Item(id, price) => {
-                    g.button(&id, &smp_shop::item_label(&id, price, &money), "white")
-                }
+                C::Item(id, price) => g.button(
+                    &id,
+                    &smp_shop::item_label(&id, price, smp.market.base(&id).sell > 0, &money),
+                    "white",
+                ),
                 C::Back => g.button("minecraft:arrow", "Back", "white"),
                 C::Prev => g.button("minecraft:arrow", "Previous page", "white"),
                 C::Next => g.button("minecraft:arrow", "Next page", "white"),
@@ -2455,6 +2457,10 @@ fn price_lines(smp: &Smp, id: &str, now: i64) -> Vec<(String, &'static str)> {
         },
         match price.sell > 0 {
             true => (format!("Sell: {} each", money(price.sell)), "gold"),
+            false if smp.market.base(id).sell > 0 => (
+                "Sell: under a coin each on its own (stacks pool)".to_owned(),
+                "gold",
+            ),
             false => ("Sell: the market doesn't buy it".to_owned(), "gray"),
         },
     ];
@@ -2505,8 +2511,8 @@ fn market_items(g: &Game<'_>, smp: &Smp, uuid: u128, now: i64) -> Vec<Option<Ite
                     b
                 }
                 C::Sell(id, n) => {
-                    // Only the prefix worth at least a coin a unit sells
-                    // (the rest are handed back straight away).
+                    // Only the fewest items paying the stack's whole
+                    // payout sell (the rest are handed back straight away).
                     let (gets, done) = smp.market.value(&id, n, false);
                     let mut b = g.button(
                         "minecraft:red_concrete",

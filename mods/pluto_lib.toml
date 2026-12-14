@@ -30,6 +30,19 @@ tags = ["library", "api"]
 
 [[versions]]
 version = "1.0.0"
+published = "2026-12-15"
+game = "26.3"
+file = "pluto_lib.hmod"
+sha256 = "ad28508ab4af7114453cdcc9b3bf2ab23195b5e5888b59b8780e1baaa1e6956e"
+signature = """untrusted comment: signature from minisign secret key
+RUSv9pqujQwaoRn/s5znj/MCLzB54rTSOPklt9Xq6N0IM1UwDOXTP7i/Yo2904aTXd/j4luaRTy8fuxRAKB08NgKmdoh7RhNpgs=
+trusted comment: timestamp:1797268950\tfile:pluto_lib.hmod\thashed
+5pozhvngHwLu9tvQKsgZIeZ10cbtkxDhWJNrls7dGtEmBAUuWiFs1qRMhvnnDkPCQ9Hhd+fDGFzl4Tffv81pAA==
+"""
+changelog = "Same PlutoLib 1.0.0, re-pinned to Horizon build 7ec3f5b (game 26.3)."
+
+[[versions]]
+version = "1.0.0"
 published = "2026-12-12"
 game = "26.3"
 file = "pluto_lib.hmod"

@@ -35,9 +35,9 @@ tags = ["inventory", "particles", "animation", "gui", "client-side", "rust"]
 screenshots = ["screenshots/inventory_dynamics/1.png"]
 
 [[versions]]
-version = "0.1.0"
+version = "0.1.1"
 published = "2026-12-14"
 game = "26.3"
 file = "inventory_dynamics.hmod"
-sha256 = "d1c7ed4cfea0e5ba0816dd5049278ae3c8fd911973238d89abd46fd62aab83d9"
+sha256 = "1a682067d3fe712d32fb32b635f907190eba39311d7ee1939f23e9cb507169cd"
 changelog = "First release: swinging held stack, item particles, shift-click flights and an in-game settings screen."

@@ -2505,13 +2505,15 @@ fn market_items(g: &Game<'_>, smp: &Smp, uuid: u128, now: i64) -> Vec<Option<Ite
                     b
                 }
                 C::Sell(id, n) => {
-                    let gets = smp.market.value(&id, n, false).0;
+                    // Only the prefix worth at least a coin a unit sells
+                    // (the rest are handed back straight away).
+                    let (gets, done) = smp.market.value(&id, n, false);
                     let mut b = g.button(
                         "minecraft:red_concrete",
-                        &format!("Sell {n} for {}", money(gets)),
+                        &format!("Sell {done} for {}", money(gets)),
                         "red",
                     );
-                    let _ = b.set_count(n.max(1));
+                    let _ = b.set_count(done.max(1));
                     b
                 }
                 C::SellAll(id) => g.button(

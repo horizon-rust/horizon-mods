@@ -4,9 +4,13 @@
 // pushes the factor up and a sale down, at once, by an elasticity per item
 // (rare, dear items move faster than common ones). A trade of n items costs
 // the area under the price along the way it moves the price (`fill`): the
-// same curve both ways, so a sale exactly retraces a purchase, and a round
-// trip earns nothing, whoever trades and however the price was
-// pushed. Within a minute the price moves at most `max_minute_move_percent`
+// same curve both ways above `buy_min_factor`, so there a sale exactly
+// retraces a purchase, and a round trip earns nothing, whoever trades and
+// however the price was pushed. Below `buy_min_factor` a purchase is priced
+// at that floor instead, so a glut that crashes the sell price never makes
+// buying cheap (a round trip that crosses the floor loses the difference).
+// A sale also stops before a unit worth less than 1 coin: the market never
+// takes an item for nothing (see `fill`). Within a minute the price moves at most `max_minute_move_percent`
 // from where the minute began: the rest of a trade waits for the next minute
 // (never priced flat: buying slowly while the price drifts back, then
 // dumping at a flat edge, would earn). At `min_factor`..`max_factor` the
@@ -32,6 +36,10 @@ pub const HOURS: usize = 720;
 /// daily sale caps: an item sold without end falls to it and stays there
 /// while the selling goes on).
 pub const MIN_FACTOR: f64 = 0.2;
+/// The least share of its base price the market asks when buying is priced
+/// (default): a dumped item is still asked at its base price, so a selling
+/// glut never turns `/market` into a clearance bin.
+pub const BUY_MIN_FACTOR: f64 = 1.0;
 /// The default floor before 0.33: a config that still has it gets
 /// `MIN_FACTOR` (`smp_market::migrate`).
 pub const OLD_MIN_FACTOR: f64 = 0.6;
@@ -46,6 +54,11 @@ pub struct Dynamic {
     pub enabled: bool,
     pub min_factor: f64,
     pub max_factor: f64,
+    /// The least share of its base price a purchase is priced at, however
+    /// far the factor has been sold below it (clamped between `min_factor`
+    /// and `max_factor` by `validate`): sells keep the full curve, buys
+    /// never go below this.
+    pub buy_min_factor: f64,
     /// How long the factor takes to come halfway back to 1.
     pub half_life_hours: f64,
     /// Unused since 0.29 (trades move the price at once, along one curve):
@@ -72,6 +85,7 @@ impl Default for Dynamic {
             enabled: true,
             min_factor: MIN_FACTOR,
             max_factor: 1.6,
+            buy_min_factor: BUY_MIN_FACTOR,
             half_life_hours: 6.0,
             max_trade_impact_percent: 2.0,
             max_player_impact_percent: 2.0,
@@ -89,8 +103,13 @@ impl Dynamic {
     pub fn validate(&mut self) {
         let ok = |v: f64, lo: f64, hi: f64, d: f64| if v.is_finite() { v.clamp(lo, hi) } else { d };
         let d = Dynamic::default();
-        self.min_factor = ok(self.min_factor, 0.05, 1.0, d.min_factor);
+        // The sell floor may now go to 1% of base: with the marginal stop in
+        // `fill`, a high base price still stops selling below 1 coin a unit
+        // instead of printing the flat-floor price for ever.
+        self.min_factor = ok(self.min_factor, 0.01, 1.0, d.min_factor);
         self.max_factor = ok(self.max_factor, 1.0, 20.0, d.max_factor);
+        self.buy_min_factor = ok(self.buy_min_factor, 0.01, 20.0, d.buy_min_factor)
+            .clamp(self.min_factor, self.max_factor);
         self.half_life_hours = ok(self.half_life_hours, 0.1, 24.0 * 30.0, d.half_life_hours);
         self.max_trade_impact_percent = ok(
             self.max_trade_impact_percent,
@@ -235,6 +254,39 @@ fn side(config: &Dynamic, buy: bool) -> f64 {
     if buy { 1.0 + spread } else { 1.0 - spread }
 }
 
+/// The buy floor as a factor (a config `validate` has not clamped could
+/// still hold anything: a non-positive floor is no floor at all).
+fn buy_min(config: &Dynamic) -> f64 {
+    if config.buy_min_factor > 0.0 && config.buy_min_factor.is_finite() {
+        config.buy_min_factor
+    } else {
+        0.0
+    }
+}
+
+/// The area under the buy curve from `s0` to `s1` (`s1 >= s0`), in items:
+/// the price along the way is `mid * max(e^s, floor)`, integrated exactly
+/// (`ds/delta` items per log step), so below the floor every unit goes at
+/// `floor` and above it at the curve, which a purchase pushes up through.
+fn buy_curve(mid: f64, delta: f64, s0: f64, s1: f64, floor: f64) -> f64 {
+    if s1 <= s0 || delta <= 0.0 {
+        return 0.0;
+    }
+    let sb = if floor > 0.0 {
+        floor.ln()
+    } else {
+        f64::NEG_INFINITY
+    };
+    let floored = (s1.min(sb) - s0).max(0.0) / delta * mid * floor;
+    let lo = s0.max(sb);
+    let curve = if s1 > lo {
+        mid / delta * (s1.exp() - lo.exp())
+    } else {
+        0.0
+    };
+    floored + curve
+}
+
 impl Book {
     fn track(&mut self, id: &str) -> &mut Track {
         self.items.entry(id.to_owned()).or_insert_with(|| Track {
@@ -262,21 +314,32 @@ impl Book {
 
     /// One unit's value now along the curve (within the bounds; the
     /// minute's band aside, so a side the band has closed still shows what
-    /// its next one goes for).
+    /// its next one goes for). A buy is priced at the curve floored at
+    /// `buy_min_factor` (`buy_curve`), a sell on the plain curve, so a buy
+    /// is always at least the matching sell: the floored curve is never
+    /// below the plain one, the upward interval never below the downward
+    /// one at the same price, and `1 + spread >= 1 - spread > 0`.
     fn one(&self, config: &Dynamic, id: &str, mid: f64, delta: f64, buy: bool) -> f64 {
         let s0 = self.factor(id).ln();
-        let s1 = if buy {
-            (s0 + delta).min(config.max_factor.ln().max(s0))
-        } else {
-            (s0 - delta).max(config.min_factor.ln().min(s0))
-        };
+        if buy {
+            let floor = buy_min(config);
+            if delta <= 0.0 {
+                return mid * s0.exp().max(floor) * side(config, true);
+            }
+            let s1 = (s0 + delta).min(config.max_factor.ln().max(s0));
+            let travel = (s1 - s0).max(0.0);
+            let value = buy_curve(mid, delta, s0, s1, floor)
+                + (1.0 - travel / delta).max(0.0) * mid * s1.exp().max(floor);
+            return value * side(config, true);
+        }
+        let s1 = (s0 - delta).max(config.min_factor.ln().min(s0));
         let value = if delta <= 0.0 || s1 == s0 {
             mid * s0.exp()
         } else {
             mid / delta * (s1.exp() - s0.exp()).abs()
                 + (1.0 - (s1 - s0).abs() / delta).max(0.0) * mid * s1.exp()
         };
-        value * side(config, buy)
+        value * side(config, false)
     }
 
     /// Items that move `id` (based at `mid`) by 1%.
@@ -293,12 +356,108 @@ impl Book {
         0.01 / Self::depth(config, id, mid)
     }
 
+    /// The area under the curve for exactly `n` (no stopping): a buy on
+    /// the floored curve (`buy_curve`), a sell on the plain curve down to
+    /// `min_factor`, each side then against the mid by the spread. At a
+    /// bound the price stops and the rest of the `n` go at it. The value
+    /// and the log factor after.
+    fn fill_curve(
+        &self,
+        config: &Dynamic,
+        id: &str,
+        mid: f64,
+        delta: f64,
+        n: u32,
+        buy: bool,
+    ) -> (f64, f64) {
+        let s0 = self.factor(id).ln();
+        let sign = if buy { 1.0 } else { -1.0 };
+        let spread = side(config, buy);
+        let floor = buy_min(config);
+        // How far the price may still go: to its bound. Trading never stops short of it, and
+        // the minute's drift back is all that moves it against the trader.
+        let bound = if buy {
+            config.max_factor.ln() - s0
+        } else {
+            s0 - config.min_factor.ln()
+        };
+        if delta <= 0.0 {
+            let each = if buy {
+                mid * s0.exp().max(floor)
+            } else {
+                mid * s0.exp()
+            };
+            return (f64::from(n) * each * spread, s0);
+        }
+        let reach = (f64::from(n) * delta).min(bound.max(0.0));
+        let s1 = s0 + sign * reach;
+        let curve = if buy {
+            buy_curve(mid, delta, s0, s1, floor)
+        } else {
+            mid / delta * (s1.exp() - s0.exp()).abs()
+        };
+        let at = if buy { s1.exp().max(floor) } else { s1.exp() };
+        let flat = (f64::from(n) - reach / delta).max(0.0) * mid * at;
+        ((curve + flat) * spread, s1)
+    }
+
+    /// What the `unit`-th item of a sale (1-based) brings, spread included:
+    /// the area under the sell curve over that item's own step of the log
+    /// factor, with the part past `min_factor` at the floor price. These
+    /// fall as `unit` grows (each step sits lower on the curve, and the
+    /// flat tail is the lowest of all), so the units worth at least
+    /// 1 coin always form a prefix of a sale.
+    fn sell_unit(&self, config: &Dynamic, id: &str, mid: f64, delta: f64, unit: u32) -> f64 {
+        let spread = side(config, false);
+        let s0 = self.factor(id).ln();
+        if delta <= 0.0 {
+            return mid * s0.exp() * spread;
+        }
+        let sf = config.min_factor.ln();
+        if s0 <= sf {
+            return mid * s0.exp() * spread;
+        }
+        let start = s0 - f64::from(unit.saturating_sub(1)) * delta;
+        if start <= sf {
+            return mid * sf.exp() * spread;
+        }
+        let end = start - delta;
+        if end >= sf {
+            return mid / delta * (start.exp() - end.exp()) * spread;
+        }
+        // This unit straddles the floor: part curve, part flat at it.
+        let curve = mid / delta * (start.exp() - sf.exp());
+        let flat = (sf - end) / delta * mid * sf.exp();
+        (curve + flat) * spread
+    }
+
+    /// How many of `n` sold now each bring at least 1 coin: the longest
+    /// prefix whose every unit does (`sell_unit` falls with the unit, so
+    /// the first unit below 1 coin ends it). Selling more would take items
+    /// for less than a coin apiece — at the floor, for a fraction of one,
+    /// without end.
+    fn sell_prefix(&self, config: &Dynamic, id: &str, mid: f64, delta: f64, n: u32) -> u32 {
+        let (mut lo, mut hi) = (0u64, u64::from(n));
+        while lo < hi {
+            let m = (lo + hi).div_ceil(2);
+            if self.sell_unit(config, id, mid, delta, m as u32) >= 1.0 {
+                lo = m;
+            } else {
+                hi = m - 1;
+            }
+        }
+        lo as u32
+    }
+
     /// What `n` of `id` (based at `mid`, each moving the log factor by
     /// `delta`) are worth bought (`buy`) or sold now: the area under the
     /// price as the trade moves it, exactly, so the same items sold back
-    /// retrace it, each side against the mid by the spread. At a bound the price stops and the
-    /// rest goes at it: every one of the `n` trades. The value, the log factor after, and how
-    /// many of the `n` go (all).
+    /// retrace it above the buy floor, each side against the mid by the
+    /// spread. A buy trades all `n`. A sell trades only the prefix whose
+    /// units each bring at least 1 coin (`sell_prefix`): the rest are the
+    /// caller's to keep and give back, never taken for nothing. At a bound
+    /// the price stops and the rest of a buy goes at it. The value, the log
+    /// factor after, and how many of the `n` go.
     pub fn fill(
         &self,
         config: &Dynamic,
@@ -308,29 +467,19 @@ impl Book {
         n: u32,
         buy: bool,
     ) -> (f64, f64, u32) {
-        let s0 = self.factor(id).ln();
-        let sign = if buy { 1.0 } else { -1.0 };
-        let spread = side(config, buy);
-        // How far the price may still go: to its bound. Trading never stops short of it, and
-        // the minute's drift back is all that moves it against the trader.
-        let bound = if buy {
-            config.max_factor.ln() - s0
-        } else {
-            s0 - config.min_factor.ln()
-        };
-        if delta <= 0.0 {
-            return (f64::from(n) * mid * s0.exp() * spread, s0, n);
+        if buy {
+            let (value, s1) = self.fill_curve(config, id, mid, delta, n, buy);
+            return (value, s1, n);
         }
-        let reach = (f64::from(n) * delta).min(bound.max(0.0));
-        let s1 = s0 + sign * reach;
-        let curve = mid / delta * (s1.exp() - s0.exp()).abs();
-        let flat = (f64::from(n) - reach / delta).max(0.0) * mid * s1.exp();
-        ((curve + flat) * spread, s1, n)
+        let done = self.sell_prefix(config, id, mid, delta, n);
+        let (value, s1) = self.fill_curve(config, id, mid, delta, done, false);
+        (value, s1, done)
     }
 
     /// A trade of `n` of `id` (based at `mid`, `delta` a unit) now: its
-    /// value (`fill`), the factor moved at once for `id` and every item in
-    /// `family` (the items it is made of or into), the volume counted.
+    /// value (`fill` — a sell may trade fewer than `n`, see there), the
+    /// factor moved at once for `id` and every item in `family` (the items
+    /// it is made of or into) by what traded, the volume counted.
     #[allow(
         clippy::too_many_arguments,
         reason = "one trade's facts, read in one place"
@@ -345,18 +494,18 @@ impl Book {
         n: u32,
         buy: bool,
     ) -> f64 {
-        let (value, s1, n) = self.fill(config, id, mid, delta, n, buy);
+        let (value, s1, done) = self.fill(config, id, mid, delta, n, buy);
         let factor = s1.exp();
         self.track(id).factor = factor;
         for other in family {
             self.track(other).factor = factor;
         }
         let t = self.track(id);
-        t.volume = t.volume.saturating_add(n);
-        t.hour_volume = t.hour_volume.saturating_add(n);
+        t.volume = t.volume.saturating_add(done);
+        t.hour_volume = t.hour_volume.saturating_add(done);
         if !buy {
-            t.sold = t.sold.saturating_add(n);
-            t.hour_sold = t.hour_sold.saturating_add(n);
+            t.sold = t.sold.saturating_add(done);
+            t.hour_sold = t.hour_sold.saturating_add(done);
         }
         value
     }
@@ -693,9 +842,12 @@ mod tests {
                 let (z, back) = deal(&mut b, done, !first_buy);
                 assert_eq!(back, done);
                 assert!(a + z <= 0, "{n} {first_buy}: {a} {z}");
-                // Within the band the curve is retraced exactly: only the
-                // rounding of whole coins (at most 2) remains.
-                if n <= 8 {
+                // Bought first, at or above 1.0: the curve is retraced
+                // exactly, only the rounding of whole coins (at most 2)
+                // remains. Sold first, the way back down is below the buy
+                // floor (1.0), so rebuying is priced at the floor and loses
+                // the drop on top of the rounding, by design.
+                if n <= 8 && first_buy {
                     assert!(a + z >= -2, "{n} {first_buy}: {a} {z}");
                 }
             }
@@ -889,5 +1041,146 @@ mod tests {
         assert_eq!((one_price(5, 0), one_price(0, 1)), (5, 1));
         assert_eq!((to_pay(250.004), to_get(249.996)), (250, 250));
         assert_eq!((to_pay(1.94), to_get(1.94)), (2, 1));
+    }
+
+    #[test]
+    fn validate_allows_a_percent_floor_and_bounds_the_buy_floor() {
+        let mut c = Dynamic {
+            min_factor: 0.001,
+            buy_min_factor: 0.001,
+            ..Dynamic::default()
+        };
+        c.validate();
+        assert_eq!(c.min_factor, 0.01);
+        // A buy floor under the sell floor would never bind: kept at it.
+        assert_eq!(c.buy_min_factor, 0.01);
+        let mut c = Dynamic {
+            min_factor: 0.01,
+            buy_min_factor: 99.0,
+            ..Dynamic::default()
+        };
+        c.validate();
+        assert_eq!(c.min_factor, 0.01);
+        assert_eq!(c.buy_min_factor, c.max_factor);
+        // A config from before the field reads the default.
+        let c: Dynamic = serde_json::from_value(serde_json::json!({"min_factor": 0.05})).unwrap();
+        assert_eq!(c.buy_min_factor, BUY_MIN_FACTOR);
+        assert_eq!(c.min_factor, 0.05);
+        let mut c = Dynamic {
+            buy_min_factor: f64::NAN,
+            ..Dynamic::default()
+        };
+        c.validate();
+        assert_eq!(c.buy_min_factor, BUY_MIN_FACTOR);
+    }
+
+    #[test]
+    fn a_dump_never_makes_buying_cheaper_than_the_buy_floor() {
+        // buy_min_factor stays at the default 1.0.
+        let c = Dynamic {
+            min_factor: 0.05,
+            ..Dynamic::default()
+        };
+        let mut b = book();
+        // Flood diamond to the sell floor: at the floor a unit still brings
+        // 250 * 0.05 * 0.8 = 10 coins, so every one of the 10,000 sells.
+        b.trade(&c, D, &[], 250.0, delta(), 10_000, false);
+        assert!((b.factor(D) - 0.05).abs() < 1e-9, "{}", b.factor(D));
+        let q = b.quote(&c, D, 250.0, delta());
+        assert!((8..=10).contains(&q.sell), "{q:?}");
+        // One diamond is still asked at the base price plus the spread.
+        assert_eq!(q.buy, 300, "{q:?}");
+        assert!(q.buy >= q.sell, "{q:?}");
+        // At every factor, buying is never cheaper than selling, and below
+        // the buy floor never cheaper than the floor itself.
+        for f in [0.05, 0.1, 0.2, 0.5, 0.99, 1.0, 1.6] {
+            let mut b = book();
+            b.track(D).factor = f;
+            let q = b.quote(&c, D, 250.0, delta());
+            assert!(q.buy >= q.sell, "{f} {q:?}");
+            if f < 1.0 {
+                assert!(q.buy >= 300, "{f} {q:?}");
+            }
+        }
+        // Buying still pushes the factor up cleanly along the curve: 599
+        // units climb from 0.05 almost to 1.0 (ln 20 / 0.005), each one
+        // priced at the floor on the way.
+        let mut b = book();
+        b.track(D).factor = 0.05;
+        let (v, _s1, done) = b.fill(&c, D, 250.0, delta(), 599, true);
+        assert_eq!(done, 599);
+        assert!((v - 599.0 * 300.0).abs() < 1e-6 * v, "{v}");
+        b.trade(&c, D, &[], 250.0, delta(), 599, true);
+        assert!(
+            (b.factor(D) - 0.05 * (599.0 * delta()).exp()).abs() < 1e-9,
+            "{}",
+            b.factor(D)
+        );
+        assert!(b.quote(&c, D, 250.0, delta()).buy > 300);
+        // A round trip below the floor loses the floor premium: 100 bought
+        // at 300 each sell back on the plain curve for a tenth of that.
+        let mut b = book();
+        b.track(D).factor = 0.05;
+        let paid = to_pay(b.trade(&c, D, &[], 250.0, delta(), 100, true));
+        let got = to_get(b.trade(&c, D, &[], 250.0, delta(), 100, false));
+        assert_eq!(paid, 30_000);
+        assert!(got > 0 && got < paid / 10, "{got} {paid}");
+    }
+
+    #[test]
+    fn selling_stops_at_the_last_unit_worth_a_coin() {
+        let c = Dynamic {
+            min_factor: 0.01,
+            ..Dynamic::default()
+        };
+        let (mid, dl) = (100.0, 0.01);
+        let mut b = book();
+        b.track(D).factor = 0.2;
+        // Independent oracle: each unit's worth is the area under the sell
+        // curve over its own step (spread 20% included), floored at 0.01.
+        let s0 = 0.2f64.ln();
+        let sf = 0.01f64.ln();
+        let unit = |i: u32| {
+            let start = s0 - f64::from(i - 1) * dl;
+            let end = start - dl;
+            let (hi, lo) = (start.max(sf), end.max(sf));
+            let curve = if hi > lo {
+                mid / dl * (hi.exp() - lo.exp())
+            } else {
+                0.0
+            };
+            let flat = ((sf - end) / dl).clamp(0.0, 1.0) * mid * sf.exp();
+            (curve + flat) * 0.8
+        };
+        let mut k = 0;
+        while unit(k + 1) >= 1.0 {
+            k += 1;
+        }
+        assert!(k > 1 && k < 500, "cutoff at {k}");
+        assert!(
+            unit(k) >= 1.0 && unit(k + 1) < 1.0,
+            "{} {}",
+            unit(k),
+            unit(k + 1)
+        );
+        let sum: f64 = (1..=k).map(unit).sum();
+        let (v, s1, done) = b.fill(&c, D, mid, dl, 500, false);
+        assert_eq!(done, k);
+        assert!((v - sum).abs() < 1e-6 * sum, "{v} {sum}");
+        assert!((s1 - (s0 - f64::from(k) * dl)).abs() < 1e-9, "{s1}");
+        assert!(to_get(v) >= i64::from(k), "{v}");
+        // Only the prefix trades: the factor stops there, the volume is it.
+        b.trade(&c, D, &[], mid, dl, 500, false);
+        assert!((b.factor(D) - (s0 - f64::from(k) * dl).exp()).abs() < 1e-9);
+        assert_eq!(b.items[D].sold, k);
+        // Saturated at the floor: each unit would bring 100 * 0.01 * 0.8,
+        // under a coin, so nothing trades at all.
+        let mut b = book();
+        b.track(D).factor = 0.01;
+        let (v, _s1, done) = b.fill(&c, D, mid, dl, 500, false);
+        assert_eq!((done, v), (0, 0.0));
+        b.trade(&c, D, &[], mid, dl, 500, false);
+        assert!((b.factor(D) - 0.01).abs() < 1e-12, "{}", b.factor(D));
+        assert_eq!(b.items[D].sold, 0);
     }
 }

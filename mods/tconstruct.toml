@@ -34,17 +34,17 @@ categories = ["equipment", "technology", "game-mechanics"]
 tags = ["tools", "smeltery", "library-dependent"]
 
 [[versions]]
-version = "1.0.0"
+version = "1.0.1"
 published = "2026-12-15"
 game = "26.3"
 file = "tconstruct.hmod"
-sha256 = "ee265b0a107e42c59fb18cad0639df1e5bd4871da1ea5cfae174e76524fc07ee"
+sha256 = "96523692996712e5af0d3b25fb0dbce06ac538b3bd25e1453462864e1bdda5b6"
 signature = """untrusted comment: signature from minisign secret key
-RUSv9pqujQwaoWierzmz8f2U+dQJQC1foHvqwEFuwDQ+3UL0L+OdywfGuoUikFVLEfbKZPpkjcWFCstWTHGMOwl7ahOjrYs+7gE=
-trusted comment: timestamp:1797269326	file:tconstruct.hmod	hashed
-jEoJ8JuUirKmJRpXO7Wv3w4hK9PQpH4f3yp+S5N+KiGKbsRMR2djF4lEwPKyusowa/0KZvXF9pPFYYaGqLAyCg==
+RUSv9pqujQwaodDQkZuDpv1Zz0Gkik8oMoCFV4Pt0oS+NkVXEqbFkxX0WcSn9GCOiL42pJ4+YTVEWfSBpJRFNjM0SgjfkaviLAk=
+trusted comment: timestamp:1797281451	file:tconstruct.hmod	hashed
+Xnf1pr0BwfOuNtO7zd9YZxlg6K40Zuosjq1xohCvdKRt9f6PUIpZMiimxqZzZZATeWqCRvztSpsdj75o8vtYCg==
 """
-changelog = "Same Tinkers' Construct 1.0.0, rebuilt for Horizon build 7ec3f5b (game 26.3)."
+changelog = "Same Tinkers' Construct content as 1.0.0, rebuilt for Horizon build 7ec3f5b (game 26.3), re-issued as version 1.0.1 because a published file never changes."
 
 [[versions]]
 version = "1.0.0"

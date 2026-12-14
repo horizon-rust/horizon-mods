@@ -397,15 +397,17 @@ impl Book {
 
     pub fn link(&mut self, families: &[Vec<String>]) {
         for f in families {
-            // The family's lowest factor with history: joining a family
-            // never raises a price, so nobody can buy a dumped member
-            // cheap before a deploy and sell it dear after it.
+            // The family's lowest factor: joining a family never raises
+            // a price, so nobody can buy a dumped member cheap before a
+            // deploy and sell it dear after it. A member with no history
+            // counts at 1, the factor it prices at now.
             let Some((factor, open)) = f
                 .iter()
-                .filter_map(|id| self.items.get(id))
-                .filter(|t| t.factor > 0.0)
-                .min_by(|a, b| a.factor.total_cmp(&b.factor))
-                .map(|t| (t.factor, t.open))
+                .map(|id| match self.items.get(id) {
+                    Some(t) if t.factor > 0.0 => (t.factor, t.open),
+                    _ => (1.0, 0.0),
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
             else {
                 continue;
             };
@@ -796,6 +798,11 @@ mod tests {
         b.link(&[vec![D.to_string(), "minecraft:wheat".to_string()]]);
         assert_eq!(b.factor(D), 0.33);
         assert_eq!(b.factor("minecraft:wheat"), 0.33);
+        // A member with no history joins at the family's low, not at 1.
+        let mut b = book();
+        b.track(D).factor = 0.5;
+        b.link(&[vec![D.to_string(), "minecraft:stone".to_string()]]);
+        assert_eq!(b.factor("minecraft:stone"), 0.5);
     }
 
     #[test]

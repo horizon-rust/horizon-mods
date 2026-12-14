@@ -132,12 +132,15 @@ pub fn costs(prices: &BTreeMap<String, Price>, recipes: &[Recipe]) -> BTreeMap<S
                 // bucket returns its empty bucket) costs only what it
                 // costs minus what the leftover sells for: a cake made
                 // of three 11-coin milk buckets whose buckets resell for
-                // 27 each is not a 42-coin cake.
+                // 27 each is not a 42-coin cake. The emptying rows
+                // themselves are excepted: there the leftover is the
+                // result, and netting it would charge it twice.
                 let best = choices
                     .iter()
                     .filter_map(|c| {
                         let have = cost.get(c)?;
                         let back = remainder_of(c)
+                            .filter(|left| *left != r.result)
                             .and_then(|left| prices.get(left))
                             .filter(|p| p.sell > 0)
                             .map_or(0.0, |p| p.sell as f64);
@@ -425,6 +428,37 @@ mod tests {
                 config.items.get(item).map_or(0, |price| price.sell),
                 0,
                 "{item} still sellable"
+            );
+        }
+    }
+
+    #[test]
+    fn emptying_a_container_does_not_charge_its_leftover_twice() {
+        // Bucket at exactly its iron cost (27) with milk dearer (30):
+        // emptying a milk bucket costs 30, not 30 minus the 27 the
+        // bucket itself resells for, so the bucket stays sellable
+        // (likewise glass_bottle under honey_bottle).
+        let mut config = Config {
+            items: prices(&[
+                ("iron_ingot", 9, 9),
+                ("bucket", 27, 27),
+                ("milk_bucket", 30, 30),
+                ("glass_bottle", 3, 3),
+                ("honey_bottle", 5, 5),
+            ]),
+            ..Config::default()
+        };
+        super::super::smp_market::validate(&mut config);
+        for (item, sell) in [
+            ("minecraft:bucket", 27),
+            ("minecraft:milk_bucket", 30),
+            ("minecraft:glass_bottle", 3),
+            ("minecraft:honey_bottle", 5),
+        ] {
+            assert_eq!(
+                config.items.get(item).map_or(0, |price| price.sell),
+                sell,
+                "{item} wrongly closed"
             );
         }
     }

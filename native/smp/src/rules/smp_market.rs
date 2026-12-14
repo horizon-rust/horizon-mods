@@ -215,7 +215,7 @@ fn migrate_prices(config: &mut Config) -> bool {
 /// A config's prices made safe: an amount out of range closes that side; an
 /// item traded both ways gets one price; an item a chain of recipes makes
 /// for less than it sells for is no longer bought. What changed, to log.
-pub fn validate(config: &mut Config) -> Vec<String> {
+pub fn validate(config: &mut Config, recipes: &[super::smp_recipes::Recipe]) -> Vec<String> {
     let mut closed = Vec::new();
     config.dynamic.validate();
     for (id, p) in config.items.iter_mut() {
@@ -243,17 +243,28 @@ pub fn validate(config: &mut Config) -> Vec<String> {
     // Chains of recipes at the base prices. Items made of one another share
     // one factor (`families`), so their prices keep these ratios as they
     // move: no chain can open later.
-    let loops = super::smp_recipes::loops(&config.items, &super::smp_recipes::recipes());
+    closed.extend(close_loops(&mut config.items, recipes));
+    config.items.retain(|_, p| p.buy > 0 || p.sell > 0);
+    closed
+}
+
+/// Closes the sell side of every item in `items` that `recipes` make for
+/// less than its sell price. Returns one log line per closed item.
+fn close_loops(
+    items: &mut BTreeMap<String, Price>,
+    recipes: &[super::smp_recipes::Recipe],
+) -> Vec<String> {
+    let mut closed = Vec::new();
+    let loops = super::smp_recipes::loops(items, recipes);
     for l in loops {
         closed.push(format!(
             "{}: crafted from the market's items for {:.2}, sells for {}; the market won't buy it",
             l.item, l.cost, l.sell
         ));
-        if let Some(p) = config.items.get_mut(&l.item) {
+        if let Some(p) = items.get_mut(&l.item) {
             p.sell = 0;
         }
     }
-    config.items.retain(|_, p| p.buy > 0 || p.sell > 0);
     closed
 }
 
@@ -371,44 +382,64 @@ pub struct Market {
 }
 
 /// The market's items made of one another, in groups of two or more: they
-/// share one moving factor. Linked by every vanilla conversion out of a
-/// single kind of ingredient (`smp_recipes::recipes`): compression pairs,
-/// smelting, stonecutting and single-material crafts (a minecart out of
-/// iron ingots, a copper door out of copper). Recipes out of several kinds
-/// (a diamond pickaxe) do not link: the market's own `validate` still
-/// closes any sell side they would make profitable at base prices, and
-/// linking through them would merge most of the price list into one
-/// factor through sticks and planks.
-pub fn families(items: &BTreeMap<String, Price>) -> Vec<Vec<String>> {
-    let mut group: BTreeMap<String, usize> = items
-        .keys()
-        .cloned()
-        .enumerate()
-        .map(|(i, k)| (k, i))
-        .collect();
-    let root = |g: &BTreeMap<String, usize>, id: &str| g.get(id).copied();
-    for r in super::smp_recipes::recipes() {
-        if r.inputs.len() != 1 {
+/// share one moving factor. Linked by every active conversion out of a
+/// single kind of ingredient (`recipes`): compression pairs, smelting,
+/// stonecutting and single-material crafts (a minecart out of iron ingots,
+/// a copper door out of copper). Connectivity is built over the full
+/// single-input recipe graph first so two priced items connected only via an
+/// unpriced intermediate (e.g. brick -> bricks -> brick_slab) still link,
+/// then each connected component is filtered down to priced items. Recipes
+/// out of several kinds (a diamond pickaxe) do not link: the market's own
+/// `validate` still closes any sell side they would make profitable at base
+/// prices, and linking through them would merge most of the price list into
+/// one factor through sticks and planks.
+pub fn families(
+    items: &BTreeMap<String, Price>,
+    recipes: &[super::smp_recipes::Recipe],
+) -> Vec<Vec<String>> {
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    fn intern<'a>(
+        id: &'a str,
+        ids: &mut BTreeMap<&'a str, usize>,
+        parent: &mut Vec<usize>,
+    ) -> usize {
+        if let Some(&idx) = ids.get(id) {
+            idx
+        } else {
+            let idx = parent.len();
+            ids.insert(id, idx);
+            parent.push(idx);
+            idx
+        }
+    }
+    let mut ids: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut parent: Vec<usize> = Vec::new();
+    for id in items.keys() {
+        intern(id.as_str(), &mut ids, &mut parent);
+    }
+    for r in recipes {
+        if r.count == 0 || r.inputs.len() != 1 {
             continue;
         }
-        for (choices, _) in &r.inputs {
-            for c in choices {
-                if let (Some(a), Some(b)) = (root(&group, &r.result), root(&group, c))
-                    && a != b
-                {
-                    let (keep, gone) = (a.min(b), a.max(b));
-                    for v in group.values_mut() {
-                        if *v == gone {
-                            *v = keep;
-                        }
-                    }
-                }
+        let a = intern(r.result.as_str(), &mut ids, &mut parent);
+        for c in &r.inputs[0].0 {
+            let b = intern(c.as_str(), &mut ids, &mut parent);
+            let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+            if ra != rb {
+                parent[ra.max(rb)] = ra.min(rb);
             }
         }
     }
     let mut out: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-    for (id, g) in group {
-        out.entry(g).or_default().push(id);
+    for id in items.keys() {
+        let root = find(&mut parent, ids[id.as_str()]);
+        out.entry(root).or_default().push(id.clone());
     }
     out.into_values().filter(|f| f.len() > 1).collect()
 }
@@ -419,7 +450,11 @@ const BOOK_EVERY_MS: i64 = 5 * MINUTE_MS;
 impl Market {
     /// The market of `dir` (`world/horizon-smp/`), its config made safe
     /// (`validate`), with what to log.
-    pub fn open(dir: &std::path::Path, mut config: Config) -> (Self, Vec<String>) {
+    pub fn open(
+        dir: &std::path::Path,
+        mut config: Config,
+        recipes: &[super::smp_recipes::Recipe],
+    ) -> (Self, Vec<String>) {
         let mids = |c: &Config| -> BTreeMap<String, f64> {
             c.items
                 .iter()
@@ -427,7 +462,7 @@ impl Market {
                 .collect()
         };
         let before = mids(&config);
-        let mut problems: Vec<String> = validate(&mut config)
+        let mut problems: Vec<String> = validate(&mut config, recipes)
             .into_iter()
             .map(|l| format!("market: {l}"))
             .collect();
@@ -451,13 +486,30 @@ impl Market {
             warnings: Vec::new(),
             family: BTreeMap::new(),
         };
-        market.link();
+        market.link(recipes);
         (market, problems)
+    }
+
+    /// Re-runs the recipe-graph guards against a newly loaded recipe set
+    /// (for example after `/reload`): closes any sell side that a new or
+    /// changed recipe makes profitable, and re-links conversion families on
+    /// their lowest factor (never raising a price).
+    pub fn apply_recipes(&mut self, recipes: &[super::smp_recipes::Recipe]) -> Vec<String> {
+        let problems: Vec<String> = close_loops(&mut self.config.items, recipes)
+            .into_iter()
+            .map(|l| format!("market: {l}"))
+            .collect();
+        self.config.items.retain(|_, p| p.buy > 0 || p.sell > 0);
+        self.link(recipes);
+        if !problems.is_empty() || !self.family.is_empty() {
+            self.book_dirty = true;
+        }
+        problems
     }
 
     /// A market that keeps nothing on disk, its config as given (tests).
     #[cfg(test)]
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Config, recipes: &[super::smp_recipes::Recipe]) -> Self {
         let mut m = Self {
             config,
             dir: None,
@@ -467,13 +519,13 @@ impl Market {
             warnings: Vec::new(),
             family: BTreeMap::new(),
         };
-        m.link();
+        m.link(recipes);
         m
     }
 
     /// The families of the config's items, their factors made one.
-    fn link(&mut self) {
-        let groups = families(&self.config.items);
+    fn link(&mut self, recipes: &[super::smp_recipes::Recipe]) {
+        let groups = families(&self.config.items, recipes);
         self.book.link(&groups);
         self.family = groups
             .iter()
@@ -1241,6 +1293,32 @@ mod tests {
         setup_with(name, fixed())
     }
 
+    fn test_recipes() -> Vec<super::super::smp_recipes::Recipe> {
+        use super::super::smp_recipes::Recipe;
+        vec![
+            Recipe {
+                result: "minecraft:iron_block".into(),
+                count: 1,
+                inputs: vec![(vec!["minecraft:iron_ingot".into()], 9)],
+            },
+            Recipe {
+                result: "minecraft:iron_ingot".into(),
+                count: 9,
+                inputs: vec![(vec!["minecraft:iron_block".into()], 1)],
+            },
+            Recipe {
+                result: "minecraft:gold_block".into(),
+                count: 1,
+                inputs: vec![(vec!["minecraft:gold_ingot".into()], 9)],
+            },
+            Recipe {
+                result: "minecraft:gold_ingot".into(),
+                count: 9,
+                inputs: vec![(vec!["minecraft:gold_block".into()], 1)],
+            },
+        ]
+    }
+
     fn setup_with(name: &str, config: Config) -> (Economy, Market, Player, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("smp-market-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1251,7 +1329,7 @@ mod tests {
             name: "Alex".into(),
             may: Grants::NONE,
         };
-        (e, Market::new(config), me, dir)
+        (e, Market::new(config, &test_recipes()), me, dir)
     }
 
     fn bag(items: &[(&str, u32)], room: u32) -> TestBag {
@@ -1284,7 +1362,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let (loaded, problems) = Market::open(&dir, m.config.clone());
+        let (loaded, problems) = Market::open(&dir, m.config.clone(), &test_recipes());
         assert!(problems.is_empty(), "{problems:?}");
         m = loaded;
         let mut b = bag(&[("minecraft:diamond", 700)], 0);
@@ -1307,7 +1385,7 @@ mod tests {
         assert_eq!(e.balance(ALEX), earned + 6000);
         assert_eq!(e.balance(2), 4000);
         // Reopening on the same day ignores the old full daily ledger too.
-        let (mut m, problems) = Market::open(&dir, m.config.clone());
+        let (mut m, problems) = Market::open(&dir, m.config.clone(), &test_recipes());
         assert!(problems.is_empty(), "{problems:?}");
         b.items.insert("minecraft:diamond".into(), 700);
         m.sell(&mut e, &me, &mut b, &["all"]);
@@ -1464,7 +1542,7 @@ mod tests {
             "minecraft:diamond 1\nop me".into(),
             Price { buy: 1, sell: 0 },
         );
-        let closed = validate(&mut config);
+        let closed = validate(&mut config, &test_recipes());
         assert_eq!(closed.len(), 2, "{closed:?}");
         assert_eq!(
             config.items["minecraft:emerald"],
@@ -1512,7 +1590,7 @@ mod tests {
                 sell: 1,
             },
         );
-        let (m, _) = Market::open(&dir, config);
+        let (m, _) = Market::open(&dir, config, &test_recipes());
         // Both sides are cut to the limit, then to one price (their geometric
         // mean: sqrt(1,000,000,000,000 * 1)).
         assert_eq!(
@@ -1578,7 +1656,7 @@ mod tests {
     /// Moving prices, validated: only the prices stand between a trader and money.
     fn moving() -> Config {
         let mut c = Config::default();
-        let _ = validate(&mut c);
+        let _ = validate(&mut c, &test_recipes());
         c
     }
 
@@ -1588,7 +1666,7 @@ mod tests {
         // drift between; then every position is closed. On every item the
         // market ends up with the money.
         let c = moving();
-        let mut m = Market::new(c.clone());
+        let mut m = Market::new(c.clone(), &test_recipes());
         let t0 = 1_800_000_000_000i64;
         let mut seed = 12345u64;
         let mut rand = |n: u64| {
@@ -1652,8 +1730,11 @@ mod tests {
                 sell: 135,
             },
         );
-        assert!(validate(&mut c).is_empty() || c.items.contains_key("minecraft:iron_block"));
-        let mut m = Market::new(c);
+        let recipes = test_recipes();
+        assert!(
+            validate(&mut c, &recipes).is_empty() || c.items.contains_key("minecraft:iron_block")
+        );
+        let mut m = Market::new(c, &recipes);
         assert!(m.family["minecraft:iron_ingot"].contains(&"minecraft:iron_block".to_string()));
         m.tick(1_800_000_000_000);
         for n in [1u32, 7, 14] {
@@ -1678,7 +1759,7 @@ mod tests {
         let mut c = moving();
         c.items
             .insert("minecraft:iron_block".into(), Price { buy: 0, sell: 200 });
-        let log = validate(&mut c);
+        let log = validate(&mut c, &recipes);
         assert!(
             log.iter()
                 .any(|l| l.starts_with("minecraft:iron_block: crafted")),
@@ -1691,7 +1772,7 @@ mod tests {
     fn a_whale_who_pumps_a_price_and_sells_into_it_loses_money() {
         let c = moving();
         let (mut e, _, me, dir) = setup("whale");
-        let mut m = Market::new(c);
+        let mut m = Market::new(c, &test_recipes());
         let t0 = 1_800_000_000_000i64;
         e.now = t0;
         e.adjust("test_funds", me.uuid, 50_000_000, "").unwrap();
@@ -1765,7 +1846,7 @@ mod tests {
         let t0 = 1_800_000_000_000i64;
         for id in ids {
             let (mut e, _, me, dir) = setup(&format!("farm-{id}"));
-            let mut m = Market::new(c.clone());
+            let mut m = Market::new(c.clone(), &test_recipes());
             let base = m.base(&id).sell;
             // Room for what a minute's band keeps.
             let mut b = bag(&[(id.as_str(), 10_000)], u32::MAX);
@@ -1822,7 +1903,7 @@ mod tests {
             for start in ["fresh", "floor", "top"] {
                 for n in [1u32, 7, 64, 640, 64 * 36] {
                     let (mut e, _, me, dir) = setup("loop");
-                    let mut m = Market::new(c.clone());
+                    let mut m = Market::new(c.clone(), &test_recipes());
                     let mut now = t0;
                     m.tick(now);
                     // Others push the price to a bound, a minute at a time.
@@ -1887,7 +1968,7 @@ mod tests {
         }))
         .unwrap();
         let (mut e, _, me, dir) = setup("dyn");
-        let (mut m, problems) = Market::open(&dir, c);
+        let (mut m, problems) = Market::open(&dir, c, &test_recipes());
         assert!(problems.is_empty(), "{problems:?}");
         let t0 = 1_800_000_000_000i64;
         e.now = t0;
@@ -1913,7 +1994,7 @@ mod tests {
             uuid_string(me.uuid): [["minecraft:iron_ingot", t0, 10]]
         });
         write_json(&dir.join("market_prices.json"), &old_book).unwrap();
-        let (mut m, problems) = Market::open(&dir, m.config.clone());
+        let (mut m, problems) = Market::open(&dir, m.config.clone(), &test_recipes());
         assert!(problems.is_empty(), "{problems:?}");
         let out = m.sell(&mut e, &me, &mut b, &["iron_ingot"]);
         assert_eq!(
@@ -1941,7 +2022,7 @@ mod tests {
                 sell: 100,
             },
         );
-        let (m, log) = Market::open(&dir, c.clone());
+        let (m, log) = Market::open(&dir, c.clone(), &test_recipes());
         let t = &m.book.items["minecraft:diamond"];
         // Now quoted in the one price, 200: 1.1 times it, no cliff.
         assert!((t.minutes[0].price - 220.0).abs() < 1e-9, "{:?}", t.minutes);
@@ -1957,7 +2038,7 @@ mod tests {
             serde_json::to_string(&m.book).unwrap(),
         )
         .unwrap();
-        let (m, log) = Market::open(&dir, c);
+        let (m, log) = Market::open(&dir, c, &test_recipes());
         assert!((m.book.items["minecraft:diamond"].minutes[0].price - 220.0).abs() < 1e-9);
         assert!(!log.iter().any(|l| l.contains("history")), "{log:?}");
         std::fs::remove_dir_all(&dir).ok();
@@ -1976,7 +2057,7 @@ mod tests {
         );
         c.items
             .insert("minecraft:melon_slice".into(), Price { buy: 2, sell: 1 });
-        let log = validate(&mut c);
+        let log = validate(&mut c, &test_recipes());
         assert_eq!(
             c.items["minecraft:diamond"],
             Price {
@@ -1994,13 +2075,13 @@ mod tests {
         for (id, p) in &c.items {
             assert!(p.buy == p.sell || p.buy == 0 || p.sell == 0, "{id}");
         }
-        assert!(validate(&mut c).is_empty(), "once");
+        assert!(validate(&mut c, &test_recipes()).is_empty(), "once");
     }
 
     #[test]
     fn the_web_page_gets_prices_moves_and_five_minute_points() {
         let (mut e, _, me, dir) = setup("web");
-        let mut m = Market::new(moving());
+        let mut m = Market::new(moving(), &test_recipes());
         let t0 = 1_800_000_000_000i64;
         e.now = t0;
         e.adjust("test_funds", me.uuid, 10_000_000, "").unwrap();

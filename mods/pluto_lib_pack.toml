@@ -25,17 +25,17 @@ categories = ["library"]
 tags = ["library", "api"]
 
 [[versions]]
-version = "1.0.0"
+version = "1.0.1"
 published = "2026-12-15"
 game = "26.3"
 file = "pluto_lib_pack.hmod"
-sha256 = "2419ebd0e8c4736f10ad28932ae96d461e14f66df7b6535294f6a1cc747e8cab"
+sha256 = "ad86505fe7ad4d2b9f665da36d2d1f9d1204574be42ccc85c350ef51fc14a16c"
 signature = """untrusted comment: signature from minisign secret key
-RUSv9pqujQwaoQqvUghLcv619u5fswet6NtZJUGzxG8tMODMblOB1ZZQx2yOTz3mEH8gfcrNecCDmvfXxKELUpqwgNMaBFbYuAg=
-trusted comment: timestamp:1797268957	file:pluto_lib_pack.hmod	hashed
-T+LjUAqqCgSDIw0py7gaqz2arD+NaKgIWX2M7IxFdDy6bNvYjLI3JIhBq1b2GO4PspvdeCetkvy5oTnByHb2CQ==
+RUSv9pqujQwaoVnDrRzef0X7HNNxSvgYF1c8SrwAxqgAyvNfrQ8+XurW9h/fFB65WKuPisLTz1MTDPAx1b6t85JjuDycy3U2VwI=
+trusted comment: timestamp:1797281035	file:pluto_lib_pack.hmod	hashed
+VWYvF64tw707S6jlYjRt0C7DpYoC85lkhcrbD0GlGN72hXpTOa4QFWrjYsstbOkrAmiGXY+f/yXZZWGhgglTAw==
 """
-changelog = "Made for Horizon build 7ec3f5b (game 26.3); requires PlutoLib (pluto_lib) v1.0.0 or later."
+changelog = "Made for Horizon build 7ec3f5b (game 26.3); requires PlutoLib (pluto_lib) v1.0.0 or later. Version 1.0.1: re-issued under a new version number because a published file never changes."
 
 [[versions]]
 version = "1.0.0"

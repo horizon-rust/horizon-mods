@@ -273,53 +273,49 @@ mod tests {
         inner
             .registries
             .resolve_items(
-                [
-                    "minecraft:iron_block",
-                    "minecraft:iron_ingot",
-                    "minecraft:stone_slab",
-                ]
-                .into_iter()
-                .map(|id| Identifier::parse(id).unwrap()),
+                ["test:cube", "test:bar", "test:tile"]
+                    .into_iter()
+                    .map(|id| Identifier::parse(id).unwrap()),
             )
             .unwrap();
 
-        // Shaped: 9 identical iron_ingot cells collapse to one input of count 9.
-        let mut iron_block = mod_api::Recipe::new(
-            "minecraft:iron_block",
+        // Shaped: 6 identical cells collapse to one input of count 6.
+        let mut cube = mod_api::Recipe::new(
+            "test:cube",
             "minecraft:crafting",
             Arc::new(serde_json::json!({})),
         );
-        iron_block.ingredients = (0..9)
-            .map(|_| Ingredient::of(vec!["minecraft:iron_ingot".into()]))
+        cube.ingredients = (0..6)
+            .map(|_| Ingredient::of(vec!["test:bar".into()]))
             .collect();
-        iron_block.results = vec![stack(&inner, "minecraft:iron_block", 1)];
+        cube.results = vec![stack(&inner, "test:cube", 2)];
 
         // Duplicate cooking recipes (smelting + blasting) collapse to one row.
         let mut smelt = mod_api::Recipe::new(
-            "minecraft:iron_from_smelting",
+            "test:bar_smelt",
             "minecraft:smelting",
             Arc::new(serde_json::json!({})),
         );
-        smelt.ingredients = vec![Ingredient::of(vec!["minecraft:raw_iron".into()])];
-        smelt.results = vec![stack(&inner, "minecraft:iron_ingot", 1)];
+        smelt.ingredients = vec![Ingredient::of(vec!["test:ore".into()])];
+        smelt.results = vec![stack(&inner, "test:bar", 3)];
 
         let mut blast = mod_api::Recipe::new(
-            "minecraft:iron_from_blasting",
+            "test:bar_blast",
             "minecraft:blasting",
             Arc::new(serde_json::json!({})),
         );
-        blast.ingredients = vec![Ingredient::of(vec!["minecraft:raw_iron".into()])];
-        blast.results = vec![stack(&inner, "minecraft:iron_ingot", 1)];
+        blast.ingredients = vec![Ingredient::of(vec!["test:ore".into()])];
+        blast.results = vec![stack(&inner, "test:bar", 3)];
 
         // Stonecutting rule.
         let mut cut = mod_api::Recipe::new(
-            "minecraft:stone_slab_from_stone_stonecutting",
+            "test:tile_cut",
             "minecraft:stonecutting",
             Arc::new(serde_json::json!({})),
         );
         cut.rule = Some(RecipeRule::Stonecutting {
-            input: Ingredient::of(vec!["minecraft:stone".into()]),
-            result: stack(&inner, "minecraft:stone_slab", 2),
+            input: Ingredient::of(vec!["test:slab_rock".into()]),
+            result: stack(&inner, "test:tile", 5),
         });
 
         // SmithingTransform with optional template omitted.
@@ -330,37 +326,37 @@ mod tests {
         );
         smith.rule = Some(RecipeRule::SmithingTransform {
             template: None,
-            base: Ingredient::of(vec!["minecraft:diamond_sword".into()]),
-            addition: Some(Ingredient::of(vec!["minecraft:netherite_ingot".into()])),
-            result: RecipeTemplate::new(Some("minecraft:netherite_sword".into()), 1, None),
+            base: Ingredient::of(vec!["test:base_blade".into()]),
+            addition: Some(Ingredient::of(vec!["test:catalyst".into()])),
+            result: RecipeTemplate::new(Some("test:alloy_blade".into()), 2, None),
         });
 
         // DecoratedPot: 4 identical sides collapse to one input of count 4.
-        let mut pot = mod_api::Recipe::new(
-            "minecraft:decorated_pot",
+        let mut urn = mod_api::Recipe::new(
+            "test:urn",
             "minecraft:crafting",
             Arc::new(serde_json::json!({})),
         );
-        let side = Ingredient::of(vec!["minecraft:brick".into()]);
-        pot.rule = Some(RecipeRule::DecoratedPot {
+        let side = Ingredient::of(vec!["test:shard".into()]);
+        urn.rule = Some(RecipeRule::DecoratedPot {
             back: side.clone(),
             left: side.clone(),
             right: side.clone(),
             front: side,
-            result: RecipeTemplate::new(Some("minecraft:decorated_pot".into()), 1, None),
+            result: RecipeTemplate::new(Some("test:urn".into()), 1, None),
         });
 
-        // FireworkRocket: cheapest is 1 paper + 1 gunpowder -> 3 rockets.
-        let mut rocket = mod_api::Recipe::new(
-            "minecraft:firework_rocket",
+        // FireworkRocket: cheapest is 1 shell + 1 fuel (star is optional).
+        let mut flare = mod_api::Recipe::new(
+            "test:flare",
             "minecraft:crafting",
             Arc::new(serde_json::json!({})),
         );
-        rocket.rule = Some(RecipeRule::FireworkRocket {
-            shell: Ingredient::of(vec!["minecraft:paper".into()]),
-            fuel: Ingredient::of(vec!["minecraft:gunpowder".into()]),
-            star: Ingredient::of(vec!["minecraft:firework_star".into()]),
-            result: RecipeTemplate::new(Some("minecraft:firework_rocket".into()), 3, None),
+        flare.rule = Some(RecipeRule::FireworkRocket {
+            shell: Ingredient::of(vec!["test:casing".into()]),
+            fuel: Ingredient::of(vec!["test:charge".into()]),
+            star: Ingredient::of(vec!["test:spark".into()]),
+            result: RecipeTemplate::new(Some("test:flare".into()), 7, None),
         });
 
         // Transmute with add_count emits both min and max endpoints.
@@ -386,20 +382,20 @@ mod tests {
         );
         dye.rule = Some(RecipeRule::Dye {
             target: Ingredient::of(vec!["test:cloth".into()]),
-            dye: Ingredient::of(vec!["minecraft:red_dye".into()]),
-            result: RecipeTemplate::new(Some("test:red_cloth".into()), 1, None),
+            dye: Ingredient::of(vec!["test:pigment".into()]),
+            result: RecipeTemplate::new(Some("test:dyed_cloth".into()), 2, None),
         });
 
         // Imbue rule: 8 material + 1 source.
         let mut imbue = mod_api::Recipe::new(
-            "minecraft:tipped_arrow",
+            "test:coated_bolt",
             "minecraft:crafting",
             Arc::new(serde_json::json!({})),
         );
         imbue.rule = Some(RecipeRule::Imbue {
-            source: Ingredient::of(vec!["minecraft:lingering_potion".into()]),
-            material: Ingredient::of(vec!["minecraft:arrow".into()]),
-            result: RecipeTemplate::new(Some("minecraft:tipped_arrow".into()), 8, None),
+            source: Ingredient::of(vec!["test:elixir".into()]),
+            material: Ingredient::of(vec!["test:bolt".into()]),
+            result: RecipeTemplate::new(Some("test:coated_bolt".into()), 5, None),
         });
 
         // Difference shape whose `order` filtered to empty must be skipped
@@ -409,21 +405,21 @@ mod tests {
             "minecraft:crafting",
             Arc::new(serde_json::json!({})),
         );
-        let mut excluded = Ingredient::of(vec!["minecraft:stone".into()]);
+        let mut excluded = Ingredient::of(vec!["test:slab_rock".into()]);
         excluded.order.clear();
         excluded.children = Some((
             Shape::Difference,
             vec![
-                Ingredient::of(vec!["minecraft:stone".into()]),
-                Ingredient::of(vec!["minecraft:stone".into()]),
+                Ingredient::of(vec!["test:slab_rock".into()]),
+                Ingredient::of(vec!["test:slab_rock".into()]),
             ],
         ));
         empty_diff.ingredients = vec![excluded];
-        empty_diff.results = vec![stack(&inner, "minecraft:stone_slab", 2)];
+        empty_diff.results = vec![stack(&inner, "test:tile", 5)];
 
         // Skipped rule: RepairItem.
         let mut repair = mod_api::Recipe::new(
-            "minecraft:repair_item",
+            "test:repair_item",
             "minecraft:crafting",
             Arc::new(serde_json::json!({})),
         );
@@ -432,9 +428,7 @@ mod tests {
         let mut by_type = BTreeMap::new();
         by_type.insert(
             "minecraft:crafting".to_owned(),
-            Arc::from([
-                iron_block, pot, rocket, transmute, dye, imbue, empty_diff, repair,
-            ]),
+            Arc::from([cube, urn, flare, transmute, dye, imbue, empty_diff, repair]),
         );
         by_type.insert("minecraft:smelting".to_owned(), Arc::from([smelt]));
         by_type.insert("minecraft:blasting".to_owned(), Arc::from([blast]));
@@ -447,43 +441,44 @@ mod tests {
         assert_eq!(host_count, 11);
 
         assert!(recipes.contains(&Recipe {
-            result: "minecraft:iron_block".into(),
-            count: 1,
-            inputs: vec![(vec!["minecraft:iron_ingot".into()], 9)],
+            result: "test:cube".into(),
+            count: 2,
+            inputs: vec![(vec!["test:bar".into()], 6)],
         }));
         // Smelting + blasting merged to one unique conversion.
         assert_eq!(
             recipes
                 .iter()
-                .filter(|r| r.result == "minecraft:iron_ingot"
-                    && r.inputs == vec![(vec!["minecraft:raw_iron".into()], 1)])
+                .filter(|r| r.result == "test:bar"
+                    && r.count == 3
+                    && r.inputs == vec![(vec!["test:ore".into()], 1)])
                 .count(),
             1
         );
         assert!(recipes.contains(&Recipe {
-            result: "minecraft:stone_slab".into(),
-            count: 2,
-            inputs: vec![(vec!["minecraft:stone".into()], 1)],
+            result: "test:tile".into(),
+            count: 5,
+            inputs: vec![(vec!["test:slab_rock".into()], 1)],
         }));
         assert!(recipes.contains(&Recipe {
-            result: "minecraft:netherite_sword".into(),
-            count: 1,
+            result: "test:alloy_blade".into(),
+            count: 2,
             inputs: vec![
-                (vec!["minecraft:diamond_sword".into()], 1),
-                (vec!["minecraft:netherite_ingot".into()], 1),
+                (vec!["test:base_blade".into()], 1),
+                (vec!["test:catalyst".into()], 1),
             ],
         }));
         assert!(recipes.contains(&Recipe {
-            result: "minecraft:decorated_pot".into(),
+            result: "test:urn".into(),
             count: 1,
-            inputs: vec![(vec!["minecraft:brick".into()], 4)],
+            inputs: vec![(vec!["test:shard".into()], 4)],
         }));
         assert!(recipes.contains(&Recipe {
-            result: "minecraft:firework_rocket".into(),
-            count: 3,
+            result: "test:flare".into(),
+            count: 7,
             inputs: vec![
-                (vec!["minecraft:gunpowder".into()], 1),
-                (vec!["minecraft:paper".into()], 1),
+                (vec!["test:casing".into()], 1),
+                (vec!["test:charge".into()], 1),
             ],
         }));
         assert!(recipes.contains(&Recipe {
@@ -497,26 +492,24 @@ mod tests {
             inputs: vec![(vec!["test:a".into()], 1), (vec!["test:b".into()], 4)],
         }));
         assert!(recipes.contains(&Recipe {
-            result: "test:red_cloth".into(),
-            count: 1,
+            result: "test:dyed_cloth".into(),
+            count: 2,
             inputs: vec![
-                (vec!["minecraft:red_dye".into()], 1),
                 (vec!["test:cloth".into()], 1),
+                (vec!["test:pigment".into()], 1),
             ],
         }));
         assert!(recipes.contains(&Recipe {
-            result: "minecraft:tipped_arrow".into(),
-            count: 8,
+            result: "test:coated_bolt".into(),
+            count: 5,
             inputs: vec![
-                (vec!["minecraft:arrow".into()], 8),
-                (vec!["minecraft:lingering_potion".into()], 1),
+                (vec!["test:bolt".into()], 8),
+                (vec!["test:elixir".into()], 1),
             ],
         }));
         // Container-emptying conversions are appended.
-        assert!(recipes.contains(&Recipe {
-            result: "minecraft:bucket".into(),
-            count: 1,
-            inputs: vec![(vec!["minecraft:milk_bucket".into()], 1)],
-        }));
+        for emptying_row in smp_recipes::emptying() {
+            assert!(recipes.contains(&emptying_row), "{emptying_row:?}");
+        }
     }
 }

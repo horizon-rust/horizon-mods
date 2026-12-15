@@ -308,8 +308,13 @@ mod tests {
     fn prices(list: &[(&str, i64, i64)]) -> BTreeMap<String, Price> {
         list.iter()
             .map(|(id, buy, sell)| {
+                let full = if id.contains(':') {
+                    (*id).to_owned()
+                } else {
+                    format!("test:{id}")
+                };
                 (
-                    format!("minecraft:{id}"),
+                    full,
                     Price {
                         buy: *buy,
                         sell: *sell,
@@ -320,91 +325,89 @@ mod tests {
     }
 
     fn recipe(result: &str, count: u32, inputs: &[(&[&str], u32)]) -> Recipe {
+        let qualify = |id: &str| {
+            if id.contains(':') {
+                id.to_owned()
+            } else {
+                format!("test:{id}")
+            }
+        };
         Recipe {
-            result: format!("minecraft:{result}"),
+            result: qualify(result),
             count,
             inputs: normalize_inputs(
                 inputs
                     .iter()
-                    .map(|(choices, n)| {
-                        (
-                            choices.iter().map(|c| format!("minecraft:{c}")).collect(),
-                            *n,
-                        )
-                    })
+                    .map(|(choices, n)| (choices.iter().map(|c| qualify(c)).collect(), *n))
                     .collect(),
             )
             .unwrap(),
         }
     }
 
-    /// Small synthetic recipe fixture covering compression, single-material
-    /// crafts, multi-ingredient crafts, container remainders, and unpriced
-    /// intermediates (no game-data table).
+    /// Purely synthetic recipe fixture with invented `test:*` IDs and invented
+    /// quantities covering compression, decompression, single-material crafts,
+    /// multi-ingredient crafts, choice inputs, container remainders, and
+    /// unpriced intermediates.
     fn sample_recipes() -> Vec<Recipe> {
         finalize(vec![
-            recipe("iron_block", 1, &[(&["iron_ingot"], 9)]),
-            recipe("iron_ingot", 9, &[(&["iron_block"], 1)]),
-            recipe("gold_block", 1, &[(&["gold_ingot"], 9)]),
-            recipe("gold_ingot", 9, &[(&["gold_block"], 1)]),
-            recipe("minecart", 1, &[(&["iron_ingot"], 5)]),
-            recipe("cauldron", 1, &[(&["iron_ingot"], 7)]),
-            recipe("bucket", 1, &[(&["iron_ingot"], 3)]),
-            recipe("copper_trapdoor", 2, &[(&["copper_ingot"], 6)]),
-            recipe("diamond_pickaxe", 1, &[(&["diamond"], 3), (&["stick"], 2)]),
-            recipe("bread", 1, &[(&["wheat"], 3)]),
-            recipe("cookie", 8, &[(&["wheat"], 2), (&["cocoa_beans"], 1)]),
+            recipe("cube_a", 1, &[(&["bar_a"], 7)]),
+            recipe("bar_a", 7, &[(&["cube_a"], 1)]),
+            recipe("cube_b", 1, &[(&["bar_b"], 5)]),
+            recipe("bar_b", 5, &[(&["cube_b"], 1)]),
+            recipe("cart", 1, &[(&["bar_a"], 4)]),
+            recipe("vat", 1, &[(&["bar_a"], 6)]),
+            recipe("grate", 3, &[(&["bar_c"], 5)]),
+            recipe("pick", 1, &[(&["gem"], 2), (&["rod"], 3)]),
+            recipe("loaf", 1, &[(&["grain"], 4)]),
+            recipe("biscuit", 6, &[(&["grain"], 3), (&["bean"], 2)]),
             recipe(
-                "cake",
+                "pudding",
                 1,
-                &[
-                    (&["milk_bucket"], 3),
-                    (&["sugar"], 2),
-                    (&["egg"], 1),
-                    (&["wheat"], 3),
-                ],
+                &[(&["minecraft:milk_bucket"], 2), (&["spice"], 5)],
             ),
-            recipe("oak_planks", 4, &[(&["oak_log"], 1)]),
-            recipe("stick", 4, &[(&["oak_planks"], 2)]),
-            recipe("dried_kelp", 9, &[(&["dried_kelp_block"], 1)]),
-            recipe("dried_kelp_block", 1, &[(&["dried_kelp"], 9)]),
-            recipe("bricks", 1, &[(&["brick"], 4)]),
-            recipe("brick_slab", 6, &[(&["bricks"], 3)]),
+            recipe("board", 5, &[(&["timber_a", "timber_b"], 1)]),
+            recipe("rod", 6, &[(&["board"], 3)]),
+            recipe("bundle", 1, &[(&["leaf"], 8)]),
+            recipe("leaf", 8, &[(&["bundle"], 1)]),
+            recipe("masonry", 1, &[(&["clay_tile"], 5)]),
+            recipe("half_tile", 4, &[(&["masonry"], 2)]),
         ])
     }
 
     #[test]
     fn a_block_sold_dearer_than_its_ingots_is_a_loop() {
         let graph = sample_recipes();
-        // 9 ingots at 30 make a block the market would buy for 300.
-        let p = prices(&[("iron_ingot", 30, 8), ("iron_block", 0, 300)]);
+        // 7 bar_a at 30 make a cube_a the market would buy for 250.
+        let p = prices(&[("bar_a", 30, 8), ("cube_a", 0, 250)]);
         let found = loops(&p, &graph);
         assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].item, "minecraft:iron_block");
-        assert!((found[0].cost - 270.0).abs() < 1e-9);
-        // The other way: a cheap block uncrafted into ingots the market buys.
-        let p = prices(&[("iron_ingot", 30, 8), ("iron_block", 60, 0)]);
+        assert_eq!(found[0].item, "test:cube_a");
+        assert!((found[0].cost - 210.0).abs() < 1e-9);
+        // The other way: a cheap cube_a uncrafted into bar_a the market buys.
+        let p = prices(&[("bar_a", 30, 8), ("cube_a", 49, 0)]);
         let found = loops(&p, &graph);
-        assert_eq!(found[0].item, "minecraft:iron_ingot", "{found:?}");
+        assert_eq!(found[0].item, "test:bar_a", "{found:?}");
     }
 
     #[test]
-    fn bread_from_cheap_wheat_and_planks_from_cheap_logs_are_loops() {
+    fn multi_step_and_choice_chains_are_detected_as_loops() {
         let graph = sample_recipes();
-        let p = prices(&[("wheat", 1, 0), ("bread", 5, 4)]);
-        assert_eq!(loops(&p, &graph)[0].item, "minecraft:bread");
-        let p = prices(&[("oak_log", 4, 1), ("oak_planks", 0, 2)]);
-        assert_eq!(loops(&p, &graph)[0].item, "minecraft:oak_planks");
-        // Through two recipes: logs → planks → sticks.
-        let p = prices(&[("oak_log", 4, 1), ("stick", 0, 1)]);
-        assert_eq!(loops(&p, &graph)[0].item, "minecraft:stick");
+        // 4 grain at 1 -> 1 loaf bought for 5.
+        let p = prices(&[("grain", 1, 0), ("loaf", 6, 5)]);
+        assert_eq!(loops(&p, &graph)[0].item, "test:loaf");
+        // Choice input (timber_a | timber_b): 1 timber at 5 -> 5 boards (cost 1 each), sold for 2.
+        let p = prices(&[("timber_b", 5, 1), ("board", 0, 2)]);
+        assert_eq!(loops(&p, &graph)[0].item, "test:board");
+        // Through two recipes: 1 timber (cost 5) -> 5 boards (1 each) -> 3 boards make 6 rods (0.5 each).
+        let p = prices(&[("timber_a", 5, 1), ("rod", 0, 1)]);
+        assert_eq!(loops(&p, &graph)[0].item, "test:rod");
     }
 
     #[test]
     fn the_default_prices_have_no_loop() {
-        let graph = sample_recipes();
         let config = Config::default();
-        assert_eq!(loops(&config.items, &graph), []);
+        assert_eq!(loops(&config.items, &emptying()), []);
         // One price an item (spread 0), or one side closed.
         for (id, p) in &config.items {
             assert!(
@@ -417,53 +420,48 @@ mod tests {
     }
 
     #[test]
-    fn the_live_loops_are_found_and_closed() {
+    fn crafting_and_uncrafting_loops_are_found_and_closed() {
         let graph = sample_recipes();
-        // Prices under which players buy ingredients, craft, and sell the
-        // result for more: five iron ingots (45) into a minecart bought for
-        // 75, and its kin.
+        // Single-material crafts, multi-ingredient crafts, remainder-bearing
+        // recipes, and uncrafting loops must all be flagged and closed.
         let p = prices(&[
-            ("iron_ingot", 9, 9),
-            ("minecart", 75, 75),
-            ("cauldron", 105, 105),
-            ("bucket", 45, 45),
-            ("wheat", 1, 1),
-            ("cocoa_beans", 4, 4),
-            ("cookie", 2, 2),
-            ("milk_bucket", 11, 11),
-            ("sugar", 2, 2),
-            ("egg", 2, 2),
-            ("cake", 94, 94),
-            ("dried_kelp_block", 18, 18),
-            ("dried_kelp", 4, 4),
+            ("bar_a", 9, 9),
+            ("cart", 50, 50),
+            ("vat", 70, 70),
+            ("grain", 2, 2),
+            ("bean", 3, 3),
+            ("biscuit", 3, 3),
+            ("minecraft:bucket", 40, 40),
+            ("minecraft:milk_bucket", 12, 12),
+            ("spice", 4, 4),
+            ("pudding", 60, 60),
+            ("bundle", 16, 16),
+            ("leaf", 4, 4),
         ]);
         let all = loops(&p, &graph);
         let found: Vec<&str> = all.iter().map(|l| l.item.as_str()).collect();
         for item in [
-            "minecraft:minecart",
-            "minecraft:cauldron",
+            "test:cart",
+            "test:vat",
+            "test:biscuit",
             "minecraft:bucket",
-            "minecraft:cookie",
-            "minecraft:cake",
-            "minecraft:dried_kelp",
+            "test:pudding",
+            "test:leaf",
         ] {
             assert!(found.contains(&item), "{item} not flagged: {found:?}");
         }
-        // `validate` closes their sell sides: the market refuses to buy
-        // them until their prices are fixed (cake's buckets alone made
-        // the cycle pay, but with cake and bucket both closed it cannot).
         let mut config = Config {
             items: p,
             ..Config::default()
         };
         super::super::smp_market::validate(&mut config, &graph);
         for item in [
-            "minecraft:minecart",
-            "minecraft:cauldron",
+            "test:cart",
+            "test:vat",
+            "test:biscuit",
             "minecraft:bucket",
-            "minecraft:cookie",
-            "minecraft:cake",
-            "minecraft:dried_kelp",
+            "test:pudding",
+            "test:leaf",
         ] {
             assert_eq!(
                 config.items.get(item).map_or(0, |price| price.sell),
@@ -476,24 +474,22 @@ mod tests {
     #[test]
     fn a_recipe_that_hands_back_its_container_is_not_free_money() {
         let graph = sample_recipes();
-        // Bucket at exactly its 3-ingot cost (27), milk_bucket cheap (11),
-        // cake at exactly its ingredient sum (42): no plain recipe loop —
-        // but drinking the milk sells the empty bucket for 27, and a cake
-        // hands back three buckets, so both sell sides must close.
+        // Container (bucket) priced at 40, filled form (milk_bucket) at 12,
+        // pudding priced at its plain ingredient sum (2*12 + 5*4 = 44):
+        // without remainder netting pudding looks break-even, but emptying
+        // returns buckets worth 40 and pudding returns two buckets, so both
+        // sell sides must close.
         let mut config = Config {
             items: prices(&[
-                ("iron_ingot", 9, 9),
-                ("bucket", 27, 27),
-                ("milk_bucket", 11, 11),
-                ("sugar", 2, 2),
-                ("egg", 2, 2),
-                ("wheat", 1, 1),
-                ("cake", 42, 42),
+                ("minecraft:bucket", 40, 40),
+                ("minecraft:milk_bucket", 12, 12),
+                ("spice", 4, 4),
+                ("pudding", 44, 44),
             ]),
             ..Config::default()
         };
         super::super::smp_market::validate(&mut config, &graph);
-        for item in ["minecraft:bucket", "minecraft:cake"] {
+        for item in ["minecraft:bucket", "test:pudding"] {
             assert_eq!(
                 config.items.get(item).map_or(0, |price| price.sell),
                 0,
@@ -504,18 +500,16 @@ mod tests {
 
     #[test]
     fn emptying_a_container_does_not_charge_its_leftover_twice() {
-        let graph = sample_recipes();
-        // Bucket at exactly its iron cost (27) with milk dearer (30):
-        // emptying a milk bucket costs 30, not 30 minus the 27 the
-        // bucket itself resells for, so the bucket stays sellable
-        // (likewise glass_bottle under honey_bottle).
+        let graph = emptying();
+        // Empty container priced below its filled form: emptying costs the
+        // filled price, not filled minus empty, so legitimate containers stay
+        // sellable.
         let mut config = Config {
             items: prices(&[
-                ("iron_ingot", 9, 9),
-                ("bucket", 27, 27),
-                ("milk_bucket", 30, 30),
-                ("glass_bottle", 3, 3),
-                ("honey_bottle", 5, 5),
+                ("minecraft:bucket", 27, 27),
+                ("minecraft:milk_bucket", 30, 30),
+                ("minecraft:glass_bottle", 3, 3),
+                ("minecraft:honey_bottle", 5, 5),
             ]),
             ..Config::default()
         };
@@ -582,19 +576,18 @@ mod tests {
     }
 
     #[test]
-    fn single_ingredient_conversions_share_a_factor_but_pickaxes_do_not() {
+    fn single_ingredient_conversions_share_a_factor_but_multi_ingredient_crafts_do_not() {
         let graph = sample_recipes();
-        // A minecart and a copper trapdoor are each made of one kind of
-        // ingredient, so their factors move with that ingredient's: a
-        // dumped copper ingot cannot be crafted into a full-price
-        // trapdoor. A pickaxe (ingots and sticks) does not link them.
+        // Single-ingredient conversions (`cart` from `bar_a`, `grate` from
+        // `bar_c`) share a moving factor; multi-ingredient `pick` (`gem` +
+        // `rod`) does not link its inputs or output.
         let p = prices(&[
-            ("copper_ingot", 3, 3),
-            ("copper_trapdoor", 12, 12),
-            ("iron_ingot", 9, 9),
-            ("minecart", 75, 75),
-            ("diamond", 200, 200),
-            ("diamond_pickaxe", 300, 300),
+            ("bar_c", 3, 3),
+            ("grate", 12, 12),
+            ("bar_a", 9, 9),
+            ("cart", 50, 50),
+            ("gem", 200, 200),
+            ("pick", 300, 300),
         ]);
         let groups = super::super::smp_market::families(&p, &graph);
         let kin = |a: &str, b: &str| {
@@ -602,37 +595,25 @@ mod tests {
                 .iter()
                 .any(|g| g.iter().any(|x| x == a) && g.iter().any(|x| x == b))
         };
-        assert!(
-            kin("minecraft:copper_ingot", "minecraft:copper_trapdoor"),
-            "{groups:?}"
-        );
-        assert!(
-            kin("minecraft:iron_ingot", "minecraft:minecart"),
-            "{groups:?}"
-        );
-        assert!(
-            !kin("minecraft:iron_ingot", "minecraft:diamond"),
-            "{groups:?}"
-        );
-        assert!(
-            !kin("minecraft:diamond", "minecraft:diamond_pickaxe"),
-            "{groups:?}"
-        );
+        assert!(kin("test:bar_c", "test:grate"), "{groups:?}");
+        assert!(kin("test:bar_a", "test:cart"), "{groups:?}");
+        assert!(!kin("test:bar_a", "test:gem"), "{groups:?}");
+        assert!(!kin("test:gem", "test:pick"), "{groups:?}");
     }
 
     #[test]
     fn priced_items_linked_through_unpriced_intermediate_share_a_factor() {
         let graph = sample_recipes();
-        // `brick` (2) and `brick_slab` (4) are priced, while `bricks` is NOT
-        // in the price list. Single-input connectivity must still union through
-        // `bricks` and return only the priced members.
-        let p = prices(&[("brick", 2, 2), ("brick_slab", 4, 4), ("diamond", 200, 200)]);
+        // `clay_tile` and `half_tile` are priced, while `masonry` is NOT in
+        // the price list. Single-input connectivity must still union through
+        // `masonry` and return only the priced members.
+        let p = prices(&[("clay_tile", 2, 2), ("half_tile", 4, 4), ("gem", 200, 200)]);
         let groups = super::super::smp_market::families(&p, &graph);
         assert_eq!(
             groups,
             vec![vec![
-                "minecraft:brick".to_owned(),
-                "minecraft:brick_slab".to_owned()
+                "test:clay_tile".to_owned(),
+                "test:half_tile".to_owned()
             ]],
             "{groups:?}"
         );
@@ -642,80 +623,74 @@ mod tests {
     fn apply_recipes_on_reload_closes_new_loops_and_links_families() {
         let mut config = Config {
             items: prices(&[
-                ("brick", 2, 2),
-                ("brick_slab", 4, 4),
-                ("iron_ingot", 9, 9),
-                ("minecart", 75, 75),
+                ("clay_tile", 2, 2),
+                ("half_tile", 4, 4),
+                ("bar_a", 9, 9),
+                ("cart", 50, 50),
             ]),
             ..Config::default()
         };
-        // Opened before a datapack adds a recipe.
+        // Opened before a datapack adds recipes.
         super::super::smp_market::validate(&mut config, &[]);
         let mut market = Market::new(config, &[]);
         market.book.items.insert(
-            "minecraft:brick".into(),
+            "test:clay_tile".into(),
             super::super::smp_market_prices::Track {
                 factor: 0.4,
                 ..Default::default()
             },
         );
-        assert_eq!(market.book.factor("minecraft:brick_slab"), 1.0);
+        assert_eq!(market.book.factor("test:half_tile"), 1.0);
 
-        // Reload introduces the recipes: minecart's sell side closes and
-        // brick_slab links to brick at the lower factor (never raising brick).
+        // Reload introduces the recipes: cart's sell side closes and
+        // half_tile links to clay_tile at the lower factor (never raising clay_tile).
         let graph = sample_recipes();
         let problems = market.apply_recipes(&graph);
         assert!(
             problems
                 .iter()
-                .any(|l| l.contains("minecraft:minecart") && l.contains("won't buy it")),
+                .any(|l| l.contains("test:cart") && l.contains("won't buy it")),
             "{problems:?}"
         );
-        assert_eq!(market.config.items["minecraft:minecart"].sell, 0);
-        assert_eq!(market.book.factor("minecraft:brick"), 0.4);
-        assert_eq!(market.book.factor("minecraft:brick_slab"), 0.4);
+        assert_eq!(market.config.items["test:cart"].sell, 0);
+        assert_eq!(market.book.factor("test:clay_tile"), 0.4);
+        assert_eq!(market.book.factor("test:half_tile"), 0.4);
     }
 
     #[test]
     fn recipe_files_read_as_recipes() {
         let tags = resolve_tags(
             &[
-                (
-                    "minecraft:planks",
-                    vec!["minecraft:oak_planks", "#minecraft:x"],
-                ),
-                ("minecraft:x", vec![]),
-                (
-                    "minecraft:oak_logs",
-                    vec!["minecraft:oak_log", "minecraft:oak_wood"],
-                ),
+                ("test:boards", vec!["test:board_a", "#test:x"]),
+                ("test:x", vec![]),
+                ("test:timbers", vec!["test:timber_a", "test:timber_b"]),
             ]
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v.into_iter().map(str::to_owned).collect()))
             .collect(),
         );
         let shaped: serde_json::Value = serde_json::from_str(
-            r##"{"type":"minecraft:crafting_shaped","key":{"#":"minecraft:iron_ingot","S":"#minecraft:planks"},
-            "pattern":["# #","#S#"," # "],"result":{"id":"minecraft:bucket"}}"##,
+            r##"{"type":"minecraft:crafting_shaped","key":{"#":"test:bar","S":"#test:boards"},
+            "pattern":["# #","#S#"," # "],"result":{"id":"test:vessel"}}"##,
         )
         .unwrap();
         let r = parse(&shaped, &tags).unwrap();
-        assert_eq!(r.result, "minecraft:bucket");
+        assert_eq!(r.result, "test:vessel");
         assert_eq!(
             r.inputs,
             [
-                (vec!["minecraft:iron_ingot".to_owned()], 5),
-                (vec!["minecraft:oak_planks".to_owned()], 1)
+                (vec!["test:bar".to_owned()], 5),
+                (vec!["test:board_a".to_owned()], 1)
             ]
         );
         let shapeless: serde_json::Value = serde_json::from_str(
-            r##"{"type":"minecraft:crafting_shapeless","ingredients":["#minecraft:oak_logs"],"result":{"count":4,"id":"minecraft:oak_planks"}}"##,
+            r##"{"type":"minecraft:crafting_shapeless","ingredients":["#test:timbers"],"result":{"count":5,"id":"test:board_a"}}"##,
         )
         .unwrap();
         let r = parse(&shapeless, &tags).unwrap();
-        assert_eq!((r.count, r.inputs[0].0.len()), (4, 2));
+        assert_eq!((r.count, r.inputs[0].0.len()), (5, 2));
         let smelt: serde_json::Value = serde_json::from_str(
-            r#"{"type":"minecraft:smelting","ingredient":["minecraft:a","minecraft:b"],"result":{"id":"minecraft:c"}}"#,
+            r#"{"type":"minecraft:smelting","ingredient":["test:a","test:b"],"result":{"id":"test:c"}}"#,
         )
         .unwrap();
         assert_eq!(parse(&smelt, &tags).unwrap().inputs[0].0.len(), 2);
@@ -740,7 +715,12 @@ mod tests {
     /// while what makes it is bought at the bottom, unless they share one
     /// price (a family), must not loop; and the checker must find the
     /// loops that are there.
-    fn worst_drift_check(config: &Config, recipes: &[Recipe]) {
+    fn worst_drift_check(
+        config: &Config,
+        recipes: &[Recipe],
+        break_even: (&str, i64),
+        loop_probe: (&str, i64),
+    ) {
         let families = super::super::smp_market::families(&config.items, recipes);
         let (lo, hi) = (config.dynamic.min_factor, config.dynamic.max_factor);
         let worst = |items: &BTreeMap<String, Price>, families: &[Vec<String>]| {
@@ -777,10 +757,16 @@ mod tests {
             [],
             "loops once prices move"
         );
-        // A gold block sold for its 9 ingots: no loop while they share one
-        // price; one once the ingots drift down and the block up.
+        // A compressed item sold for exactly its input cost: no loop while they
+        // share one family; a loop once the input drifts down and the output up.
         let mut blocks = config.items.clone();
-        blocks.insert("minecraft:gold_block".into(), Price { buy: 0, sell: 180 });
+        blocks.insert(
+            break_even.0.to_owned(),
+            Price {
+                buy: 0,
+                sell: break_even.1,
+            },
+        );
         assert_eq!(
             worst(
                 &blocks,
@@ -788,20 +774,42 @@ mod tests {
             ),
             []
         );
-        assert_eq!(worst(&blocks, &[])[0].0, "minecraft:gold_block");
+        assert_eq!(worst(&blocks, &[])[0].0, break_even.0);
         // The checker does find a loop through the recipes.
         let mut cheap = config.items.clone();
-        cheap.insert("minecraft:iron_block".into(), Price { buy: 0, sell: 300 });
-        assert_eq!(loops(&cheap, recipes)[0].item, "minecraft:iron_block");
+        cheap.insert(
+            loop_probe.0.to_owned(),
+            Price {
+                buy: 0,
+                sell: loop_probe.1,
+            },
+        );
+        assert_eq!(loops(&cheap, recipes)[0].item, loop_probe.0);
     }
 
     #[test]
     fn worst_drift_is_guarded_on_synthetic_and_optional_local_data() {
         // Always check the drift invariant on the synthetic fixture in CI.
         let synthetic = sample_recipes();
-        let config = Config::default();
-        assert_eq!(loops(&config.items, &synthetic), []);
-        worst_drift_check(&config, &synthetic);
+        let synthetic_config = Config {
+            items: prices(&[
+                ("bar_a", 15, 15),
+                ("bar_b", 20, 20),
+                ("grain", 2, 2),
+                ("loaf", 9, 0),
+                ("gem", 200, 200),
+                ("timber_a", 5, 5),
+                ("pick", 410, 0),
+            ]),
+            ..Config::default()
+        };
+        assert_eq!(loops(&synthetic_config.items, &synthetic), []);
+        worst_drift_check(
+            &synthetic_config,
+            &synthetic,
+            ("test:cube_b", 100),
+            ("test:cube_a", 200),
+        );
 
         // When the player's own recipe files are available locally, also check
         // the full file-walked graph.
@@ -853,7 +861,31 @@ mod tests {
         }
         let recipes = finalize(recipes);
         assert!(recipes.len() > 1000, "{} recipes", recipes.len());
+        let config = Config::default();
         assert_eq!(loops(&config.items, &recipes), []);
-        worst_drift_check(&config, &recipes);
+        // Find a single-input compression recipe present in the local data
+        // dynamically so the test embeds no game-data constants.
+        let compression = recipes
+            .iter()
+            .find(|r| {
+                r.count == 1
+                    && r.inputs.len() == 1
+                    && r.inputs[0].0.len() == 1
+                    && r.inputs[0].1 > 1
+                    && config
+                        .items
+                        .get(&r.inputs[0].0[0])
+                        .is_some_and(|p| p.buy > 0)
+                    && !config.items.contains_key(&r.result)
+            })
+            .expect("local data has a single-input recipe from a priced item");
+        let unit = config.items[&compression.inputs[0].0[0]].buy;
+        let exact = unit * i64::from(compression.inputs[0].1);
+        worst_drift_check(
+            &config,
+            &recipes,
+            (&compression.result, exact),
+            (&compression.result, exact * 2),
+        );
     }
 }

@@ -1293,28 +1293,29 @@ mod tests {
         setup_with(name, fixed())
     }
 
+    /// Purely synthetic compression/decompression recipes for market tests.
     fn test_recipes() -> Vec<super::super::smp_recipes::Recipe> {
         use super::super::smp_recipes::Recipe;
         vec![
             Recipe {
-                result: "minecraft:iron_block".into(),
+                result: "test:crate_a".into(),
                 count: 1,
-                inputs: vec![(vec!["minecraft:iron_ingot".into()], 9)],
+                inputs: vec![(vec!["test:ingot_a".into()], 7)],
             },
             Recipe {
-                result: "minecraft:iron_ingot".into(),
-                count: 9,
-                inputs: vec![(vec!["minecraft:iron_block".into()], 1)],
+                result: "test:ingot_a".into(),
+                count: 7,
+                inputs: vec![(vec!["test:crate_a".into()], 1)],
             },
             Recipe {
-                result: "minecraft:gold_block".into(),
+                result: "test:crate_b".into(),
                 count: 1,
-                inputs: vec![(vec!["minecraft:gold_ingot".into()], 9)],
+                inputs: vec![(vec!["test:ingot_b".into()], 7)],
             },
             Recipe {
-                result: "minecraft:gold_ingot".into(),
-                count: 9,
-                inputs: vec![(vec!["minecraft:gold_block".into()], 1)],
+                result: "test:ingot_b".into(),
+                count: 7,
+                inputs: vec![(vec!["test:crate_b".into()], 1)],
             },
         ]
     }
@@ -1531,13 +1532,14 @@ mod tests {
     fn prices_that_would_make_money_are_closed() {
         let mut config = fixed();
         let set = |c: &mut Config, id: &str, buy, sell| {
-            c.items
-                .insert(format!("minecraft:{id}"), Price { buy, sell });
+            c.items.insert(id.to_owned(), Price { buy, sell });
         };
-        set(&mut config, "emerald", 20, 20);
-        set(&mut config, "iron_block", 0, 300);
-        set(&mut config, "gold_block", 0, 180);
-        set(&mut config, "rotten_flesh", -5, i64::MAX);
+        set(&mut config, "minecraft:emerald", 20, 20);
+        set(&mut config, "test:ingot_a", 15, 15);
+        set(&mut config, "test:crate_a", 0, 200);
+        set(&mut config, "test:ingot_b", 20, 20);
+        set(&mut config, "test:crate_b", 0, 140);
+        set(&mut config, "minecraft:rotten_flesh", -5, i64::MAX);
         config.items.insert(
             "minecraft:diamond 1\nop me".into(),
             Price { buy: 1, sell: 0 },
@@ -1548,10 +1550,10 @@ mod tests {
             config.items["minecraft:emerald"],
             Price { buy: 20, sell: 20 }
         );
-        // 9 ingots at 15 make a block: sold for 300, a loop; gold's 9 at 20
-        // are 180, sold for 180: no gain.
-        assert!(!config.items.contains_key("minecraft:iron_block"));
-        assert_eq!(config.items["minecraft:gold_block"].sell, 180);
+        // 7 ingot_a at 15 make a crate_a: sold for 200, a loop; 7 ingot_b at 20
+        // are 140, sold for 140: no gain.
+        assert!(!config.items.contains_key("test:crate_a"));
+        assert_eq!(config.items["test:crate_b"].sell, 140);
         assert_eq!(
             config.items["minecraft:rotten_flesh"],
             Price {
@@ -1718,54 +1720,52 @@ mod tests {
     }
 
     #[test]
-    fn a_block_of_nine_is_nine_ingots_on_the_curve_and_crafting_never_pays() {
-        // An op adds iron blocks at nine ingots' price: one family. (No spread: it would
+    fn a_compressed_crate_matches_its_ingots_on_the_curve_and_crafting_never_pays() {
+        // An op adds a compressed crate at seven ingots' price: one family. (No spread: it would
         // widen the gap between the two ways round, which is checked on the curve.)
         let mut c = moving();
         c.dynamic.spread_percent = 0.0;
+        c.items
+            .insert("test:ingot_a".into(), Price { buy: 15, sell: 15 });
         c.items.insert(
-            "minecraft:iron_block".into(),
+            "test:crate_a".into(),
             Price {
-                buy: 135,
-                sell: 135,
+                buy: 105,
+                sell: 105,
             },
         );
         let recipes = test_recipes();
-        assert!(
-            validate(&mut c, &recipes).is_empty() || c.items.contains_key("minecraft:iron_block")
-        );
+        assert!(validate(&mut c, &recipes).is_empty() || c.items.contains_key("test:crate_a"));
         let mut m = Market::new(c, &recipes);
-        assert!(m.family["minecraft:iron_ingot"].contains(&"minecraft:iron_block".to_string()));
+        assert!(m.family["test:ingot_a"].contains(&"test:crate_a".to_string()));
         m.tick(1_800_000_000_000);
         for n in [1u32, 7, 14] {
-            // Buy 9n ingots, craft n blocks, sell them; and the other way.
-            let (paid, done) = m.value("minecraft:iron_ingot", 9 * n, true);
-            assert_eq!(done, 9 * n);
-            m.moved("minecraft:iron_ingot", 9 * n, true);
-            let (got, _) = m.value("minecraft:iron_block", n, false);
-            m.moved("minecraft:iron_block", n, false);
+            // Buy 7n ingots, craft n crates, sell them; and the other way.
+            let (paid, done) = m.value("test:ingot_a", 7 * n, true);
+            assert_eq!(done, 7 * n);
+            m.moved("test:ingot_a", 7 * n, true);
+            let (got, _) = m.value("test:crate_a", n, false);
+            m.moved("test:crate_a", n, false);
             assert!(got <= paid && paid - got <= 2, "{n}: {paid} {got}");
-            let (paid, _) = m.value("minecraft:iron_block", n, true);
-            m.moved("minecraft:iron_block", n, true);
-            let (got, _) = m.value("minecraft:iron_ingot", 9 * n, false);
-            m.moved("minecraft:iron_ingot", 9 * n, false);
+            let (paid, _) = m.value("test:crate_a", n, true);
+            m.moved("test:crate_a", n, true);
+            let (got, _) = m.value("test:ingot_a", 7 * n, false);
+            m.moved("test:ingot_a", 7 * n, false);
             assert!(got <= paid && paid - got <= 2, "{n}: {paid} {got}");
-            assert_eq!(
-                m.book.factor("minecraft:iron_block"),
-                m.book.factor("minecraft:iron_ingot")
-            );
+            assert_eq!(m.book.factor("test:crate_a"), m.book.factor("test:ingot_a"));
         }
-        // A block priced above nine ingots is a loop: no longer bought.
+        // A crate priced above seven ingots is a loop: no longer bought.
         let mut c = moving();
         c.items
-            .insert("minecraft:iron_block".into(), Price { buy: 0, sell: 200 });
+            .insert("test:ingot_a".into(), Price { buy: 15, sell: 15 });
+        c.items
+            .insert("test:crate_a".into(), Price { buy: 0, sell: 200 });
         let log = validate(&mut c, &recipes);
         assert!(
-            log.iter()
-                .any(|l| l.starts_with("minecraft:iron_block: crafted")),
+            log.iter().any(|l| l.starts_with("test:crate_a: crafted")),
             "{log:?}"
         );
-        assert!(!c.items.contains_key("minecraft:iron_block"));
+        assert!(!c.items.contains_key("test:crate_a"));
     }
 
     #[test]

@@ -22,6 +22,10 @@ Horizon Ultimine is a native mining utility inspired by FTB Ultimine.
 - Hold Shift and the activation key, then scroll to change modes.
 - Press F8 to configure the mining limit.
 
+## Multiplayer warning
+
+This mod changes mining behavior. Some servers may prohibit its use, and anti-cheat systems may flag it. Always check the server rules and obtain permission before using this mod in multiplayer. Multiplayer compatibility has not yet been verified.
+
 Independent project inspired by FTB Ultimine.
 """
 authors = ["MibG1"]

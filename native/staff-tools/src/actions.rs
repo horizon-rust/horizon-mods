@@ -487,7 +487,9 @@ pub fn purge(host: &mut dyn ServerHost, actor: &Actor, target: u128, name: &str)
     let outcome = state::with(
         |s| -> Result<(usize, Vec<crate::invrestore::PendingRestore>), String> {
             let own_actions = actor.uuid != Some(target);
-            let mut removed = s.log.purge(target, own_actions)? + s.reports.purge(target)?;
+            let mut removed = s.log.purge(target, own_actions)?
+                + s.reports.purge(target)?
+                + s.whispers.purge(target, name)?;
             if let Ok(last) = &mut s.last {
                 removed += last.purge(target)?;
             }

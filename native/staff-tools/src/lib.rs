@@ -33,6 +33,7 @@ mod state;
 mod store;
 mod text;
 mod vanish;
+mod whispers;
 
 use mod_api::{
     Flow, Hand, Hooks, HostSide, InteractionResult, LevelSide, ServerHost, ServerTickPhase,
@@ -479,11 +480,12 @@ impl Hooks for Mod {
         event: &mut mod_api::PlayerCommandEvent<'_>,
     ) -> Flow {
         let (uuid, name, line) = (event.player, event.name, event.command);
+        let whisper = actions::private_message(line);
         // A private message to a vanished player is answered as if nobody had that name.
         let anyone_vanished =
             state::with(|s| s.vanish.as_ref().is_ok_and(|v| !v.is_empty())) == Some(true);
         if anyone_vanished
-            && let Some((to, _)) = actions::private_message(line)
+            && let Some((to, _)) = whisper
             && let Some(target) = host.players().player_by_name(to).map(|p| p.uuid())
             && target != uuid
             && state::with(|s| s.vanished(target)) == Some(true)
@@ -497,7 +499,7 @@ impl Hooks for Mod {
             if s.frozen(uuid) && !freeze::command_allowed(line, &s.config.freeze.allowed_commands) {
                 return Some(s.messages.text("frozen-command", &[]));
             }
-            if let Some((to, text)) = actions::private_message(line) {
+            if let Some((to, text)) = whisper {
                 let spy = s.messages.text(
                     "spy-format",
                     &[("from", name), ("to", to), ("message", text)],
@@ -517,6 +519,20 @@ impl Hooks for Mod {
                     skip: Some(recipient.clone()),
                     line: spy.clone(),
                 }));
+                if s.config.socialspy.log_whispers {
+                    let now = store::now_ms();
+                    let entry = whispers::Entry {
+                        time: now,
+                        utc: store::utc_iso(now),
+                        from: store::uuid_string(uuid),
+                        from_name: name.to_owned(),
+                        to: recipient,
+                        message: text.to_owned(),
+                    };
+                    if let Err(e) = s.whispers.append(&entry) {
+                        eprintln!("[staff-tools] whispers.log: {e}");
+                    }
+                }
             }
             None
         })
@@ -1513,5 +1529,161 @@ mod tests {
         );
 
         state::set(None);
+    }
+
+    #[test]
+    fn whisper_log_is_off_by_default_and_writes_structured_private_lines_when_enabled() {
+        let _serial = serial();
+        let dir = store::scratch("whisper-hook");
+        let mut host = FakeHost::new();
+
+        // Default config: log_whispers is false and creates no whispers.log file.
+        let default_cfg: config::Config = toml::from_str("").unwrap();
+        assert!(!default_cfg.socialspy.log_whispers);
+        state::set(Some(State::open(
+            &dir,
+            None,
+            default_cfg,
+            Default::default(),
+        )));
+
+        let mut replies = Vec::new();
+        let mut ev = mod_api::PlayerCommandEvent {
+            player: 10,
+            name: "Alice",
+            command: "msg Bob secret default off",
+            replies: &mut replies,
+            cancelled: false,
+        };
+        assert_eq!(Mod.player_command(&mut host, &mut ev), Flow::Continue);
+        assert!(
+            !dir.join("whispers.log").exists(),
+            "whispers.log must not be created when log_whispers is false"
+        );
+
+        // Opt-in config: log_whispers = true logs /msg, /tell, /w without IPs and with 0600 mode.
+        let enabled_cfg: config::Config =
+            toml::from_str("[socialspy]\nlog_whispers = true\n").unwrap();
+        assert!(enabled_cfg.socialspy.log_whispers);
+        state::set(Some(State::open(
+            &dir,
+            None,
+            enabled_cfg,
+            Default::default(),
+        )));
+
+        for cmd in ["msg Bob meet at spawn", "w Bob ping", "say not a whisper"] {
+            let mut replies = Vec::new();
+            let mut ev = mod_api::PlayerCommandEvent {
+                player: 10,
+                name: "Alice",
+                command: cmd,
+                replies: &mut replies,
+                cancelled: false,
+            };
+            assert_eq!(Mod.player_command(&mut host, &mut ev), Flow::Continue);
+        }
+
+        let path = dir.join("whispers.log");
+        assert!(path.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let entries: Vec<whispers::Entry> = raw
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].from, store::uuid_string(10));
+        assert_eq!(entries[0].from_name, "Alice");
+        assert_eq!(entries[0].to, "Bob");
+        assert_eq!(entries[0].message, "meet at spawn");
+        assert!(entries[0].utc.ends_with('Z'));
+        assert_eq!(entries[1].message, "ping");
+        assert!(!raw.contains("\"ip\""), "whispers.log must not record IPs");
+
+        state::set(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn console_commands_return_feedback_including_staff_chat() {
+        let _serial = serial();
+        let dir = store::scratch("console-cmds");
+        let mut host = FakeHost::new();
+        start(&dir);
+
+        let console = mod_api::CommandSource::Console {
+            permission: mod_api::PermissionLevel::Owners,
+        };
+        let run = |host: &mut FakeHost,
+                   literals: &[&str],
+                   args: Vec<(&str, mod_api::CommandArgumentValue)>| {
+            fn render(t: &mod_api::Text, out: &mut String) {
+                if let mod_api::text::TextContent::Literal(s) = &t.content {
+                    out.push_str(s);
+                }
+                for child in &t.children {
+                    render(child, out);
+                }
+            }
+            let invocation = mod_api::CommandInvocation::new(
+                literals.iter().map(|s| (*s).to_owned()).collect(),
+                args.into_iter()
+                    .map(|(k, v)| mod_api::CommandArgument::new(k.to_owned(), v))
+                    .collect(),
+                mod_api::DimensionKey::OVERWORLD,
+                [0.0; 3],
+            );
+            let handled = command::run(host, &console, &invocation);
+            let feedback: Vec<String> = std::mem::take(&mut host.commands.feedback)
+                .into_iter()
+                .map(|t| {
+                    let mut s = String::new();
+                    render(&t, &mut s);
+                    s
+                })
+                .collect();
+            (handled, feedback)
+        };
+
+        let (handled, lines) = run(&mut host, &["reports"], vec![]);
+        assert!(handled);
+        assert_eq!(lines, vec!["No reports."]);
+
+        let (handled, lines) = run(&mut host, &["vanish", "list"], vec![]);
+        assert!(handled);
+        assert_eq!(lines, vec!["Nobody is vanished."]);
+
+        let (handled, lines) = run(&mut host, &["freeze", "list"], vec![]);
+        assert!(handled);
+        assert_eq!(lines, vec!["Nobody is frozen."]);
+
+        let (handled, lines) = run(&mut host, &["staff", "log"], vec![]);
+        assert!(handled);
+        assert!(!lines.is_empty());
+
+        let (handled, lines) = run(
+            &mut host,
+            &["sc"],
+            vec![(
+                "message",
+                mod_api::CommandArgumentValue::String("hello team".into()),
+            )],
+        );
+        assert!(handled);
+        assert_eq!(lines, vec!["[Staff] console: hello team"]);
+
+        let (handled, lines) = run(&mut host, &["socialspy"], vec![]);
+        assert!(handled);
+        assert_eq!(lines, vec!["Only a player can do this."]);
+
+        state::set(None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

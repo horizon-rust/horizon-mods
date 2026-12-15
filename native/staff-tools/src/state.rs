@@ -24,6 +24,7 @@ use crate::messages::Messages;
 use crate::reports::Reports;
 use crate::staffmode::Modes;
 use crate::vanish::Vanish;
+use crate::whispers::WhisperLog;
 use crate::{migrate, perm, store};
 
 /// The toggles that outlast a restart, in `toggles.json`, by UUID.
@@ -56,6 +57,7 @@ pub struct State {
     pub modes: Modes,
     pub deaths: Deaths,
     pub log: StaffLog,
+    pub whispers: WhisperLog,
     pub toggles: Toggles,
     /// The online players by entity id.
     pub entities: HashMap<i32, u128>,
@@ -133,6 +135,7 @@ impl State {
             modes: Modes::new(dir),
             deaths: Deaths::new(dir),
             log: StaffLog::new(dir),
+            whispers: WhisperLog::new(dir),
             toggles,
             entities: HashMap::new(),
             in_mode: BTreeSet::new(),

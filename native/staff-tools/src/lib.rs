@@ -18,6 +18,7 @@ mod freeze;
 mod invrestore;
 mod invsee;
 mod invsee_glue;
+mod lag;
 mod lastpos;
 mod log;
 mod menu;
@@ -150,13 +151,21 @@ impl Hooks for Mod {
         }
     }
 
+    fn level_tick_post(&self, host: HostSide<'_>, event: &mut mod_api::LevelTickPostEvent) {
+        if let HostSide::Server(host) = host {
+            lag::on_level_tick_post(host, event.level);
+            invrestore::tick_region(host);
+        }
+    }
+
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut mod_api::ServerTickEvent<'_>) {
         if !matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
             return;
         }
-        let Some((second, lines, back, restores)) = state::with(|s| {
+        let Some((ticks, second, lines, back, restores)) = state::with(|s| {
             s.ticks += 1;
             (
+                s.ticks,
                 s.ticks % 20 == 0,
                 std::mem::take(&mut s.outbox),
                 std::mem::take(&mut s.restock_due),
@@ -181,6 +190,7 @@ impl Hooks for Mod {
         command::open_menus(host);
         actions::pull_back(host);
         invsee_glue::tick(host, second);
+        lag::tick(host, ticks);
         if !second {
             return;
         }
@@ -319,12 +329,6 @@ impl Hooks for Mod {
             s.report_menus.remove(&uuid);
             s.anchors.remove(&uuid);
         });
-    }
-
-    fn level_tick_post(&self, host: HostSide, _event: &mut mod_api::LevelTickPostEvent) {
-        if let HostSide::Server(host) = host {
-            invrestore::tick_region(host);
-        }
     }
 
     fn player_died(&self, host: &mut dyn ServerHost, event: &mut mod_api::PlayerDiedEvent<'_>) {

@@ -244,10 +244,12 @@ impl Actor {
     }
 
     pub fn of(host: &dyn ServerHost, source: &CommandSource) -> Self {
+        let bypass =
+            matches!(source, CommandSource::Console { .. }) || source.permission().level() >= 3;
         let other = |name: &str| Self {
             uuid: None,
             name: name.to_owned(),
-            bypass: true,
+            bypass,
         };
         match source {
             CommandSource::Player { player, permission } => {
@@ -265,9 +267,12 @@ impl Actor {
 
     /// Rank protection: whether they may act on the player `target`.
     pub fn may_act_on(&self, host: &mut dyn ServerHost, target: u128) -> bool {
+        if self.bypass {
+            return true;
+        }
         match self.uuid {
-            Some(uuid) if !self.bypass => perm::outranks(host, uuid, target),
-            _ => true,
+            Some(uuid) => perm::outranks(host, uuid, target),
+            None => false,
         }
     }
 

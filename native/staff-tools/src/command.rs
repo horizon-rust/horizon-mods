@@ -178,7 +178,7 @@ pub fn run(
         ["sc"] => match word(invocation, "message") {
             Some(text) => {
                 actions::staff_chat(host, &actor.name, text);
-                if actor.uuid.is_none() {
+                if actor.uuid.is_none() && actor.bypass {
                     actor.answer(
                         host,
                         "chat-format",

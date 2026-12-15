@@ -1,7 +1,7 @@
 // Places: the server's spawn (`/spawn`, `/setspawn`), each player's homes
 // (`/home`, `/sethome`, `/delhome`, `/homes`), warps (`/warp`, `/warps`,
 // `/setwarp`, `/delwarp`), teleport requests between players (`/tpa`,
-// `/tpaccept`, `/tpdeny`), `/rtp` (`/wild`: a random safe spot far from the
+// `/tpahere`, `/tpaccept`, `/tpdeny`), `/rtp` (`/wild`: a random safe spot far from the
 // spawn), `/back` (where the player died, or was before their last
 // teleport), `/playtime` and `/rules`. A teleport waits `warmup_seconds`,
 // and a player who moves or is hurt meanwhile stays where they are; the glue
@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 pub struct Config {
     /// How long a player stands still before a teleport (0: at once).
     pub warmup_seconds: i64,
-    /// How long a `/tpa` request waits for its answer.
+    /// How long a `/tpa` or `/tpahere` request waits for its answer.
     pub request_seconds: i64,
     /// Between two teleports of one player.
     pub cooldown_seconds: i64,
@@ -209,12 +209,14 @@ pub struct Pending {
     rtp_cooldown: bool,
 }
 
-/// A `/tpa` request: `from` asks to go to `to`.
+/// A `/tpa` request: `from` asks to go to `to`; a `/tpahere` one (`here`):
+/// `from` asks `to` to come to them.
 struct Request {
     from: u128,
     from_name: String,
     to: u128,
     at: i64,
+    here: bool,
 }
 
 /// A teleport to make now: the player's name and where.
@@ -260,9 +262,9 @@ impl Teleport {
 }
 
 /// The places' commands.
-pub const COMMANDS: [&str; 18] = [
+pub const COMMANDS: [&str; 19] = [
     "spawn", "setspawn", "home", "sethome", "delhome", "homes", "warp", "warps", "setwarp",
-    "delwarp", "tpa", "tpaccept", "tpdeny", "rules", "back", "playtime", "rtp", "wild",
+    "delwarp", "tpa", "tpahere", "tpaccept", "tpdeny", "rules", "back", "playtime", "rtp", "wild",
 ];
 
 pub struct Places {
@@ -1131,28 +1133,32 @@ impl Places {
                     vec![Out::Error(format!("No warp \"{name}\"."))]
                 }
             }
-            ("tpa", [name]) => match named(name) {
+            ("tpa", [name]) | ("tpahere", [name]) => match named(name) {
                 None => vec![Out::Error(format!("{name} is not on."))],
                 Some(t) if t.uuid == me.uuid => vec![Out::Error("That's you.".into())],
                 Some(t) => {
+                    let here = command == "tpahere";
                     self.requests.retain(|r| r.from != me.uuid);
                     self.requests.push(Request {
                         from: me.uuid,
                         from_name: me.name.clone(),
                         to: t.uuid,
                         at: now,
+                        here,
                     });
+                    let (asked, asks) = if here {
+                        ("to teleport to you", "asks you to teleport to them")
+                    } else {
+                        ("to teleport to them", "asks to teleport to you")
+                    };
                     vec![
                         Out::Reply(format!(
-                            "Asked {} to teleport to them ({} s to answer).",
+                            "Asked {} {asked} ({} s to answer).",
                             t.name, self.config.request_seconds
                         )),
                         Out::Tell(
                             t.uuid,
-                            format!(
-                                "{} asks to teleport to you: /tpaccept {0} or /tpdeny {0}.",
-                                me.name
-                            ),
+                            format!("{} {asks}: /tpaccept {0} or /tpdeny {0}.", me.name),
                         ),
                     ]
                 }
@@ -1177,6 +1183,18 @@ impl Places {
                 let Some(from) = bodies.iter().find(|b| b.uuid == r.from) else {
                     return Some(vec![Out::Error(format!("{} is gone.", r.from_name))]);
                 };
+                if r.here {
+                    // The accepter moves: their own cooldown refusal answers them, and the request is
+                    // spent like any other teleport they start.
+                    let start = self.start(body, To::Player(from.uuid, from.name.clone()), now);
+                    if matches!(start.first(), Some(Out::Error(_))) {
+                        self.requests.insert(i, r);
+                        return Some(start);
+                    }
+                    let mut out = vec![Out::Tell(r.from, format!("{} is on the way.", me.name))];
+                    out.extend(start);
+                    return Some(out);
+                }
                 // The request stays: the asker's cooldown is not the accepter's doing.
                 if let Some(wait) = self.cooldown_left(from.uuid, now) {
                     let error = format!(
@@ -1202,6 +1220,7 @@ impl Places {
                     }
                     "warp" | "setwarp" | "delwarp" => "Usage: /warp <name>; /warps",
                     "tpa" => "Usage: /tpa <player>",
+                    "tpahere" => "Usage: /tpahere <player>",
                     "tpaccept" | "tpdeny" => "Usage: /tpaccept [player], /tpdeny [player]",
                     "rtp" | "wild" => "Usage: /rtp",
                     _ => "You may not use this command.",
@@ -1567,6 +1586,46 @@ mod tests {
         );
         let out = p.command(&player(B, 0), &later, 90_000, "tpdeny").unwrap();
         assert!(matches!(&out[0], Out::Error(_)));
+    }
+
+    #[test]
+    fn tpahere_moves_the_one_who_accepts_to_the_asker() {
+        let d = dir();
+        let mut p = Places::open(&d, Config::default()).unwrap();
+        let both = [body(A, 0.0), body(B, 100.0)];
+        let out = p.command(&player(A, 0), &both, 0, "tpahere steve").unwrap();
+        assert_eq!(
+            out[1],
+            Out::Tell(
+                B,
+                "Alex asks you to teleport to them: /tpaccept Alex or /tpdeny Alex.".into()
+            )
+        );
+        let out = p.command(&player(B, 0), &both, 1_000, "tpaccept").unwrap();
+        assert_eq!(
+            out,
+            vec![
+                Out::Tell(A, "Steve is on the way.".into()),
+                Out::Reply("Teleporting in 3 s: don't move.".into())
+            ]
+        );
+        // Alex walked on meanwhile: Steve lands where Alex is then.
+        let later = [body(A, 40.0), body(B, 100.0)];
+        let (_, go) = p.tick(&later, 4_000);
+        assert_eq!((go[0].uuid, go[0].to.x), (B, 40.0));
+        // During Steve's own cooldown his accept is refused and the request stays.
+        p.command(&player(A, 0), &later, 5_000, "tpahere steve")
+            .unwrap();
+        let out = p.command(&player(B, 0), &later, 6_000, "tpaccept").unwrap();
+        assert_eq!(
+            out,
+            vec![Out::Error("Wait 8 s before your next teleport.".into())]
+        );
+        let out = p
+            .command(&player(B, 0), &later, 14_000, "tpaccept")
+            .unwrap();
+        assert_eq!(out[0], Out::Tell(A, "Steve is on the way.".into()));
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

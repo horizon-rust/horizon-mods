@@ -1,5 +1,6 @@
 // Proximity chat: `/pc <message>` is heard by the players within `RADIUS` blocks of the sender, in the same
-// dimension, and by the sender. A line nobody else hears says so. No game types. Added to the game as
+// dimension, and by the sender. The sender is never told who or how many heard it, so `/pc` finds nobody
+// through walls. No game types. Added to the game as
 // `game::smp_proximity`; also a module of this crate, for its tests.
 
 use super::smp_economy::Out;
@@ -12,7 +13,7 @@ pub const RADIUS: f64 = 64.0;
 const MAX: usize = 256;
 
 /// `/pc <message>` said by `me`, shown as `shown` (a nickname, or their name), to those of `others` in
-/// earshot (the glue leaves out whoever `me` can't see).
+/// earshot, vanished staff too: nothing tells the sender who heard.
 pub fn command(me: &Body, shown: &str, others: &[Body], line: &str) -> Vec<Out> {
     let message = line.split_once(' ').map_or("", |(_, m)| m.trim());
     if message.is_empty() {
@@ -20,24 +21,17 @@ pub fn command(me: &Body, shown: &str, others: &[Body], line: &str) -> Vec<Out> 
     }
     let message: String = message.chars().take(MAX).collect();
     let said = format!("[Nearby] {shown}: {message}");
-    let heard: Vec<&Body> = others
+    let heard = others
         .iter()
         .filter(|o| o.uuid != me.uuid && o.at.dimension == me.at.dimension)
         .filter(|o| {
             let (dx, dy, dz) = (o.at.x - me.at.x, o.at.y - me.at.y, o.at.z - me.at.z);
             dx * dx + dy * dy + dz * dz <= RADIUS * RADIUS
-        })
-        .collect();
-    let mut out: Vec<Out> = std::iter::once(me.uuid)
-        .chain(heard.iter().map(|o| o.uuid))
+        });
+    std::iter::once(me.uuid)
+        .chain(heard.map(|o| o.uuid))
         .map(|uuid| Out::Tell(uuid, said.clone()))
-        .collect();
-    if heard.is_empty() {
-        out.push(Out::Reply(format!(
-            "No one is within {RADIUS} blocks to hear you."
-        )));
-    }
-    out
+        .collect()
 }
 
 #[cfg(test)]
@@ -88,11 +82,11 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_sender_is_told_nobody_heard() {
+    fn a_lone_sender_is_not_told_nobody_heard() {
+        // Telling them would show through walls whether anyone is near.
         let me = body(1, "minecraft:overworld", 0.0, 64.0, 0.0);
         let out = command(&me, "Alex", std::slice::from_ref(&me), "pc hi");
-        assert_eq!(told(&out), vec![1], "the sender sees their own line once");
-        assert!(matches!(out.last(), Some(Out::Reply(s)) if s.contains("No one")));
+        assert_eq!(out, vec![Out::Tell(1, "[Nearby] Alex: hi".into())]);
     }
 
     #[test]

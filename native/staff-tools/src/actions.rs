@@ -84,13 +84,21 @@ pub fn drop_lost_powers(host: &mut dyn ServerHost, uuid: u128) {
     };
     if in_mode && perm::denied(host, uuid, perm::MODE) {
         let actor = Actor::player(host, uuid);
-        println!("[staff-tools] {} lost {}: staff mode ends", actor.name, perm::MODE);
+        println!(
+            "[staff-tools] {} lost {}: staff mode ends",
+            actor.name,
+            perm::MODE
+        );
         crate::modes::leave(host, &actor, uuid, true);
     }
     let vanished = vanished && state::with(|s| s.vanished(uuid)) == Some(true);
     if vanished && perm::denied(host, uuid, perm::VANISH) {
         let actor = Actor::player(host, uuid);
-        println!("[staff-tools] {} lost {}: shown again", actor.name, perm::VANISH);
+        println!(
+            "[staff-tools] {} lost {}: shown again",
+            actor.name,
+            perm::VANISH
+        );
         set_vanish(host, &actor, uuid, &actor.name, false);
     }
 }
@@ -475,6 +483,7 @@ pub fn purge(host: &mut dyn ServerHost, actor: &Actor, target: u128, name: &str)
         if let Ok(last) = &mut s.last {
             removed += last.purge(target)?;
         }
+        removed += s.deaths.purge(target)?;
         Ok(removed)
     });
     match removed {

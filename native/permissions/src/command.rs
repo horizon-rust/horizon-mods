@@ -1,6 +1,7 @@
 //! `/perm`: its usages and nodes, and what each subcommand does. Shaped as LuckPerms' `/lp`:
 //! `user`, `role` (LuckPerms' group), `track`, `info`, `roles`, `tracks`, `tree`, `log`.
 
+use mod_api::text::{TextClick, TextHover, TextStyle};
 use mod_api::{
     Command, CommandArgumentValue, CommandInvocation, CommandSource, NodeCommand, NodeDefault,
     PermissionError, PermissionLevel, PermissionNode, PermissionNodes, PermissionValue,
@@ -61,7 +62,7 @@ const VIEW_USAGES: &[&str] = &[
     "perm log [page:integer]",
     "perm user <player:player_name> info",
     "perm user <player:player_name> menu",
-    "perm user <player:player_name> permission check <node:text>",
+    "perm user <player:player_name> permission check <node:string>",
     "perm role <role:word> info",
     "perm role <role:word> menu",
     "perm track <track:word> info",
@@ -69,9 +70,9 @@ const VIEW_USAGES: &[&str] = &[
 
 const EDIT_USAGES: &[&str] = &[
     "perm reload",
-    "perm user <player:player_name> permission set <spec:text>",
-    "perm user <player:player_name> permission settemp <spec:text>",
-    "perm user <player:player_name> permission unset <node:text>",
+    "perm user <player:player_name> permission set <node:string> [value:boolean]",
+    "perm user <player:player_name> permission settemp <node:string> <duration:word> [value:boolean]",
+    "perm user <player:player_name> permission unset <node:string>",
     "perm user <player:player_name> parent add <role:word>",
     "perm user <player:player_name> parent addtemp <role:word> <duration:word>",
     "perm user <player:player_name> parent remove <role:word>",
@@ -88,9 +89,9 @@ const EDIT_USAGES: &[&str] = &[
     "perm role <role:word> create [weight:integer]",
     "perm role <role:word> delete",
     "perm role <role:word> setweight <weight:integer>",
-    "perm role <role:word> permission set <spec:text>",
-    "perm role <role:word> permission settemp <spec:text>",
-    "perm role <role:word> permission unset <node:text>",
+    "perm role <role:word> permission set <node:string> [value:boolean]",
+    "perm role <role:word> permission settemp <node:string> <duration:word> [value:boolean]",
+    "perm role <role:word> permission unset <node:string>",
     "perm role <role:word> parent add <parent:word>",
     "perm role <role:word> parent remove <parent:word>",
     "perm role <role:word> meta set <key:word> <value:text>",
@@ -132,7 +133,9 @@ fn reads(rest: &[&str]) -> bool {
 /// level, as the engine gates a source with no player.
 pub fn allowed(host: &mut dyn ServerHost, source: &CommandSource, name: &str) -> bool {
     match source {
-        CommandSource::Player { player, .. } => granted(player.permission_bool(host, &bool_node(name))),
+        CommandSource::Player { player, .. } => {
+            granted(player.permission_bool(host, &bool_node(name)))
+        }
         other => other.permission().level() >= 3,
     }
 }
@@ -191,6 +194,16 @@ fn arg_int(inv: &CommandInvocation, name: &str) -> Option<i32> {
         .find(|a| a.name == name)
         .and_then(|a| match a.value {
             CommandArgumentValue::Integer(v) => Some(v),
+            _ => None,
+        })
+}
+
+fn arg_bool(inv: &CommandInvocation, name: &str) -> Option<bool> {
+    inv.arguments
+        .iter()
+        .find(|a| a.name == name)
+        .and_then(|a| match a.value {
+            CommandArgumentValue::Boolean(v) => Some(v),
             _ => None,
         })
 }
@@ -313,7 +326,7 @@ pub fn run(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvoc
         return true;
     }
     match rest {
-        [] | ["help"] => reply(host, &message("help", &[])),
+        [] | ["help"] => send_help(host),
         ["info"] => info(host),
         ["roles"] => roles(host),
         ["tracks"] => tracks(host),
@@ -326,6 +339,97 @@ pub fn run(host: &mut dyn ServerHost, source: &CommandSource, inv: &CommandInvoc
         _ => return false,
     }
     true
+}
+
+fn send_help(host: &mut dyn ServerHost) {
+    let mut title_style = TextStyle::default();
+    title_style.color = Some("gold".into());
+    title_style.bold = Some(true);
+    let _ = host
+        .commands()
+        .feedback(Text::literal("Permissions").with_style(title_style));
+    let rows = [
+        (
+            "/perm user <player> info|menu",
+            "/perm user ",
+            false,
+            "inspect or edit a player's roles and nodes",
+        ),
+        (
+            "/perm user <player> parent add|remove <role>",
+            "/perm user ",
+            false,
+            "assign or remove a player's role",
+        ),
+        (
+            "/perm user <player> permission set <node> [true|false]",
+            "/perm user ",
+            false,
+            "grant or negate a player permission node",
+        ),
+        (
+            "/perm user <player> permission settemp <node> <duration> [true|false]",
+            "/perm user ",
+            false,
+            "set a temporary permission node",
+        ),
+        (
+            "/perm role <role> info|menu",
+            "/perm role ",
+            false,
+            "inspect or edit a role's permissions",
+        ),
+        (
+            "/perm track <track> info",
+            "/perm track ",
+            false,
+            "view or edit a promotion track",
+        ),
+        ("/perm roles", "/perm roles", true, "list all roles"),
+        ("/perm tracks", "/perm tracks", true, "list all tracks"),
+        (
+            "/perm tree [filter]",
+            "/perm tree",
+            true,
+            "browse registered permission nodes",
+        ),
+        ("/perm log [page]", "/perm log", true, "view the audit log"),
+        (
+            "/perm info",
+            "/perm info",
+            true,
+            "show permissions status summary",
+        ),
+        (
+            "/perm reload",
+            "/perm reload",
+            true,
+            "reload permissions configuration",
+        ),
+    ];
+    for (syntax, cmd, run, desc) in rows {
+        let mut cmd_style = TextStyle::default();
+        cmd_style.color = Some("white".into());
+        cmd_style.click = Some(if run {
+            TextClick::RunCommand(cmd.into())
+        } else {
+            TextClick::SuggestCommand(cmd.into())
+        });
+        cmd_style.hover = Some(TextHover::Text(Box::new(Text::literal(if run {
+            "Click to run"
+        } else {
+            "Click to pre-fill"
+        }))));
+        let mut sep_style = TextStyle::default();
+        sep_style.color = Some("dark_gray".into());
+        let mut desc_style = TextStyle::default();
+        desc_style.color = Some("gray".into());
+        let line = Text::literal("  ")
+            .append(Text::literal(syntax).with_style(cmd_style))
+            .append(Text::literal(" — ").with_style(sep_style))
+            .append(Text::literal(desc).with_style(desc_style));
+        let _ = host.commands().feedback(line);
+    }
 }
 
 fn info(host: &mut dyn ServerHost) {
@@ -542,32 +646,42 @@ fn reload(host: &mut dyn ServerHost) {
     }
 }
 
-/// A node as typed: `node`, `-node`, `node true|false`, then a duration for `settemp`.
-fn parse_spec(spec: &str, temporary: bool) -> Result<(String, bool, Option<u64>), Said> {
-    let mut words: Vec<&str> = spec.split_whitespace().collect();
+/// A node as typed: `<node>` (or `-<node>`), optional `[value:boolean]`, and `<duration>` for `settemp`.
+fn parse_typed_spec(
+    written: &str,
+    value: Option<bool>,
+    duration_raw: Option<&str>,
+    temporary: bool,
+) -> Result<(String, bool, Option<u64>), Said> {
+    let written = written.trim();
+    if written.is_empty() {
+        return Err(said(
+            "bad-usage",
+            &[(
+                "usage",
+                if temporary {
+                    "settemp <node> <duration> [true|false]"
+                } else {
+                    "set <node> [true|false]"
+                },
+            )],
+        ));
+    }
     let duration = if temporary {
-        let Some(last) = words.pop() else {
+        let Some(raw) = duration_raw.map(str::trim).filter(|s| !s.is_empty()) else {
             return Err(said(
                 "bad-usage",
-                &[("usage", "settemp <node> [true|false] <duration>")],
+                &[("usage", "settemp <node> <duration> [true|false]")],
             ));
         };
         Some(
-            resolve::parse_duration(last)
-                .ok_or_else(|| said("bad-duration", &[("duration", last)]))?,
+            resolve::parse_duration(raw)
+                .ok_or_else(|| said("bad-duration", &[("duration", raw)]))?,
         )
     } else {
         None
     };
-    let (written, value) = match words.as_slice() {
-        [node] => (*node, true),
-        [node, v] => match v.to_ascii_lowercase().as_str() {
-            "true" => (*node, true),
-            "false" => (*node, false),
-            _ => return Err(said("bad-value", &[("value", v)])),
-        },
-        _ => return Err(said("bad-usage", &[("usage", "set <node> [true|false]")])),
-    };
+    let value = value.unwrap_or(true);
     let (node, value) = match written.strip_prefix('-') {
         Some(n) => (n, !value),
         None => (written, value),
@@ -576,6 +690,16 @@ fn parse_spec(spec: &str, temporary: bool) -> Result<(String, bool, Option<u64>)
         return Err(said("bad-node", &[("node", node)]));
     }
     Ok((node.to_owned(), value, duration))
+}
+
+fn parse_node_args(
+    inv: &CommandInvocation,
+    temporary: bool,
+) -> Result<(String, bool, Option<u64>), Said> {
+    let written = arg_string(inv, "node").unwrap_or_default();
+    let value = arg_bool(inv, "value");
+    let duration = arg_string(inv, "duration");
+    parse_typed_spec(&written, value, duration.as_deref(), temporary)
 }
 
 /// A value typed for a prefix or a meta value: quotes keep the spaces at its ends.
@@ -606,10 +730,7 @@ fn holder_change(
     let key = || arg_string(inv, "key").unwrap_or_default();
     match tail {
         ["permission", which @ ("set" | "settemp")] => {
-            let (node, v, secs) = parse_spec(
-                &arg_string(inv, "spec").unwrap_or_default(),
-                *which == "settemp",
-            )?;
+            let (node, v, secs) = parse_node_args(inv, *which == "settemp")?;
             let expires = secs.map(|d| edit::expiry(now, d)).transpose()?;
             Ok(edit::set_node(h.grants, target, &node, v, expires))
         }
@@ -754,7 +875,10 @@ pub fn role_allowed(host: &mut dyn ServerHost, source: &CommandSource, role: &st
         Origin::Player(player, _) => player,
         Origin::Trusted => return true,
         Origin::Untrusted => {
-            reply(host, &message("grant-role-not-held", &[("role", role), ("node", "*")]));
+            reply(
+                host,
+                &message("grant-role-not-held", &[("role", role), ("node", "*")]),
+            );
             return false;
         }
     };
@@ -837,8 +961,7 @@ fn grant_of_command_allowed(
     let ["permission", which @ ("set" | "settemp")] = tail else {
         return true;
     };
-    let spec = arg_string(inv, "spec").unwrap_or_default();
-    match parse_spec(&spec, *which == "settemp") {
+    match parse_node_args(inv, *which == "settemp") {
         Ok((node, value, _)) => grant_allowed(host, source, &node, value),
         // The change itself says what is wrong with it.
         Err(_) => true,
@@ -1336,31 +1459,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn node_specs_read_as_luckperms_writes_them() {
+    fn node_specs_read_with_typed_arguments() {
         assert_eq!(
-            parse_spec("smp.eco", false).unwrap(),
+            parse_typed_spec("smp.eco", None, None, false).unwrap(),
             ("smp.eco".into(), true, None)
         );
         assert_eq!(
-            parse_spec("smp.eco false", false).unwrap(),
+            parse_typed_spec("smp.eco", Some(false), None, false).unwrap(),
             ("smp.eco".into(), false, None)
         );
         assert_eq!(
-            parse_spec("-smp.*", false).unwrap(),
+            parse_typed_spec("-smp.*", None, None, false).unwrap(),
             ("smp.*".into(), false, None)
         );
         assert_eq!(
-            parse_spec("* true 1h", true).unwrap(),
+            parse_typed_spec("*", Some(true), Some("1h"), true).unwrap(),
             ("*".into(), true, Some(3600))
         );
-        assert_eq!(parse_spec("smp..eco", false).unwrap_err().key, "bad-node");
         assert_eq!(
-            parse_spec("smp.eco maybe", false).unwrap_err().key,
-            "bad-value"
+            parse_typed_spec("smp..eco", None, None, false)
+                .unwrap_err()
+                .key,
+            "bad-node"
         );
         assert_eq!(
-            parse_spec("smp.eco soon", true).unwrap_err().key,
+            parse_typed_spec("smp.eco", None, Some("soon"), true)
+                .unwrap_err()
+                .key,
             "bad-duration"
+        );
+        assert_eq!(
+            parse_typed_spec("smp.eco", None, None, true)
+                .unwrap_err()
+                .key,
+            "bad-usage"
         );
     }
 
@@ -1401,7 +1533,10 @@ mod tests {
             prefix: Some("[VIP] ".into()),
             ..User::default()
         };
-        assert!(typed_cleared(&user).is_empty(), "a prefix needs only the rank");
+        assert!(
+            typed_cleared(&user).is_empty(),
+            "a prefix needs only the rank"
+        );
         user.meta.insert(
             "punishments.max-ban".into(),
             crate::model::MetaValue::Integer(3600),

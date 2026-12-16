@@ -864,6 +864,7 @@ mod tests {
                 nicks_checked: false,
                 host_recipes_loaded: 0,
                 sell_boxes: Default::default(),
+                region: Default::default(),
             };
             (smp, dir)
         }

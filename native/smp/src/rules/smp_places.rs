@@ -189,6 +189,9 @@ enum To {
     Spawn(Place),
     /// A player, wherever they are when the warmup ends.
     Player(u128, String),
+    /// A `/tpahere` asker, where they were at the accept: called off if they die or change dimension
+    /// meanwhile, so nobody is pulled into the lava or the void they jumped into.
+    Asker(u128, String, Place),
     /// `/rtp`: a safe spot found in the chunks it loads.
     Random(Rtp),
 }
@@ -706,6 +709,84 @@ impl Places {
         spot
     }
 
+    /// Checks settling players whose chunk is readable by `look` (does not expire unread chunks
+    /// owned by another region; expiration runs once globally via [`Self::settle_expire`]).
+    pub fn settle_look_loaded(&mut self, look: &mut dyn FnMut(u128, (i32, i32)) -> Option<Ground>) {
+        for s in std::mem::take(&mut self.settling) {
+            let (x, z) = (s.spot.x.floor() as i32, s.spot.z.floor() as i32);
+            let Some(ground) = look(s.uuid, (x >> 4, z >> 4)) else {
+                self.settling.push(s);
+                continue;
+            };
+            let sound = ground.columns.iter().any(|&(cx, cz, y, [g, f, h])| {
+                let ok = |i: u16, room: bool| {
+                    ground
+                        .palette
+                        .get(usize::from(i))
+                        .is_some_and(|n| if room { room_ok(n) } else { ground_ok(n) })
+                };
+                (cx, cz) == (x, z)
+                    && (0.0..=1.0).contains(&(s.spot.y - f64::from(y)))
+                    && ok(g, false)
+                    && ok(f, true)
+                    && ok(h, true)
+            });
+            if !sound {
+                self.welcome_queue.push((s.uuid, false));
+            }
+        }
+    }
+
+    /// Expires settling newcomers whose chunk was not loaded by any region before `s.until`.
+    pub fn settle_expire(&mut self, now: i64) {
+        for s in std::mem::take(&mut self.settling) {
+            if now > s.until {
+                self.welcome_queue.push((s.uuid, false));
+            } else {
+                self.settling.push(s);
+            }
+        }
+    }
+
+    /// Current `(uuid, chunk)` pairs waiting for `/rtp` chunk inspection.
+    pub fn rtp_needed_chunks(&self) -> Vec<(u128, (i32, i32))> {
+        self.pending
+            .iter()
+            .filter_map(|p| {
+                let To::Random(r) = &p.to else {
+                    return None;
+                };
+                if r.spot.is_some() {
+                    return None;
+                }
+                r.chunks.first().copied().map(|c| (p.uuid, c))
+            })
+            .collect()
+    }
+
+    /// Remaining candidate chunks queued for `uuid`'s active `/rtp` search.
+    #[cfg(test)]
+    pub fn rtp_candidate_chunks(&self, uuid: u128) -> Vec<(i32, i32)> {
+        self.pending
+            .iter()
+            .find_map(|p| match &p.to {
+                To::Random(r) if p.uuid == uuid => Some(r.chunks.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// Current `(uuid, chunk)` pairs waiting for newcomer settle verification.
+    pub fn settle_needed_chunks(&self) -> Vec<(u128, (i32, i32))> {
+        self.settling
+            .iter()
+            .map(|s| {
+                let (x, z) = (s.spot.x.floor() as i32, s.spot.z.floor() as i32);
+                (s.uuid, (x >> 4, z >> 4))
+            })
+            .collect()
+    }
+
     /// Reads the chunk of each newcomer the join hook placed: where trees, lava or a cactus spoiled the spot, a
     /// regular random start follows (a teleport that touches neither `/back` nor the cooldowns). A chunk that
     /// is not loaded is waited for, but not for ever. The ground is read from the heightmap (the first block
@@ -974,11 +1055,50 @@ impl Places {
         if !COMMANDS.contains(&command) {
             return None;
         }
+        let named = |n: &str| bodies.iter().find(|b| b.name.eq_ignore_ascii_case(n));
+        // Read-only and non-positional commands work without an in-world body (including console).
+        match (command, &words[1..]) {
+            ("playtime", [name]) => {
+                return Some(match named(name) {
+                    Some(b) => vec![Out::Reply(format!(
+                        "{} has played here for {}.",
+                        b.name,
+                        duration(self.played_seconds(b.uuid))
+                    ))],
+                    None => vec![Out::Error(format!("{name} isn't on."))],
+                });
+            }
+            ("rules", []) => {
+                let mut out = vec![Out::Reply("Rules of this server:".into())];
+                for (i, r) in self.config.rules.iter().enumerate() {
+                    out.push(Out::Reply(format!("{}. {r}", i + 1)));
+                }
+                return Some(out);
+            }
+            ("warps", []) => {
+                let names: Vec<&str> = self.data.warps.keys().map(String::as_str).collect();
+                return Some(vec![Out::Reply(if names.is_empty() {
+                    "No warps yet.".into()
+                } else {
+                    format!("Warps: {}", names.join(", "))
+                })]);
+            }
+            ("delwarp", [name]) if me.may.has(May::WarpManage) => {
+                return Some(
+                    if self.data.warps.remove(&name.to_ascii_lowercase()).is_some() {
+                        self.changed = true;
+                        vec![Out::Reply(format!("Warp \"{name}\" deleted."))]
+                    } else {
+                        vec![Out::Error(format!("No warp \"{name}\"."))]
+                    },
+                );
+            }
+            _ => {}
+        }
         let Some(body) = bodies.iter().find(|b| b.uuid == me.uuid) else {
             return Some(vec![Out::Error("You are not in the world.".into())]);
         };
         let key = smp_store::uuid_string(me.uuid);
-        let named = |n: &str| bodies.iter().find(|b| b.name.eq_ignore_ascii_case(n));
         Some(match (command, &words[1..]) {
             ("back", []) => match self.back.get(&me.uuid).cloned() {
                 Some((p, died)) => {
@@ -997,22 +1117,7 @@ impl Places {
                 "You have played here for {}.",
                 duration(self.played_seconds(me.uuid))
             ))],
-            ("playtime", [name]) => match named(name) {
-                Some(b) => vec![Out::Reply(format!(
-                    "{} has played here for {}.",
-                    b.name,
-                    duration(self.played_seconds(b.uuid))
-                ))],
-                None => vec![Out::Error(format!("{name} isn't on."))],
-            },
             ("rtp" | "wild", []) => self.rtp(body, now),
-            ("rules", []) => {
-                let mut out = vec![Out::Reply("Rules of this server:".into())];
-                for (i, r) in self.config.rules.iter().enumerate() {
-                    out.push(Out::Reply(format!("{}. {r}", i + 1)));
-                }
-                out
-            }
             ("spawn", []) => match self.data.spawn.clone() {
                 Some(p) => self.start(body, To::Spawn(p), now),
                 None => vec![Out::Error(
@@ -1096,14 +1201,6 @@ impl Places {
                     _ => vec![Out::Error(format!("No home \"{name}\"."))],
                 }
             }
-            ("warps", []) => {
-                let names: Vec<&str> = self.data.warps.keys().map(String::as_str).collect();
-                vec![Out::Reply(if names.is_empty() {
-                    "No warps yet.".into()
-                } else {
-                    format!("Warps: {}", names.join(", "))
-                })]
-            }
             ("warp", [name]) => match self.data.warps.get(&name.to_ascii_lowercase()).cloned() {
                 Some(p) => self.start(
                     body,
@@ -1124,14 +1221,6 @@ impl Places {
                 self.data.warps.insert(name.clone(), body.at.clone());
                 self.changed = true;
                 vec![Out::Reply(format!("Warp \"{name}\" set here."))]
-            }
-            ("delwarp", [name]) if me.may.has(May::WarpManage) => {
-                if self.data.warps.remove(&name.to_ascii_lowercase()).is_some() {
-                    self.changed = true;
-                    vec![Out::Reply(format!("Warp \"{name}\" deleted."))]
-                } else {
-                    vec![Out::Error(format!("No warp \"{name}\"."))]
-                }
             }
             ("tpa", [name]) | ("tpahere", [name]) => match named(name) {
                 None => vec![Out::Error(format!("{name} is not on."))],
@@ -1186,7 +1275,11 @@ impl Places {
                 if r.here {
                     // The accepter moves: their own cooldown refusal answers them, and the request is
                     // spent like any other teleport they start.
-                    let start = self.start(body, To::Player(from.uuid, from.name.clone()), now);
+                    let start = self.start(
+                        body,
+                        To::Asker(from.uuid, from.name.clone(), from.at.clone()),
+                        now,
+                    );
                     if matches!(start.first(), Some(Out::Error(_))) {
                         self.requests.insert(i, r);
                         return Some(start);
@@ -1272,12 +1365,38 @@ impl Places {
             if p.welcome && me.health <= 0.0 {
                 continue;
             }
+            let asker = match &p.to {
+                To::Asker(u, _, _) => Some(*u),
+                _ => None,
+            };
             if !p.welcome && moved(&p.from, &me.at) {
                 out.push(Out::Tell(p.uuid, "Teleport called off: you moved.".into()));
+                if let Some(u) = asker {
+                    out.push(Out::Tell(
+                        u,
+                        format!("{} moved: they aren't coming.", me.name),
+                    ));
+                }
             } else if !p.welcome && (me.health < p.health || me.health <= 0.0) {
                 out.push(Out::Tell(
                     p.uuid,
                     "Teleport called off: you were hurt.".into(),
+                ));
+                if let Some(u) = asker {
+                    out.push(Out::Tell(
+                        u,
+                        format!("{} was hurt: they aren't coming.", me.name),
+                    ));
+                }
+            } else if let To::Asker(u, name, at) = &p.to
+                && now >= p.due
+                && !bodies
+                    .iter()
+                    .any(|b| b.uuid == *u && b.health > 0.0 && b.at.dimension == at.dimension)
+            {
+                out.push(Out::Tell(
+                    p.uuid,
+                    format!("Teleport called off: {name} died or left the dimension."),
                 ));
             } else if now < p.due {
                 self.pending.push(p);
@@ -1326,7 +1445,7 @@ impl Places {
                         spread = self.config.spawn_radius.max(0);
                         (Some(place.clone()), "the spawn".to_owned())
                     }
-                    To::Player(u, name) => (
+                    To::Player(u, name) | To::Asker(u, name, _) => (
                         bodies.iter().find(|b| b.uuid == *u).map(|b| b.at.clone()),
                         name.clone(),
                     ),
@@ -1625,6 +1744,40 @@ mod tests {
             .command(&player(B, 0), &later, 14_000, "tpaccept")
             .unwrap();
         assert_eq!(out[0], Out::Tell(A, "Steve is on the way.".into()));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn tpahere_is_called_off_when_the_asker_dies_or_the_accepter_moves() {
+        let d = dir();
+        let mut p = Places::open(&d, Config::default()).unwrap();
+        let both = [body(A, 0.0), body(B, 100.0)];
+        p.command(&player(A, 0), &both, 0, "tpahere steve").unwrap();
+        p.command(&player(B, 0), &both, 0, "tpaccept").unwrap();
+        // Alex jumped into the lava during Steve's warmup: Steve stays put.
+        let mut dead = body(A, 0.0);
+        dead.health = 0.0;
+        let (out, go) = p.tick(&[dead, body(B, 100.0)], 3_000);
+        assert!(go.is_empty());
+        assert_eq!(
+            out,
+            vec![Out::Tell(
+                B,
+                "Teleport called off: Alex died or left the dimension.".into()
+            )]
+        );
+        // Steve walks off during the warmup: Alex hears he isn't coming.
+        p.command(&player(A, 0), &both, 20_000, "tpahere steve")
+            .unwrap();
+        p.command(&player(B, 0), &both, 20_000, "tpaccept").unwrap();
+        let (out, _) = p.tick(&[body(A, 0.0), body(B, 110.0)], 21_000);
+        assert_eq!(
+            out,
+            vec![
+                Out::Tell(B, "Teleport called off: you moved.".into()),
+                Out::Tell(A, "Steve moved: they aren't coming.".into()),
+            ]
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -1964,12 +2117,21 @@ mod tests {
             assert_eq!(back[0].to, place(died_at));
             assert_eq!(back[0].done, "Teleported to where you died.");
         }
-        assert_eq!(p.data.rtp.len(), 2, "both respawn starts charged: {:?}", p.data.rtp);
+        assert_eq!(
+            p.data.rtp.len(),
+            2,
+            "both respawn starts charged: {:?}",
+            p.data.rtp
+        );
         // The game failing to make a respawn start puts the /rtp cooldown back.
         for t in &go {
             p.call_off(t);
         }
-        assert!(p.data.rtp.is_empty(), "charged, then undone: {:?}", p.data.rtp);
+        assert!(
+            p.data.rtp.is_empty(),
+            "charged, then undone: {:?}",
+            p.data.rtp
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -2032,7 +2194,10 @@ mod tests {
         let (_, go) = p.tick(&there, 12_050);
         assert_eq!(go.len(), 1, "sent to a sound spot: {go:?}");
         assert!(!p.waiting_start(B), "landed");
-        assert!(p.data.rtp.is_empty(), "a newcomer's start costs no /rtp cooldown");
+        assert!(
+            p.data.rtp.is_empty(),
+            "a newcomer's start costs no /rtp cooldown"
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -2095,7 +2260,10 @@ mod tests {
         }
         let (_, go) = p.tick(&here, 1_050);
         assert_eq!(go.len(), 1, "sent once: {go:?}");
-        assert!(p.data.rtp.is_empty(), "a newcomer's start costs no /rtp cooldown");
+        assert!(
+            p.data.rtp.is_empty(),
+            "a newcomer's start costs no /rtp cooldown"
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -2119,7 +2287,9 @@ mod tests {
         assert_eq!(asked, JOIN_CANDIDATES);
         // Claiming only the wet chunks leaves the dry land: placed there.
         let spot = p
-            .join_spot(B, 1_000, &mut |c| terrain_by_chunk(c), &|x, _| (x >> 4) % 2 != 0)
+            .join_spot(B, 1_000, &mut |c| terrain_by_chunk(c), &|x, _| {
+                (x >> 4) % 2 != 0
+            })
             .unwrap();
         assert_eq!(
             ((spot.x.floor() as i32) >> 4) % 2,

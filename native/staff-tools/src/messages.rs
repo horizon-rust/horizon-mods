@@ -342,6 +342,10 @@ const DEFAULTS: &[(&str, &str)] = &[
         "lag-scanning",
         "&7Scanning {dims} parked dimension(s); report will print next tick.",
     ),
+    (
+        "lag-scan-busy",
+        "&eA chunk scan is already in progress; try again in a moment.",
+    ),
 ];
 
 #[derive(Clone, Debug)]

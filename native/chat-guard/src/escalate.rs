@@ -97,10 +97,11 @@ pub enum MuteReply {
     Confirmed(String),
     /// Punishments reported the player is already muted.
     AlreadyMuted(String),
-    /// The command returned non-empty feedback that did not confirm a mute
-    /// (e.g. broken data file, save failure, permission/rank/cap refusal).
+    /// The command returned an explicit refusal or error (e.g. broken data file,
+    /// save failure, permission/rank/cap refusal).
     Refused(String),
-    /// The command ran with no captured feedback (e.g. region-routed or silent mod).
+    /// The command ran with no captured feedback or unrecognized feedback (e.g.
+    /// region-routed, silent mod, or custom `messages.toml` success template).
     Unconfirmed,
 }
 
@@ -113,6 +114,29 @@ fn starts_with_record_id(text: &str) -> bool {
     digits > 0 && rest.as_bytes().get(digits) == Some(&b']')
 }
 
+/// Whether lowercased feedback matches an explicit refusal or error from the punishments mod.
+/// Unrecognized feedback (such as custom `messages.toml` overrides) is treated as `Unconfirmed`
+/// rather than a refusal so custom success templates do not reset escalation windows.
+fn is_explicit_refusal(lower: &str) -> bool {
+    lower.starts_with("usage:")
+        || [
+            "the server refused it:",
+            "punishments file didn't load",
+            "don't have permission",
+            "dedicated servers only",
+            "has played here",
+            "isn't online",
+            "isn't a duration",
+            "can't punish",
+            "rank isn't below yours",
+            "couldn't be read, so nothing was done",
+            "for at most ",
+            "for good: your longest is ",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
+}
+
 /// Classifies the plain-text feedback captured from a handled `/tempmute` command.
 pub fn classify_mute_feedback(feedback: &[String]) -> MuteReply {
     let joined = feedback
@@ -122,13 +146,18 @@ pub fn classify_mute_feedback(feedback: &[String]) -> MuteReply {
         .collect::<Vec<_>>()
         .join(" ");
     if joined.is_empty() {
-        MuteReply::Unconfirmed
-    } else if starts_with_record_id(&joined) {
-        MuteReply::Confirmed(joined)
-    } else if joined.to_ascii_lowercase().contains("already muted") {
+        return MuteReply::Unconfirmed;
+    }
+    if starts_with_record_id(&joined) {
+        return MuteReply::Confirmed(joined);
+    }
+    let lower = joined.to_ascii_lowercase();
+    if lower.contains("already muted") {
         MuteReply::AlreadyMuted(joined)
-    } else {
+    } else if is_explicit_refusal(&lower) {
         MuteReply::Refused(joined)
+    } else {
+        MuteReply::Unconfirmed
     }
 }
 
@@ -247,6 +276,22 @@ mod tests {
         assert_eq!(
             classify_mute_feedback(&["The server refused it: disk full.".into()]),
             MuteReply::Refused("The server refused it: disk full.".into())
+        );
+        assert_eq!(
+            classify_mute_feedback(&["You don't have permission to do that.".into()]),
+            MuteReply::Refused("You don't have permission to do that.".into())
+        );
+        assert_eq!(
+            classify_mute_feedback(&[
+                "You can't punish Alice: their rank isn't below yours.".into()
+            ]),
+            MuteReply::Refused("You can't punish Alice: their rank isn't below yours.".into())
+        );
+        // Custom punishments `staff` template override (e.g. `staff = "{line} [#{id}]"`)
+        // is unrecognized rather than an explicit refusal, so it stays Unconfirmed.
+        assert_eq!(
+            classify_mute_feedback(&["Alice was muted for 10m by Server: spamming [#42]".into()]),
+            MuteReply::Unconfirmed
         );
 
         assert_eq!(

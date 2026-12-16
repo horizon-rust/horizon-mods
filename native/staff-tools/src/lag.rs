@@ -689,7 +689,6 @@ struct PendingScan {
     filter: ChunkFilter,
     health: TickSummary,
     total_chunks: usize,
-    players: Vec<PlayerLoc>,
     buckets: HashMap<ChunkKey, EntityChunkStats>,
     totals: EntityTotals,
     truncated: bool,
@@ -996,10 +995,10 @@ pub fn hotchunks(
         },
     };
     let health = tick_summary(host);
-    let players = snapshot_players(host, actor.uuid);
     let levels = host.levels().list_levels();
 
     if filter.is_block_entities() {
+        let players = snapshot_players(host, actor.uuid);
         run_block_entity_scan(host, actor, health, &players, &levels, filter);
         return;
     }
@@ -1023,6 +1022,7 @@ pub fn hotchunks(
     }
 
     if pending_dims.is_empty() {
+        let players = snapshot_players(host, actor.uuid);
         let lines = format_entity_report(
             ScanMeta {
                 health,
@@ -1041,21 +1041,29 @@ pub fn hotchunks(
 
     // One or more loaded dimensions are currently parked: capture them during the next tick's
     // `level_tick_post` passes (50ms) and deliver the merged multi-dimension report at tick end.
+    // Never overwrite an already-accepted deferred scan.
     let pending_count = pending_dims.len();
-    state::with(|s| {
+    let accepted = state::with(|s| {
+        if s.lag.pending_scan.is_some() {
+            return false;
+        }
         s.lag.pending_scan = Some(PendingScan {
             requester_uuid: actor.uuid,
             filter,
             health,
             total_chunks,
-            players,
             buckets,
             totals,
             truncated,
             pending_dims,
             ticks_waited: 0,
         });
-    });
+        true
+    })
+    .unwrap_or(false);
+    if !accepted {
+        return actor.answer(host, "lag-scan-busy", &[]);
+    }
     SCAN_PENDING.store(true, Ordering::Release);
     if actor.uuid.is_none() {
         actor.answer(
@@ -1191,6 +1199,11 @@ pub fn profile_start(
     let Ok((secs, ticks)) = validate_profile_seconds(seconds) else {
         return actor.answer(host, "lag-bad-seconds", &[]);
     };
+    // Deliver any naturally completed unannounced report before starting a new profile,
+    // since `profiler_start` invalidates the previous handle when the old session already ended.
+    if PROFILE_ACTIVE.load(Ordering::Acquire) {
+        deliver_finished_profile_if_ready(host);
+    }
     let scope = ProfileScope::new(ProfileLevel::Chunks, ticks, None);
     match host.profiler_start(scope) {
         Ok(handle) => {
@@ -1262,12 +1275,8 @@ pub fn profile_stop(host: &mut dyn ServerHost, source: &CommandSource, actor: &A
         return actor.answer(host, "lag-profile-not-running", &[]);
     };
     if !host.profiler_stop(handle) {
-        PROFILE_ACTIVE.store(false, Ordering::Release);
-        state::with(|s| {
-            if let Some(p) = s.lag.profiler.as_mut() {
-                p.announce_on_finish = false;
-            }
-        });
+        // Leave announcement controls armed so the next poll can still deliver a report
+        // that finished naturally just before `/staff lag stop` ran.
         return actor.answer(host, "lag-profile-not-running", &[]);
     }
     PROFILE_ACTIVE.store(false, Ordering::Release);
@@ -1283,6 +1292,47 @@ pub fn profile_stop(host: &mut dyn ServerHost, source: &CommandSource, actor: &A
     }
 }
 
+/// Delivers an unannounced completed profiler report if the tracked session has finished.
+fn deliver_finished_profile_if_ready(host: &mut dyn ServerHost) {
+    let active = state::with(|s| {
+        s.lag
+            .profiler
+            .as_ref()
+            .filter(|p| p.announce_on_finish)
+            .map(|p| (p.handle, p.requester_uuid))
+    })
+    .flatten();
+    let Some((handle, requester_uuid)) = active else {
+        PROFILE_ACTIVE.store(false, Ordering::Release);
+        return;
+    };
+    match host.profiler_report(handle) {
+        Some(report) if !report.running => {
+            PROFILE_ACTIVE.store(false, Ordering::Release);
+            state::with(|s| {
+                if let Some(p) = s.lag.profiler.as_mut()
+                    && p.handle == handle
+                {
+                    p.announce_on_finish = false;
+                }
+            });
+            let lines = build_profile_lines(host, &report, requester_uuid);
+            deliver_async(host, requester_uuid, &lines);
+        }
+        None => {
+            PROFILE_ACTIVE.store(false, Ordering::Release);
+            state::with(|s| {
+                if let Some(p) = s.lag.profiler.as_mut()
+                    && p.handle == handle
+                {
+                    p.announce_on_finish = false;
+                }
+            });
+        }
+        Some(_) => {}
+    }
+}
+
 /// Completes deferred multi-dimension scans and auto-delivers finished profiler sessions.
 pub fn tick(host: &mut dyn ServerHost, ticks: u64) {
     if SCAN_PENDING.load(Ordering::Acquire) {
@@ -1290,7 +1340,10 @@ pub fn tick(host: &mut dyn ServerHost, ticks: u64) {
             let scan = s.lag.pending_scan.as_mut()?;
             scan.ticks_waited = scan.ticks_waited.saturating_add(1);
             let all_done = scan.pending_dims.values().all(|&done| done);
-            if all_done || scan.ticks_waited >= 1 {
+            // Complete immediately when all parked dimensions have responded; otherwise wait
+            // through the end of the next server tick (ticks_waited == 2) so dimensions that
+            // had already ticked in the command's tick get their next `level_tick_post` pass.
+            if all_done || scan.ticks_waited >= 2 {
                 s.lag.pending_scan.take()
             } else {
                 None
@@ -1300,6 +1353,9 @@ pub fn tick(host: &mut dyn ServerHost, ticks: u64) {
         if let Some(scan) = ready {
             SCAN_PENDING.store(false, Ordering::Release);
             let skipped = scan.pending_dims.values().filter(|&&done| !done).count();
+            // Re-snapshot visible players at delivery time so staff who vanished between
+            // request and delivery are not leaked to viewers without `staff-tools.vanish.see`.
+            let players = snapshot_players(host, scan.requester_uuid);
             let lines = format_entity_report(
                 ScanMeta {
                     health: scan.health,
@@ -1309,7 +1365,7 @@ pub fn tick(host: &mut dyn ServerHost, ticks: u64) {
                 },
                 scan.totals,
                 &scan.buckets,
-                &scan.players,
+                &players,
                 scan.filter,
             );
             deliver_async(host, scan.requester_uuid, &lines);
@@ -1317,43 +1373,7 @@ pub fn tick(host: &mut dyn ServerHost, ticks: u64) {
     }
 
     if PROFILE_ACTIVE.load(Ordering::Acquire) && ticks.is_multiple_of(10) {
-        let active = state::with(|s| {
-            s.lag
-                .profiler
-                .as_ref()
-                .filter(|p| p.announce_on_finish)
-                .map(|p| (p.handle, p.requester_uuid))
-        })
-        .flatten();
-        let Some((handle, requester_uuid)) = active else {
-            PROFILE_ACTIVE.store(false, Ordering::Release);
-            return;
-        };
-        match host.profiler_report(handle) {
-            Some(report) if !report.running => {
-                PROFILE_ACTIVE.store(false, Ordering::Release);
-                state::with(|s| {
-                    if let Some(p) = s.lag.profiler.as_mut()
-                        && p.handle == handle
-                    {
-                        p.announce_on_finish = false;
-                    }
-                });
-                let lines = build_profile_lines(host, &report, requester_uuid);
-                deliver_async(host, requester_uuid, &lines);
-            }
-            None => {
-                PROFILE_ACTIVE.store(false, Ordering::Release);
-                state::with(|s| {
-                    if let Some(p) = s.lag.profiler.as_mut()
-                        && p.handle == handle
-                    {
-                        p.announce_on_finish = false;
-                    }
-                });
-            }
-            Some(_) => {}
-        }
+        deliver_finished_profile_if_ready(host);
     }
 }
 
@@ -2000,6 +2020,8 @@ mod tests {
         players: HashMap<u128, MockPlayer>,
         /// Optional permission handler response per player UUID.
         perm_handler: Option<HashMap<u128, Result<bool, PermissionError>>>,
+        /// Optional per-(player UUID, permission node) overrides checked before `perm_handler`.
+        node_perms: HashMap<(u128, String), Result<bool, PermissionError>>,
         dims: HashMap<&'static str, MockDim>,
         fake: FakeHost,
         profiler_start_result: Option<Result<ProfileHandle, ProfileRefusal>>,
@@ -2043,6 +2065,7 @@ mod tests {
                 levels_svc: MockLevels { refs: vec![ow] },
                 players: HashMap::new(),
                 perm_handler: None,
+                node_perms: HashMap::new(),
                 dims,
                 fake,
                 profiler_start_result: None,
@@ -2167,10 +2190,16 @@ mod tests {
         }
         fn permission_query(
             &mut self,
-            _node: &mod_api::PermissionNode,
+            node: &mod_api::PermissionNode,
             uuid: u128,
             _contexts: &[PermissionContext],
         ) -> Result<PermissionValue, PermissionError> {
+            if let Some(res) = self.node_perms.get(&(uuid, node.name.clone())) {
+                return match res {
+                    Ok(v) => Ok(PermissionValue::Boolean(*v)),
+                    Err(e) => Err(*e),
+                };
+            }
             let Some(map) = &self.perm_handler else {
                 return Err(PermissionError::NotInitialized);
             };
@@ -2586,6 +2615,414 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("#2") && l.contains("overworld") && l.contains("5 ent")),
             "{lines:?}"
+        );
+        state::set(None);
+    }
+
+    #[test]
+    fn second_deferred_scan_returns_busy_without_overwriting_first() {
+        let _serial = serial();
+        init_state("lag-scan-busy");
+        let mut host = MockLagHost::new();
+        let ow = MockLagHost::level_ref("minecraft:overworld");
+        let nether = MockLagHost::level_ref("minecraft:the_nether");
+        host.levels_svc.refs = vec![ow, nether];
+        host.dims.insert(
+            "minecraft:the_nether",
+            MockDim {
+                in_place: false,
+                chunks: vec![[1, 1]],
+                ..MockDim::default()
+            },
+        );
+        let a1 = host.add_player(
+            1,
+            10,
+            "AdminOne",
+            "minecraft:overworld",
+            [0.0, 64.0, 0.0],
+            3,
+        );
+        let a2 = host.add_player(
+            2,
+            11,
+            "AdminTwo",
+            "minecraft:overworld",
+            [0.0, 64.0, 0.0],
+            3,
+        );
+        let src1 = CommandSource::Player {
+            player: a1,
+            permission: PermissionLevel::Admins,
+        };
+        let src2 = CommandSource::Player {
+            player: a2,
+            permission: PermissionLevel::Admins,
+        };
+
+        // First requester starts a deferred `items` scan.
+        assert!(command::run(
+            &mut host,
+            &src1,
+            &invocation(
+                &["hotchunks"],
+                vec![("filter", CommandArgumentValue::String("items".into()))],
+            ),
+        ));
+        assert!(SCAN_PENDING.load(Ordering::Relaxed));
+
+        // Second requester asks for a deferred `mobs` scan -> gets busy, does not overwrite first.
+        assert!(command::run(
+            &mut host,
+            &src2,
+            &invocation(
+                &["hotchunks"],
+                vec![("filter", CommandArgumentValue::String("mobs".into()))],
+            ),
+        ));
+        assert!(
+            host.players[&2]
+                .told
+                .iter()
+                .any(|t| text_plain(t).contains("already in progress")),
+            "{:?}",
+            host.players[&2]
+                .told
+                .iter()
+                .map(text_plain)
+                .collect::<Vec<_>>()
+        );
+
+        // Immediate block-entity scan still completes without touching the pending slot.
+        let before_a2 = host.players[&2].told.len();
+        assert!(command::run(
+            &mut host,
+            &src2,
+            &invocation(
+                &["hotchunks"],
+                vec![("filter", CommandArgumentValue::String("blocks".into()))],
+            ),
+        ));
+        assert!(host.players[&2].told.len() > before_a2);
+        assert!(SCAN_PENDING.load(Ordering::Relaxed));
+
+        // When Nether ticks, the original requester receives the `items` report.
+        host.dims.get_mut("minecraft:the_nether").unwrap().in_place = true;
+        on_level_tick_post(&mut host, nether);
+        tick(&mut host, 1);
+        assert!(!SCAN_PENDING.load(Ordering::Relaxed));
+        assert!(
+            host.players[&1]
+                .told
+                .iter()
+                .any(|t| text_plain(t).contains("items")),
+            "{:?}",
+            host.players[&1]
+                .told
+                .iter()
+                .map(text_plain)
+                .collect::<Vec<_>>()
+        );
+        state::set(None);
+    }
+
+    #[test]
+    fn deferred_scan_waits_through_next_tick_for_parked_dimension_and_counts_idle() {
+        let _serial = serial();
+        init_state("lag-next-tick-window");
+        let mut host = MockLagHost::new();
+        let ow = MockLagHost::level_ref("minecraft:overworld");
+        let nether = MockLagHost::level_ref("minecraft:the_nether");
+        host.levels_svc.refs = vec![ow, nether];
+        // Simulate running `/hotchunks` during the Nether pass after Overworld is already parked.
+        host.dims.get_mut("minecraft:overworld").unwrap().in_place = false;
+        host.dims.insert(
+            "minecraft:the_nether",
+            MockDim {
+                in_place: true,
+                chunks: vec![[0, 0]],
+                ..MockDim::default()
+            },
+        );
+        host.add_entity(
+            "minecraft:overworld",
+            MockEntity {
+                id: 301,
+                kind: "minecraft:cow".into(),
+                pos: [4.0, 64.0, 4.0],
+                category: MobCategory::Creature,
+                is_enemy: false,
+                is_animal: true,
+            },
+        );
+        let admin = host.add_player(3, 12, "Admin", "minecraft:the_nether", [0.0, 64.0, 0.0], 3);
+        let src = CommandSource::Player {
+            player: admin,
+            permission: PermissionLevel::Admins,
+        };
+
+        assert!(command::run(
+            &mut host,
+            &src,
+            &invocation(&["hotchunks"], vec![]),
+        ));
+        // End of command's tick: Overworld hasn't had its next pass yet, so scan stays pending.
+        tick(&mut host, 1);
+        assert!(SCAN_PENDING.load(Ordering::Relaxed));
+        assert!(host.players[&3].told.is_empty());
+
+        // Next tick: Overworld runs `level_tick_post` and end-of-tick delivers the merged report.
+        host.dims.get_mut("minecraft:overworld").unwrap().in_place = true;
+        on_level_tick_post(&mut host, ow);
+        tick(&mut host, 2);
+        assert!(!SCAN_PENDING.load(Ordering::Relaxed));
+        let lines: Vec<String> = host.players[&3].told.iter().map(text_plain).collect();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("overworld") && l.contains("1 ent")),
+            "{lines:?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains("idle dim")), "{lines:?}");
+
+        // If a parked dimension never ticks even on the next tick, deadline fires with `[1 idle dim]`.
+        host.players.get_mut(&3).unwrap().told.clear();
+        host.dims.get_mut("minecraft:overworld").unwrap().in_place = false;
+        assert!(command::run(
+            &mut host,
+            &src,
+            &invocation(&["hotchunks"], vec![]),
+        ));
+        tick(&mut host, 3);
+        assert!(SCAN_PENDING.load(Ordering::Relaxed));
+        tick(&mut host, 4);
+        assert!(!SCAN_PENDING.load(Ordering::Relaxed));
+        let lines: Vec<String> = host.players[&3].told.iter().map(text_plain).collect();
+        assert!(
+            lines.iter().any(|l| l.contains("[1 idle dim]")),
+            "{lines:?}"
+        );
+        state::set(None);
+    }
+
+    #[test]
+    fn deferred_scan_rechecks_vanish_visibility_at_delivery() {
+        let _serial = serial();
+        init_state("lag-deferred-vanish");
+        let mut host = MockLagHost::new();
+        let ow = MockLagHost::level_ref("minecraft:overworld");
+        let nether = MockLagHost::level_ref("minecraft:the_nether");
+        host.levels_svc.refs = vec![ow, nether];
+        host.dims.insert(
+            "minecraft:the_nether",
+            MockDim {
+                in_place: false,
+                chunks: vec![[3, -2]],
+                ..MockDim::default()
+            },
+        );
+        // Viewer has `staff-tools.lag` but NOT `staff-tools.vanish.see`.
+        let viewer = host.add_player(5, 14, "Mod", "minecraft:overworld", [0.0, 64.0, 0.0], 0);
+        host.node_perms
+            .insert((5, perm::node(perm::LAG).name), Ok(true));
+        host.node_perms
+            .insert((5, perm::node(perm::VANISH_SEE).name), Ok(false));
+        let _staff = host.add_player(
+            6,
+            15,
+            "SecretAdmin",
+            "minecraft:the_nether",
+            [50.0, 128.0, -24.0],
+            3,
+        );
+        host.add_entity(
+            "minecraft:the_nether",
+            MockEntity {
+                id: 401,
+                kind: "minecraft:item".into(),
+                pos: [52.0, 128.0, -24.0],
+                category: MobCategory::Misc,
+                is_enemy: false,
+                is_animal: false,
+            },
+        );
+        let src = CommandSource::Player {
+            player: viewer,
+            permission: PermissionLevel::All,
+        };
+
+        // At command time, SecretAdmin is NOT vanished yet.
+        assert!(command::run(
+            &mut host,
+            &src,
+            &invocation(&["hotchunks"], vec![]),
+        ));
+        assert!(SCAN_PENDING.load(Ordering::Relaxed));
+
+        // SecretAdmin vanishes before the deferred scan delivers.
+        state::with(|s| {
+            s.vanish
+                .as_mut()
+                .unwrap()
+                .set(6, "SecretAdmin", true)
+                .unwrap();
+        });
+        host.dims.get_mut("minecraft:the_nether").unwrap().in_place = true;
+        on_level_tick_post(&mut host, nether);
+        tick(&mut host, 1);
+
+        let lines: Vec<String> = host.players[&5].told.iter().map(text_plain).collect();
+        assert!(
+            lines.iter().any(|l| l.contains("the_nether")),
+            "expected report to be delivered: {lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.contains("SecretAdmin")),
+            "vanished staff must not leak in deferred report: {lines:?}"
+        );
+        state::set(None);
+    }
+
+    #[test]
+    fn profile_start_delivers_unannounced_completed_report_before_starting_next() {
+        let _serial = serial();
+        init_state("lag-profile-preserve");
+        let mut host = MockLagHost::new();
+        let a1 = host.add_player(
+            1,
+            10,
+            "AdminOne",
+            "minecraft:overworld",
+            [0.0, 64.0, 0.0],
+            3,
+        );
+        let a2 = host.add_player(
+            2,
+            11,
+            "AdminTwo",
+            "minecraft:overworld",
+            [0.0, 64.0, 0.0],
+            3,
+        );
+        let src1 = CommandSource::Player {
+            player: a1,
+            permission: PermissionLevel::Admins,
+        };
+        let src2 = CommandSource::Player {
+            player: a2,
+            permission: PermissionLevel::Admins,
+        };
+
+        host.profiler_start_result = Some(Ok(ProfileHandle::new(20)));
+        host.profiler_reports
+            .insert(20, ProfileReport::new(true, 100, 0));
+        assert!(command::run(
+            &mut host,
+            &src1,
+            &invocation(&["staff", "lag", "profile"], vec![]),
+        ));
+
+        // Profile #20 finishes naturally before the next tick-10 poll.
+        host.profiler_reports.get_mut(&20).unwrap().running = false;
+        let before_a1 = host.players[&1].told.len();
+
+        // AdminTwo starts a new profile #21 before tick 10 polls.
+        host.profiler_start_result = Some(Ok(ProfileHandle::new(21)));
+        host.profiler_reports
+            .insert(21, ProfileReport::new(true, 1, 0));
+        assert!(command::run(
+            &mut host,
+            &src2,
+            &invocation(&["staff", "lag", "profile"], vec![]),
+        ));
+
+        // AdminOne received the completed report from #20 before #21 replaced it.
+        assert!(
+            host.players[&1].told[before_a1..]
+                .iter()
+                .any(|t| text_plain(t).contains("done (100t)")),
+            "{:?}",
+            host.players[&1].told[before_a1..]
+                .iter()
+                .map(text_plain)
+                .collect::<Vec<_>>()
+        );
+        assert!(PROFILE_ACTIVE.load(Ordering::Relaxed));
+        state::set(None);
+    }
+
+    #[test]
+    fn profile_stop_refusal_keeps_completion_announcement_armed() {
+        let _serial = serial();
+        init_state("lag-profile-stop-refusal");
+        let mut host = MockLagHost::new();
+        let a1 = host.add_player(
+            1,
+            10,
+            "AdminOne",
+            "minecraft:overworld",
+            [0.0, 64.0, 0.0],
+            3,
+        );
+        let a2 = host.add_player(
+            2,
+            11,
+            "AdminTwo",
+            "minecraft:overworld",
+            [0.0, 64.0, 0.0],
+            3,
+        );
+        let src1 = CommandSource::Player {
+            player: a1,
+            permission: PermissionLevel::Admins,
+        };
+        let src2 = CommandSource::Player {
+            player: a2,
+            permission: PermissionLevel::Admins,
+        };
+
+        host.profiler_start_result = Some(Ok(ProfileHandle::new(30)));
+        host.profiler_reports
+            .insert(30, ProfileReport::new(true, 100, 0));
+        assert!(command::run(
+            &mut host,
+            &src1,
+            &invocation(&["staff", "lag", "profile"], vec![]),
+        ));
+
+        // Profile #30 finishes naturally before AdminTwo runs `/staff lag stop`.
+        host.profiler_reports.get_mut(&30).unwrap().running = false;
+        let before_a1 = host.players[&1].told.len();
+        assert!(command::run(
+            &mut host,
+            &src2,
+            &invocation(&["staff", "lag", "stop"], vec![]),
+        ));
+        assert!(
+            host.players[&2]
+                .told
+                .iter()
+                .any(|t| text_plain(t).contains("No profiler session is running")),
+            "{:?}",
+            host.players[&2]
+                .told
+                .iter()
+                .map(text_plain)
+                .collect::<Vec<_>>()
+        );
+        // Announcement remains armed so the next poll delivers the completed report to AdminOne.
+        assert!(PROFILE_ACTIVE.load(Ordering::Relaxed));
+        tick(&mut host, 10);
+        assert!(!PROFILE_ACTIVE.load(Ordering::Relaxed));
+        assert!(
+            host.players[&1].told[before_a1..]
+                .iter()
+                .any(|t| text_plain(t).contains("done (100t)")),
+            "{:?}",
+            host.players[&1].told[before_a1..]
+                .iter()
+                .map(text_plain)
+                .collect::<Vec<_>>()
         );
         state::set(None);
     }

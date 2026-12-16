@@ -306,19 +306,19 @@ fn send_help(host: &mut dyn ServerHost) {
         (
             "/co apply",
             "/co apply",
-            true,
+            false,
             "apply your active rollback preview",
         ),
         (
             "/co cancel",
             "/co cancel",
-            true,
+            false,
             "cancel your active rollback preview",
         ),
         (
             "/co undo",
             "/co undo",
-            true,
+            false,
             "revert your last rollback or restore",
         ),
         (

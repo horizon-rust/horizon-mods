@@ -3,7 +3,8 @@
 
 use mod_api::text::{TextClick, TextHover, TextStyle};
 use mod_api::{
-    Command, CommandArgumentValue, CommandInvocation, CommandSource, NodeCommand, NodeDefault,
+    Command, CommandArgumentError, CommandArgumentKind, CommandArgumentType, CommandArgumentValue,
+    CommandInvocation, CommandSender, CommandSource, CommandSuggestion, NodeCommand, NodeDefault,
     PermissionError, PermissionLevel, PermissionNode, PermissionNodes, PermissionValue,
     PermissionValueType, PlayerRef, ServerHost, Text,
 };
@@ -62,7 +63,7 @@ const VIEW_USAGES: &[&str] = &[
     "perm log [page:integer]",
     "perm user <player:player_name> info",
     "perm user <player:player_name> menu",
-    "perm user <player:player_name> permission check <node:string>",
+    "perm user <player:player_name> permission check <node:permissions:node>",
     "perm role <role:word> info",
     "perm role <role:word> menu",
     "perm track <track:word> info",
@@ -70,9 +71,9 @@ const VIEW_USAGES: &[&str] = &[
 
 const EDIT_USAGES: &[&str] = &[
     "perm reload",
-    "perm user <player:player_name> permission set <node:string> [value:boolean]",
-    "perm user <player:player_name> permission settemp <node:string> <duration:word> [value:boolean]",
-    "perm user <player:player_name> permission unset <node:string>",
+    "perm user <player:player_name> permission set <spec:permissions:set_spec>",
+    "perm user <player:player_name> permission settemp <spec:permissions:settemp_spec>",
+    "perm user <player:player_name> permission unset <node:permissions:node>",
     "perm user <player:player_name> parent add <role:word>",
     "perm user <player:player_name> parent addtemp <role:word> <duration:word>",
     "perm user <player:player_name> parent remove <role:word>",
@@ -89,9 +90,9 @@ const EDIT_USAGES: &[&str] = &[
     "perm role <role:word> create [weight:integer]",
     "perm role <role:word> delete",
     "perm role <role:word> setweight <weight:integer>",
-    "perm role <role:word> permission set <node:string> [value:boolean]",
-    "perm role <role:word> permission settemp <node:string> <duration:word> [value:boolean]",
-    "perm role <role:word> permission unset <node:string>",
+    "perm role <role:word> permission set <spec:permissions:set_spec>",
+    "perm role <role:word> permission settemp <spec:permissions:settemp_spec>",
+    "perm role <role:word> permission unset <node:permissions:node>",
     "perm role <role:word> parent add <parent:word>",
     "perm role <role:word> parent remove <parent:word>",
     "perm role <role:word> meta set <key:word> <value:text>",
@@ -106,6 +107,130 @@ const EDIT_USAGES: &[&str] = &[
     "perm track <track:word> insert <role:word> <position:integer>",
     "perm track <track:word> remove <role:word>",
 ];
+
+fn known_node_suggestions(prefix: &str) -> Vec<CommandSuggestion> {
+    let (negated, bare) = match prefix.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, prefix),
+    };
+    let mut nodes: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let _ = store::with(|s| {
+        for role in s.config.roles.values() {
+            for g in &role.permissions {
+                nodes.insert(g.node.clone());
+            }
+        }
+    });
+    nodes
+        .into_iter()
+        .filter(|n| n.starts_with(bare))
+        .map(|n| {
+            if negated {
+                CommandSuggestion::new(format!("-{n}"))
+            } else {
+                CommandSuggestion::new(n)
+            }
+        })
+        .collect()
+}
+
+/// Completes permission nodes (including unquoted `*`, `smp.*`, `-smp.*`, `horizon:foo`).
+pub struct NodeArgument;
+
+impl CommandArgumentType for NodeArgument {
+    fn kind(&self) -> CommandArgumentKind {
+        CommandArgumentKind::Greedy
+    }
+
+    fn parse(&self, input: &str) -> Result<String, CommandArgumentError> {
+        Ok(input.to_owned())
+    }
+
+    fn suggest(&self, _: Option<&CommandSender>, prefix: &str) -> Vec<CommandSuggestion> {
+        if prefix.contains(' ') {
+            return Vec::new();
+        }
+        known_node_suggestions(prefix)
+    }
+}
+
+/// Completes `<node> [true|false]` while allowing unquoted wildcards (`*`, `smp.*`, `-smp.*`).
+pub struct SetSpecArgument;
+
+impl CommandArgumentType for SetSpecArgument {
+    fn kind(&self) -> CommandArgumentKind {
+        CommandArgumentKind::Greedy
+    }
+
+    fn parse(&self, input: &str) -> Result<String, CommandArgumentError> {
+        Ok(input.to_owned())
+    }
+
+    fn suggest(&self, _: Option<&CommandSender>, prefix: &str) -> Vec<CommandSuggestion> {
+        let Some(space) = prefix.find(' ') else {
+            return known_node_suggestions(prefix);
+        };
+        let rest_start = space + 1;
+        let rest = &prefix[rest_start..];
+        if rest.contains(' ') {
+            return Vec::new();
+        }
+        ["true", "false"]
+            .into_iter()
+            .filter(|v| v.starts_with(rest))
+            .map(|v| CommandSuggestion::new(v).replacing_from(rest_start))
+            .collect()
+    }
+}
+
+/// Completes `<node> [true|false] <duration>` while allowing unquoted wildcards (`*`, `smp.*`, `-smp.*`).
+pub struct SetTempSpecArgument;
+
+impl CommandArgumentType for SetTempSpecArgument {
+    fn kind(&self) -> CommandArgumentKind {
+        CommandArgumentKind::Greedy
+    }
+
+    fn parse(&self, input: &str) -> Result<String, CommandArgumentError> {
+        Ok(input.to_owned())
+    }
+
+    fn suggest(&self, _: Option<&CommandSender>, prefix: &str) -> Vec<CommandSuggestion> {
+        const DURATIONS: [&str; 5] = ["10m", "1h", "1d", "7d", "30d"];
+        let Some(first_space) = prefix.find(' ') else {
+            return known_node_suggestions(prefix);
+        };
+        let second_start = first_space + 1;
+        let after_first = &prefix[second_start..];
+        let Some(second_space) = after_first.find(' ') else {
+            return ["true", "false"]
+                .into_iter()
+                .chain(DURATIONS)
+                .filter(|v| v.starts_with(after_first))
+                .map(|v| CommandSuggestion::new(v).replacing_from(second_start))
+                .collect();
+        };
+        let third_start = second_start + second_space + 1;
+        let third = &prefix[third_start..];
+        if third.contains(' ') {
+            return Vec::new();
+        }
+        let second_tok = &after_first[..second_space];
+        if second_tok.eq_ignore_ascii_case("true") || second_tok.eq_ignore_ascii_case("false") {
+            DURATIONS
+                .into_iter()
+                .filter(|v| v.starts_with(third))
+                .map(|v| CommandSuggestion::new(v).replacing_from(third_start))
+                .collect()
+        } else {
+            ["true", "false"]
+                .into_iter()
+                .filter(|v| v.starts_with(third))
+                .map(|v| CommandSuggestion::new(v).replacing_from(third_start))
+                .collect()
+        }
+    }
+}
 
 /// The `/perm` usages, each behind its node and, for the built-in handler, the same level (3).
 pub fn usages(commands: &mut Vec<NodeCommand>) {
@@ -183,7 +308,9 @@ fn arg_string(inv: &CommandInvocation, name: &str) -> Option<String> {
         .iter()
         .find(|a| a.name == name)
         .and_then(|a| match &a.value {
-            CommandArgumentValue::String(s) => Some(s.clone()),
+            CommandArgumentValue::String(s) | CommandArgumentValue::Custom { value: s, .. } => {
+                Some(s.clone())
+            }
             _ => None,
         })
 }
@@ -194,16 +321,6 @@ fn arg_int(inv: &CommandInvocation, name: &str) -> Option<i32> {
         .find(|a| a.name == name)
         .and_then(|a| match a.value {
             CommandArgumentValue::Integer(v) => Some(v),
-            _ => None,
-        })
-}
-
-fn arg_bool(inv: &CommandInvocation, name: &str) -> Option<bool> {
-    inv.arguments
-        .iter()
-        .find(|a| a.name == name)
-        .and_then(|a| match a.value {
-            CommandArgumentValue::Boolean(v) => Some(v),
             _ => None,
         })
 }
@@ -368,7 +485,7 @@ fn send_help(host: &mut dyn ServerHost) {
             "grant or negate a player permission node",
         ),
         (
-            "/perm user <player> permission settemp <node> <duration> [true|false]",
+            "/perm user <player> permission settemp <node> [true|false] <duration>",
             "/perm user ",
             false,
             "set a temporary permission node",
@@ -403,7 +520,7 @@ fn send_help(host: &mut dyn ServerHost) {
         (
             "/perm reload",
             "/perm reload",
-            true,
+            false,
             "reload permissions configuration",
         ),
     ];
@@ -646,42 +763,47 @@ fn reload(host: &mut dyn ServerHost) {
     }
 }
 
-/// A node as typed: `<node>` (or `-<node>`), optional `[value:boolean]`, and `<duration>` for `settemp`.
-fn parse_typed_spec(
-    written: &str,
-    value: Option<bool>,
-    duration_raw: Option<&str>,
-    temporary: bool,
-) -> Result<(String, bool, Option<u64>), Said> {
-    let written = written.trim();
-    if written.is_empty() {
-        return Err(said(
-            "bad-usage",
-            &[(
-                "usage",
-                if temporary {
-                    "settemp <node> <duration> [true|false]"
+/// A node as typed: `node`, `-node`, `node true|false`, and for `settemp` LuckPerms'
+/// `<node> [true|false] <duration>` (also accepting `<node> <duration> [true|false]`).
+fn parse_spec(spec: &str, temporary: bool) -> Result<(String, bool, Option<u64>), Said> {
+    let words: Vec<&str> = spec.split_whitespace().collect();
+    let (written, value, duration) = if temporary {
+        match words.as_slice() {
+            [node, dur] => {
+                let d = resolve::parse_duration(dur)
+                    .ok_or_else(|| said("bad-duration", &[("duration", dur)]))?;
+                (*node, true, Some(d))
+            }
+            [node, second, third] => {
+                if let Some(v) = parse_bool_word(second) {
+                    let d = resolve::parse_duration(third)
+                        .ok_or_else(|| said("bad-duration", &[("duration", third)]))?;
+                    (*node, v, Some(d))
+                } else if let Some(v) = parse_bool_word(third) {
+                    let d = resolve::parse_duration(second)
+                        .ok_or_else(|| said("bad-duration", &[("duration", second)]))?;
+                    (*node, v, Some(d))
                 } else {
-                    "set <node> [true|false]"
-                },
-            )],
-        ));
-    }
-    let duration = if temporary {
-        let Some(raw) = duration_raw.map(str::trim).filter(|s| !s.is_empty()) else {
-            return Err(said(
-                "bad-usage",
-                &[("usage", "settemp <node> <duration> [true|false]")],
-            ));
-        };
-        Some(
-            resolve::parse_duration(raw)
-                .ok_or_else(|| said("bad-duration", &[("duration", raw)]))?,
-        )
+                    return Err(said("bad-value", &[("value", second)]));
+                }
+            }
+            _ => {
+                return Err(said(
+                    "bad-usage",
+                    &[("usage", "settemp <node> [true|false] <duration>")],
+                ));
+            }
+        }
     } else {
-        None
+        match words.as_slice() {
+            [node] => (*node, true, None),
+            [node, v] => {
+                let val = parse_bool_word(v).ok_or_else(|| said("bad-value", &[("value", v)]))?;
+                (*node, val, None)
+            }
+            _ => return Err(said("bad-usage", &[("usage", "set <node> [true|false]")])),
+        }
     };
-    let value = value.unwrap_or(true);
     let (node, value) = match written.strip_prefix('-') {
         Some(n) => (n, !value),
         None => (written, value),
@@ -692,14 +814,12 @@ fn parse_typed_spec(
     Ok((node.to_owned(), value, duration))
 }
 
-fn parse_node_args(
-    inv: &CommandInvocation,
-    temporary: bool,
-) -> Result<(String, bool, Option<u64>), Said> {
-    let written = arg_string(inv, "node").unwrap_or_default();
-    let value = arg_bool(inv, "value");
-    let duration = arg_string(inv, "duration");
-    parse_typed_spec(&written, value, duration.as_deref(), temporary)
+fn parse_bool_word(word: &str) -> Option<bool> {
+    match word.to_ascii_lowercase().as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
 }
 
 /// A value typed for a prefix or a meta value: quotes keep the spaces at its ends.
@@ -730,7 +850,10 @@ fn holder_change(
     let key = || arg_string(inv, "key").unwrap_or_default();
     match tail {
         ["permission", which @ ("set" | "settemp")] => {
-            let (node, v, secs) = parse_node_args(inv, *which == "settemp")?;
+            let (node, v, secs) = parse_spec(
+                &arg_string(inv, "spec").unwrap_or_default(),
+                *which == "settemp",
+            )?;
             let expires = secs.map(|d| edit::expiry(now, d)).transpose()?;
             Ok(edit::set_node(h.grants, target, &node, v, expires))
         }
@@ -961,7 +1084,8 @@ fn grant_of_command_allowed(
     let ["permission", which @ ("set" | "settemp")] = tail else {
         return true;
     };
-    match parse_node_args(inv, *which == "settemp") {
+    let spec = arg_string(inv, "spec").unwrap_or_default();
+    match parse_spec(&spec, *which == "settemp") {
         Ok((node, value, _)) => grant_allowed(host, source, &node, value),
         // The change itself says what is wrong with it.
         Err(_) => true,
@@ -1459,41 +1583,70 @@ mod tests {
     use super::*;
 
     #[test]
-    fn node_specs_read_with_typed_arguments() {
+    fn node_specs_parse_unquoted_wildcards_and_luckperms_settemp_order() {
         assert_eq!(
-            parse_typed_spec("smp.eco", None, None, false).unwrap(),
+            parse_spec("smp.eco", false).unwrap(),
             ("smp.eco".into(), true, None)
         );
         assert_eq!(
-            parse_typed_spec("smp.eco", Some(false), None, false).unwrap(),
+            parse_spec("smp.eco false", false).unwrap(),
             ("smp.eco".into(), false, None)
         );
+        assert_eq!(parse_spec("*", false).unwrap(), ("*".into(), true, None));
         assert_eq!(
-            parse_typed_spec("-smp.*", None, None, false).unwrap(),
+            parse_spec("smp.*", false).unwrap(),
+            ("smp.*".into(), true, None)
+        );
+        assert_eq!(
+            parse_spec("-smp.*", false).unwrap(),
             ("smp.*".into(), false, None)
         );
         assert_eq!(
-            parse_typed_spec("*", Some(true), Some("1h"), true).unwrap(),
+            parse_spec("* true 1h", true).unwrap(),
             ("*".into(), true, Some(3600))
         );
         assert_eq!(
-            parse_typed_spec("smp..eco", None, None, false)
-                .unwrap_err()
-                .key,
-            "bad-node"
+            parse_spec("smp.* 7d", true).unwrap(),
+            ("smp.*".into(), true, Some(7 * 86_400))
         );
         assert_eq!(
-            parse_typed_spec("smp.eco", None, Some("soon"), true)
-                .unwrap_err()
-                .key,
+            parse_spec("smp.* false 1h", true).unwrap(),
+            ("smp.*".into(), false, Some(3600))
+        );
+        assert_eq!(
+            parse_spec("smp.* 1h false", true).unwrap(),
+            ("smp.*".into(), false, Some(3600))
+        );
+        assert_eq!(parse_spec("smp..eco", false).unwrap_err().key, "bad-node");
+        assert_eq!(
+            parse_spec("smp.eco maybe", false).unwrap_err().key,
+            "bad-value"
+        );
+        assert_eq!(
+            parse_spec("smp.eco soon", true).unwrap_err().key,
             "bad-duration"
         );
+        // Custom argument parsers accept unquoted wildcards without quotes.
+        for raw in ["*", "smp.*", "-smp.*", "horizon:foo"] {
+            assert_eq!(NodeArgument.parse(raw).unwrap(), raw);
+            assert_eq!(SetSpecArgument.parse(raw).unwrap(), raw);
+            assert_eq!(SetTempSpecArgument.parse(raw).unwrap(), raw);
+        }
+        // Tab completion for set_spec and settemp_spec offers booleans and durations with replace_start.
+        let set_sugg = SetSpecArgument.suggest(None, "smp.* f");
+        assert_eq!(set_sugg.len(), 1);
+        assert_eq!(set_sugg[0].text, "false");
+        assert_eq!(set_sugg[0].replace_start, Some(6));
+
+        let temp_sugg = SetTempSpecArgument.suggest(None, "smp.* true 1");
         assert_eq!(
-            parse_typed_spec("smp.eco", None, None, true)
-                .unwrap_err()
-                .key,
-            "bad-usage"
+            temp_sugg
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["10m", "1h", "1d"]
         );
+        assert!(temp_sugg.iter().all(|s| s.replace_start == Some(11)));
     }
 
     #[test]

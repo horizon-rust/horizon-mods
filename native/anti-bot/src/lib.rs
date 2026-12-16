@@ -520,21 +520,25 @@ impl AntiBot {
                 help_row(
                     "/antibot status",
                     "/antibot status",
+                    true,
                     "show attack mode and traffic counters",
                 ),
                 help_row(
                     "/antibot attack on",
                     "/antibot attack on",
+                    false,
                     "force attack mode on",
                 ),
                 help_row(
                     "/antibot attack off",
                     "/antibot attack off",
+                    false,
                     "end attack mode",
                 ),
                 help_row(
                     "/antibot reload",
                     "/antibot reload",
+                    false,
                     "reload config/anti_bot.toml",
                 ),
             ],
@@ -585,12 +589,20 @@ fn bold_gold(text: impl Into<String>) -> Text {
     Text::literal(text.into()).with_style(style)
 }
 
-fn help_row(syntax: &str, cmd: &str, desc: &str) -> Text {
+fn help_row(syntax: &str, cmd: &str, run: bool, desc: &str) -> Text {
     let mut cmd_style = mod_api::text::TextStyle::default();
     cmd_style.color = Some("white".into());
-    cmd_style.click = Some(mod_api::text::TextClick::RunCommand(cmd.into()));
+    cmd_style.click = Some(if run {
+        mod_api::text::TextClick::RunCommand(cmd.into())
+    } else {
+        mod_api::text::TextClick::SuggestCommand(cmd.into())
+    });
     cmd_style.hover = Some(mod_api::text::TextHover::Text(Box::new(Text::literal(
-        "Click to run",
+        if run {
+            "Click to run"
+        } else {
+            "Click to pre-fill"
+        },
     ))));
     Text::literal("  ")
         .append(Text::literal(syntax).with_style(cmd_style))

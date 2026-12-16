@@ -135,17 +135,17 @@ fn help_lines(staff: bool) -> Vec<Text> {
                 false,
                 "show or set chat slow mode (0 disables)",
             ),
-            help_row("/chatlock", "/chatlock", true, "toggle global chat lock"),
+            help_row("/chatlock", "/chatlock", false, "toggle global chat lock"),
             help_row(
                 "/clearchat",
                 "/clearchat",
-                true,
+                false,
                 "clear chat for online players",
             ),
             help_row(
                 "/chatguard reload",
                 "/chatguard reload",
-                true,
+                false,
                 "reload chat_guard.toml",
             ),
         ]);

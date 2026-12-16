@@ -94,7 +94,7 @@ impl Deaths {
     pub fn record(&self, uuid: u128, snapshot: DeathSnapshot) -> Result<(), String> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let path = self.path(uuid);
-        let mut snapshots: Vec<DeathSnapshot> = store::read_json(&path)?;
+        let mut snapshots: Vec<DeathSnapshot> = store::read_json_or_salvage(&path, |_| Vec::new())?;
         snapshots.insert(0, snapshot);
         snapshots.truncate(MAX_SNAPSHOTS);
         write_json_unique(&path, &snapshots)

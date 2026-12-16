@@ -3,7 +3,7 @@
 //! and multi-region routing via `level_tick_post`.
 
 use mod_api::text::TextClick;
-use mod_api::{HostTransaction, ItemStack, PlayerRef, ServerHost, Tag, Text};
+use mod_api::{GameRuleValue, HostTransaction, ItemStack, PlayerRef, ServerHost, Tag, Text};
 
 use crate::deaths::{DeathSnapshot, MAX_SNAPSHOTS, progress_points};
 use crate::staffmode::SLOTS;
@@ -54,18 +54,30 @@ pub fn decode_stack(host: &dyn ServerHost, saved: &str) -> Option<ItemStack> {
 }
 
 /// Captures a pre-death snapshot inside `Hooks::player_died` (before loot drops and inventory
-/// clearing). Skips players in staff mode so kit items are never snapshotted.
+/// clearing). Skips players in staff mode (or with a pending staff-mode kit restore), spectators,
+/// and deaths under `keep_inventory = true` so kit items or retained inventories are never
+/// snapshotted.
 pub fn capture_death(host: &mut dyn ServerHost, uuid: u128, cause: Option<&str>) {
-    let Some((in_mode, deaths)) = state::with(|s| (s.in_mode.contains(&uuid), s.deaths.clone()))
+    let Some((in_mode, modes, deaths)) =
+        state::with(|s| (s.in_mode.contains(&uuid), s.modes.clone(), s.deaths.clone()))
     else {
         return;
     };
-    if in_mode {
+    if in_mode || modes.holds(uuid) {
+        return;
+    }
+    if matches!(
+        host.game_rule("minecraft:keep_inventory"),
+        Ok(GameRuleValue::Bool(true))
+    ) {
         return;
     }
     let Some(player) = host.player(uuid) else {
         return;
     };
+    if player.is_spectator(host).unwrap_or(false) {
+        return;
+    }
     let name = player
         .name(host)
         .unwrap_or_else(|| state::name_of(host, uuid));
@@ -369,6 +381,19 @@ fn apply_restore(
     force: bool,
     cross_region: bool,
 ) {
+    let in_staff_mode = state::with(|s| (s.in_mode.contains(&target), s.modes.clone()))
+        .is_some_and(|(active, modes)| active || modes.holds(target));
+    if in_staff_mode {
+        let line = message("invrestore-staff-mode", &[("player", name)]);
+        return reply(
+            host,
+            actor,
+            cross_region,
+            line,
+            "invrestore-staff-mode",
+            &[("player", name)],
+        );
+    }
     let Some(player) = host.player(target) else {
         let line = message("invrestore-offline", &[("player", name)]);
         return reply(

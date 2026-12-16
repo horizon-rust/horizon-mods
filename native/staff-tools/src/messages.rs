@@ -71,7 +71,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ),
     (
         "invrestore-list-row",
-        "&e#{index} &7{time} UTC ({ago} ago) &f{items} items, lvl {xp}{cause} &bat {where} &7(click)",
+        "&e#{index} &7{time} UTC ({ago} ago) &f{items} items, lvl {xp}{cause}{status} &bat {where} &7(click)",
     ),
     (
         "invrestore-not-found",
@@ -94,8 +94,20 @@ const DEFAULTS: &[(&str, &str)] = &[
         "&c{player}'s inventory isn't empty ({count} stack(s)). Have them empty it or run /invrestore {player} {index} force to replace it.",
     ),
     (
+        "invrestore-already-restored",
+        "&cDeath #{index} for {player} was already restored by {staff}. Run /invrestore {player} {index} force to restore it again.",
+    ),
+    (
         "invrestore-queued",
         "&7Queued restore of {player}'s death #{index} on their region...",
+    ),
+    (
+        "invrestore-replaced",
+        "&eYour queued restore for {player} was replaced by {staff}.",
+    ),
+    (
+        "invrestore-purged",
+        "&cRestore for {player} was cancelled because their death history was purged.",
     ),
     (
         "invrestore-timeout",
@@ -107,15 +119,23 @@ const DEFAULTS: &[(&str, &str)] = &[
     ),
     (
         "invrestore-skipped",
-        "&eNote: {count} saved stack(s) could not be decoded and were skipped.",
+        "&eNote: {count} slot(s) could not be restored and were left unchanged.",
     ),
     (
         "invrestore-player",
         "&aYour inventory and XP were restored by {staff}.",
     ),
     (
+        "invrestore-player-partial",
+        "&eYour inventory and XP were partially restored by {staff} ({count} slot(s) could not be restored).",
+    ),
+    (
         "invrestore-staff",
         "&7[Staff] {staff} restored {player}'s death #{index} ({items} stack(s), lvl {xp}).",
+    ),
+    (
+        "invrestore-xp-failed",
+        "&cRestored {player}'s inventory, but XP could not be restored and rollback failed ({error}).",
     ),
     ("invrestore-failed", "&cRestore failed: {error}."),
     // Reports.

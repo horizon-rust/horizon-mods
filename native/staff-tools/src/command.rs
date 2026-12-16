@@ -63,10 +63,10 @@ fn page(invocation: &CommandInvocation) -> usize {
     }
 }
 
-fn snapshot_index(invocation: &CommandInvocation) -> usize {
+fn snapshot_index(invocation: &CommandInvocation) -> Option<u64> {
     match invocation.argument("index") {
-        Some(CommandArgumentValue::Integer(index)) => usize::try_from(*index).unwrap_or(0),
-        _ => 1,
+        Some(CommandArgumentValue::Integer(index)) => Some(u64::try_from(*index).unwrap_or(0)),
+        _ => None,
     }
 }
 

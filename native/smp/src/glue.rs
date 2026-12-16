@@ -2653,12 +2653,38 @@ fn perform_console_in(
                 )],
             }
         }
-        ["nick"] => match (arg_str(inv, "name"), arg_str(inv, "nick")) {
+        ["nick"] => match (
+            arg_str(inv, "player").or_else(|| arg_str(inv, "name")),
+            arg_str(inv, "nick"),
+        ) {
             (Some(who), Some(new)) => {
                 let line = format!("nick {who} {new}");
                 let names = ServerNames::read(&dir, smp.economy.as_ref().ok());
                 match &mut smp.nicks {
-                    Ok(n) => n.command(&me, &names, 0, now, &line).unwrap_or_default(),
+                    Ok(n) => {
+                        let mut out = n.command(&me, &names, 0, now, &line).unwrap_or_default();
+                        if out.is_empty() && !n.pending.is_empty() {
+                            let pending = std::mem::take(&mut n.pending);
+                            for change in pending {
+                                let real = names.name_of(change.uuid).unwrap_or_default();
+                                for line in n.apply(&change, &real, now) {
+                                    match line {
+                                        Out::Tell(0, text) => out.push(Out::Reply(text)),
+                                        other => out.push(other),
+                                    }
+                                }
+                                let shown = change.nick.as_ref().map(|s| format!("~{s}"));
+                                if players.iter().any(|p| p.uuid == change.uuid)
+                                    && game.native_set_nickname(change.uuid, shown.as_deref())
+                                {
+                                    smp.nicks_shown.insert(change.uuid);
+                                } else {
+                                    smp.nicks_shown.remove(&change.uuid);
+                                }
+                            }
+                        }
+                        out
+                    }
                     Err(_) => vec![Out::Error(
                         "Nicknames are off: nicks.json can't be read (see the server log).".into(),
                     )],
@@ -5479,6 +5505,9 @@ pub fn closed() {
 }
 
 #[cfg(test)]
+static STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
 mod auction_provenance_tests {
     use super::*;
 
@@ -5614,6 +5643,7 @@ mod auction_provenance_tests {
 
     #[test]
     fn rtp_level_tick_skips_unowned_chunks_and_advances_once_per_four_ticks() {
+        let _serial = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use mod_api::__private::game::{BackendMutRefOf, BackendRefOf};
         use mod_api::__private::parts_installation::{block_key, block_key_slot};
         use mod_api::prelude::{
@@ -5815,8 +5845,6 @@ mod console_tests {
     };
     use std::sync::Arc;
 
-    static SERIAL: Mutex<()> = Mutex::new(());
-
     struct ConsoleTestHost {
         inner: FakeHost,
     }
@@ -5881,7 +5909,13 @@ mod console_tests {
         }
     }
 
-    mod_api::impl_host_areas!(ConsoleTestHost, except(recipes));
+    impl mod_api::prelude::PlayersHost for ConsoleTestHost {
+        fn player(&self, uuid: u128) -> Option<mod_api::PlayerRef> {
+            self.inner.player(uuid)
+        }
+    }
+
+    mod_api::impl_host_areas!(ConsoleTestHost, except(recipes, players));
     mod_api::impl_server_host_areas!(ConsoleTestHost, except(services));
 
     fn scratch_world(name: &str) -> PathBuf {
@@ -5920,7 +5954,7 @@ mod console_tests {
 
     #[test]
     fn console_runs_economy_market_ledger_and_admin_commands_cleanly() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         closed();
         let world = scratch_world("eco-market");
         let smp_dir = world.join(smp_store::DIR);
@@ -6117,6 +6151,25 @@ mod console_tests {
         let (ran, lines) = run(&mut host, &world, &console, &inv(&["warps"], vec![]));
         assert!(ran);
         assert!(!lines.is_empty());
+
+        // /nick <player> <nick> uses the `player` arg name from the disambiguated usage
+        let (ran, lines) = run(
+            &mut host,
+            &world,
+            &console,
+            &inv(
+                &["nick"],
+                vec![
+                    ("player", CommandArgumentValue::String("Alice".into())),
+                    ("nick", CommandArgumentValue::String("Sunny".into())),
+                ],
+            ),
+        );
+        assert!(ran);
+        assert!(
+            lines.iter().any(|l| l.contains("Sunny")),
+            "expected console /nick to set Alice's nick to Sunny, got {lines:?}"
+        );
 
         // Player-only SMP command returns a clean error without panicking
         let (ran, lines) = run(&mut host, &world, &console, &inv(&["sell"], vec![]));

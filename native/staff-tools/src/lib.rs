@@ -247,7 +247,11 @@ impl Hooks for Mod {
             let veins = crate::xray::discover_adjacent_veins(dim, pos, &mut read_block);
             let now = crate::store::now_ms();
             state::with(|s| {
-                if let Some(alert) = s.xray.rock_break(uuid, dim, pos, now, &veins, thresholds) {
+                let alert = s.xray.rock_break(uuid, dim, pos, now, &veins, thresholds);
+                if let Some(name) = s.online_names.get(&uuid).cloned() {
+                    s.xray.set_name(uuid, &name);
+                }
+                if let Some(alert) = alert {
                     s.xray_alerts.push(alert);
                     s.save_xray();
                 } else {
@@ -531,6 +535,7 @@ impl Hooks for Mod {
         let Some((vanished, frozen)) = state::with(|s| {
             s.entities.retain(|_, u| *u != uuid);
             s.entities.insert(entity, uuid);
+            s.online_names.insert(uuid, name.to_owned());
             s.xray.set_name(uuid, name);
             (s.vanished(uuid), s.frozen(uuid))
         }) else {
@@ -608,6 +613,7 @@ impl Hooks for Mod {
         let uuid = event.player;
         state::with(|s| {
             s.entities.retain(|_, u| *u != uuid);
+            s.online_names.remove(&uuid);
             s.in_mode.remove(&uuid);
             s.restores.remove(&uuid);
             s.restock_due.remove(&uuid);

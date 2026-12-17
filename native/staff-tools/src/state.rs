@@ -99,6 +99,7 @@ pub struct State {
     pub xray: XrayState,
     pub xray_dirty: bool,
     pub xray_alerts: Vec<crate::xray::Alert>,
+    pub online_names: HashMap<u128, String>,
     pub block_states: HashMap<mod_api::BlockState, std::sync::Arc<str>>,
     pub ticks: u64,
     /// Incremented once a second on the global tick; each player's region runs its per-second
@@ -167,6 +168,7 @@ impl State {
             }),
             xray_dirty: false,
             xray_alerts: Vec::new(),
+            online_names: HashMap::new(),
             block_states: HashMap::new(),
             ticks: 0,
             second_epoch: 0,

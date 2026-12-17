@@ -318,7 +318,7 @@ fn xray(host: &mut dyn ServerHost, actor: &Actor, invocation: &CommandInvocation
         else if reset { actor.say(host, Text::literal("Usage: /staff xray reset <player>")); }
         else {
             let rows = state::with(|s| s.xray.players.iter().filter(|(_, p)| p.max_cusum > 0.0).map(|(u,p)| format!("{u}: CUSUM {:.1}, buried {}, exposed {}, blocks {}", p.max_cusum,p.buried_veins,p.exposed_veins,p.rock_broken)).collect::<Vec<_>>()).unwrap_or_default();
-            actor.say(host, Text::literal(if rows.is_empty() { "No xray scores." } else { &rows.join("\n") }));
+            if rows.is_empty() { actor.say(host, Text::literal("No xray scores.")); } else { actor.say(host, Text::literal(&rows.join("\n"))); }
         }
         return;
     };

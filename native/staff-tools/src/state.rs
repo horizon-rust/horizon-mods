@@ -97,6 +97,7 @@ pub struct State {
     pub pull_back: Vec<u128>,
     pub lag: LagState,
     pub xray: XrayState,
+    pub xray_alerts: Vec<crate::xray::Alert>,
     pub ticks: u64,
     /// Incremented once a second on the global tick; each player's region runs its per-second
     /// housekeeping (lost powers, staff-mode restore retry, vanish fire/air) once per epoch.
@@ -159,6 +160,7 @@ impl State {
             pull_back: Vec::new(),
             lag: LagState::default(),
             xray: store::read_json(&dir.join("xray.json")).unwrap_or_else(|e| { eprintln!("[staff-tools] {e}"); XrayState::default() }),
+            xray_alerts: Vec::new(),
             ticks: 0,
             second_epoch: 0,
             player_second: HashMap::new(),

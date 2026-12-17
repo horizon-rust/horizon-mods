@@ -15,6 +15,9 @@ behaviour for behaviour: the lectern/sign discovery, the villager lookup, the
 traded-at-this-level check, the offer slot, the price table, the double-price
 treasure tag, the happy and angry particles, the yes/no sound and the 200-tick glow all follow `LibrarianCore`.
 
+Their feedback goes to a player, so a console or command block running `/reroll`
+gets the game's unknown-command line instead.
+
 The original's `/reroll` family is ported too: the help line, `setup` (a trapped
 booth built from your position and facing), `list` (seven enchantments a page),
 `find` (glow the villagers selling one) and `clear`.

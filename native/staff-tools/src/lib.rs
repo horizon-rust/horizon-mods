@@ -36,7 +36,7 @@ mod vanish;
 mod whispers;\nmod xray;
 
 use mod_api::{
-    Flow, Hand, Hooks, HostSide, InteractionResult, LevelSide, ServerHost, ServerTickPhase,
+    Flow, Hand, Hooks, HostSide, InteractionResult, LevelHost, LevelSide, ServerHost, ServerTickPhase,
     TriState,
 };
 
@@ -160,6 +160,30 @@ impl Hooks for Mod {
     }
 
     /// The mod runs on dedicated servers only.
+    fn block_changed_by(&self, level: &dyn LevelHost, event: &mut mod_api::BlockChangedByEvent<'_>) {
+        let uuid = match event.cause {
+            mod_api::BlockChangeCause::Player { uuid } => *uuid,
+            _ => return,
+        };
+        let Some(old) = level.state_string(event.old) else { return; };
+        let Some(new) = level.state_string(event.new) else { return; };
+        if !matches!(new.split('[').next().unwrap_or(&new), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air") { return; }
+        let old_id = old.split('[').next().unwrap_or(&old);
+        let dimension = match event.dimension.key().id() {
+            "minecraft:the_nether" => crate::xray::Dimension::Nether,
+            "minecraft:overworld" => crate::xray::Dimension::Overworld,
+            _ => return,
+        };
+        state::with(|s| {
+            if old_id.ends_with("diamond_ore") || old_id == "minecraft:ancient_debris" {
+                s.xray.direct_target_break(uuid, &[[event.pos.x, event.pos.y, event.pos.z]]);
+            } else if event.pos.y <= if matches!(dimension, crate::xray::Dimension::Nether) { 35 } else { 16 } && s.config.xray.enabled {
+                let _ = s.xray.rock_break(uuid, dimension, [event.pos.x, event.pos.y, event.pos.z], crate::store::now_ms(), None, false, s.config.xray.alert_threshold, s.config.xray.repeat_step);
+                s.save_xray();
+            }
+        });
+    }
+
     fn server_started(&self, host: &mut dyn ServerHost, event: &mut mod_api::ServerStartedEvent) {
         state::set(event.dedicated.then(|| load(host)));
     }

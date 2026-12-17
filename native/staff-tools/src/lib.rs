@@ -37,8 +37,8 @@ mod whispers;
 mod xray;
 
 use mod_api::{
-    Flow, Hand, Hooks, HostSide, InteractionResult, LevelHost, LevelSide, ServerHost, ServerTickPhase,
-    TriState,
+    Flow, Hand, Hooks, HostSide, InteractionResult, LevelHost, LevelSide, ServerHost,
+    ServerTickPhase, TriState,
 };
 
 use crate::lastpos::LastPosition;
@@ -160,29 +160,101 @@ impl Hooks for Mod {
         cancel(command::run(host, event.source, event.command))
     }
 
-    /// The mod runs on dedicated servers only.
-    fn block_changed_by(&self, level: &dyn LevelHost, event: &mut mod_api::BlockChangedByEvent<'_>) {
+    /// Track player underground mining for the live Buried-Vein Wald CUSUM detector.
+    fn block_changed_by(
+        &self,
+        level: &dyn LevelHost,
+        event: &mut mod_api::BlockChangedByEvent<'_>,
+    ) {
         let uuid = match event.cause {
             mod_api::BlockChangeCause::Player { uuid } => *uuid,
             _ => return,
         };
-        let Some(old) = level.state_string(event.old) else { return; };
-        let Some(new) = level.state_string(event.new) else { return; };
-        if !matches!(new.split('[').next().unwrap_or(&new), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air") { return; }
-        let old_id = old.split('[').next().unwrap_or(&old);
-        let dimension = match event.dimension.key().id() {
-            "minecraft:the_nether" => crate::xray::Dimension::Nether,
-            "minecraft:overworld" => crate::xray::Dimension::Overworld,
-            _ => return,
+        let Some(dim) = crate::xray::Dimension::from_id(event.dimension.key().id()) else {
+            return;
         };
-        state::with(|s| {
-            if old_id.ends_with("diamond_ore") || old_id == "minecraft:ancient_debris" {
-                s.xray.direct_target_break(uuid, &[[event.pos.x, event.pos.y, event.pos.z]]);
-            } else if event.pos.y <= if matches!(dimension, crate::xray::Dimension::Nether) { 35 } else { 16 } && s.config.xray.enabled {
-                if let Some(alert) = s.xray.rock_break(uuid, dimension, [event.pos.x, event.pos.y, event.pos.z], crate::store::now_ms(), None, false, s.config.xray.alert_threshold, s.config.xray.repeat_step) { s.xray_alerts.push(alert); }
-                s.save_xray();
+        let pos = [event.pos.x, event.pos.y, event.pos.z];
+        if pos[1] > dim.y_max() {
+            return;
+        }
+        let Some((enabled, thresholds, old_str, new_str)) = state::with(|s| {
+            let mut resolve = |st: mod_api::BlockState| -> Option<std::sync::Arc<str>> {
+                if let Some(cached) = s.block_states.get(&st) {
+                    return Some(cached.clone());
+                }
+                let text: std::sync::Arc<str> = level.state_string(st)?.into();
+                s.block_states.insert(st, text.clone());
+                Some(text)
+            };
+            let old = resolve(event.old)?;
+            let new = resolve(event.new)?;
+            let cfg = &s.config.xray;
+            Some((
+                cfg.enabled,
+                crate::xray::Thresholds {
+                    alert_threshold: cfg.alert_threshold,
+                    repeat_step: cfg.repeat_step,
+                    cooldown_ms: cfg.cooldown_seconds.saturating_mul(1000),
+                },
+                old,
+                new,
+            ))
+        })
+        .flatten() else {
+            return;
+        };
+        if !enabled {
+            return;
+        }
+        let old_id = crate::xray::block_id(&old_str);
+        let new_id = crate::xray::block_id(&new_str);
+        if old_id == new_id {
+            return;
+        }
+        // Player placed a target ore (Silk Touch / build) -> ignore it for future scoring.
+        if crate::xray::is_target_ore(dim, new_id) {
+            state::with(|s| {
+                s.xray.mark_target_placed(dim, pos);
+                s.xray_dirty = true;
+            });
+            return;
+        }
+        if !crate::xray::is_air(new_id) {
+            return;
+        }
+        // Fast local block reader using LevelHost (no State lock held while inspecting chunks).
+        let mut local_cache: std::collections::HashMap<mod_api::BlockState, String> =
+            std::collections::HashMap::new();
+        let mut read_block = |p: [i32; 3]| -> Option<String> {
+            let st = level.block_state(p)?;
+            if let Some(id) = local_cache.get(&st) {
+                return Some(id.clone());
             }
-        });
+            let full = level.state_string(st)?;
+            let id = crate::xray::block_id(&full).to_owned();
+            local_cache.insert(st, id.clone());
+            Some(id)
+        };
+        if crate::xray::is_target_ore(dim, old_id) {
+            let vein = crate::xray::flood_vein(dim, pos, &mut read_block);
+            state::with(|s| {
+                s.xray.direct_target_break(dim, &vein);
+                s.xray_dirty = true;
+            });
+            return;
+        }
+        if crate::xray::is_underground_rock(dim, old_id) {
+            let veins = crate::xray::discover_adjacent_veins(dim, pos, &mut read_block);
+            let now = crate::store::now_ms();
+            state::with(|s| {
+                if let Some(alert) = s.xray.rock_break(uuid, dim, pos, now, &veins, thresholds) {
+                    s.xray_alerts.push(alert);
+                    s.save_xray();
+                } else {
+                    s.xray_dirty = true;
+                }
+            });
+        }
     }
 
     fn server_started(&self, host: &mut dyn ServerHost, event: &mut mod_api::ServerStartedEvent) {
@@ -285,13 +357,63 @@ impl Hooks for Mod {
             if second {
                 s.second_epoch = s.second_epoch.wrapping_add(1);
             }
-            (s.ticks, second, std::mem::take(&mut s.outbox), std::mem::take(&mut s.xray_alerts))
+            if s.ticks % 600 == 0 && s.xray_dirty {
+                s.save_xray();
+            }
+            (
+                s.ticks,
+                second,
+                std::mem::take(&mut s.outbox),
+                std::mem::take(&mut s.xray_alerts),
+            )
         }) else {
             return;
         };
         for alert in xray_alerts {
-            let line = mod_api::Text::literal(format!("[XRAY] player {} {:?} CUSUM {:.1}, buried veins {}, blocks {}, at {},{},{}", alert.player, alert.dimension, alert.cusum, alert.buried_veins, alert.rock_broken, alert.position[0], alert.position[1], alert.position[2]));
-            for uuid in perm::holders(host, perm::XRAY) { tell(host, uuid, line.clone()); }
+            let name = state::name_of(host, alert.player);
+            let rpb = if alert.buried_veins > 0 {
+                format!(
+                    "{:.1}",
+                    alert.rock_broken as f64 / alert.buried_veins as f64
+                )
+            } else {
+                "-".into()
+            };
+            let [x, y, z] = alert.position;
+            let detail = format!(
+                "{} CUSUM {:.1} (peak {:.1}), {} buried veins, {} blk/vein at {} {} {}",
+                alert.dimension.short(),
+                alert.cusum,
+                alert.max_cusum,
+                alert.buried_veins,
+                rpb,
+                x,
+                y,
+                z
+            );
+            state::with(|s| {
+                s.xray.set_name(alert.player, &name);
+                let _ = s.log.append(&crate::log::Entry {
+                    time: store::now_ms(),
+                    by: String::new(),
+                    by_name: "xray".into(),
+                    action: "xray-alert".into(),
+                    target: store::uuid_string(alert.player),
+                    target_name: name.clone(),
+                    detail: detail.clone(),
+                });
+            });
+            for staff_uuid in perm::holders(host, perm::XRAY) {
+                if staff_uuid == alert.player {
+                    continue;
+                }
+                let same_dim = host
+                    .player(staff_uuid)
+                    .and_then(|p| p.dimension(host))
+                    .is_some_and(|d| d.to_string() == alert.dimension.id());
+                let line = command::xray_alert_text(&name, &alert, &rpb, same_dim);
+                tell(host, staff_uuid, line);
+            }
         }
         for q in lines {
             let theirs = q
@@ -409,6 +531,7 @@ impl Hooks for Mod {
         let Some((vanished, frozen)) = state::with(|s| {
             s.entities.retain(|_, u| *u != uuid);
             s.entities.insert(entity, uuid);
+            s.xray.set_name(uuid, name);
             (s.vanished(uuid), s.frozen(uuid))
         }) else {
             return;
@@ -465,6 +588,9 @@ impl Hooks for Mod {
                 && let Err(e) = last.left(uuid, position)
             {
                 eprintln!("[staff-tools] {e}");
+            }
+            if s.xray_dirty {
+                s.save_xray();
             }
             s.frozen(uuid)
         });

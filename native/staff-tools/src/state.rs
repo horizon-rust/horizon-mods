@@ -97,7 +97,9 @@ pub struct State {
     pub pull_back: Vec<u128>,
     pub lag: LagState,
     pub xray: XrayState,
+    pub xray_dirty: bool,
     pub xray_alerts: Vec<crate::xray::Alert>,
+    pub block_states: HashMap<mod_api::BlockState, std::sync::Arc<str>>,
     pub ticks: u64,
     /// Incremented once a second on the global tick; each player's region runs its per-second
     /// housekeeping (lost powers, staff-mode restore retry, vanish fire/air) once per epoch.
@@ -159,8 +161,13 @@ impl State {
             anchors: HashMap::new(),
             pull_back: Vec::new(),
             lag: LagState::default(),
-            xray: store::read_json(&dir.join("xray.json")).unwrap_or_else(|e| { eprintln!("[staff-tools] {e}"); XrayState::default() }),
+            xray: store::read_json(&dir.join("xray.json")).unwrap_or_else(|e| {
+                eprintln!("[staff-tools] {e}");
+                XrayState::default()
+            }),
+            xray_dirty: false,
             xray_alerts: Vec::new(),
+            block_states: HashMap::new(),
             ticks: 0,
             second_epoch: 0,
             player_second: HashMap::new(),
@@ -175,8 +182,11 @@ impl State {
         self.vanish.as_ref().is_ok_and(|v| v.is(uuid))
     }
 
-    pub fn save_xray(&self) {
-        if let Err(e) = store::write_json(&self.dir.join("xray.json"), &self.xray) { eprintln!("[staff-tools] xray.json: {e}"); }
+    pub fn save_xray(&mut self) {
+        self.xray_dirty = false;
+        if let Err(e) = store::write_json(&self.dir.join("xray.json"), &self.xray) {
+            eprintln!("[staff-tools] xray.json: {e}");
+        }
     }
 
     pub fn save_toggles(&self) {

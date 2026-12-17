@@ -9,7 +9,7 @@ pub struct Config {
     pub staff_mode: StaffMode,
     pub reports: Reports,
     pub purge: Purge,
-    pub socialspy: SocialSpy,
+    pub socialspy: SocialSpy,\n    pub xray: Xray,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

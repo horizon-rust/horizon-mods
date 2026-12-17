@@ -24,7 +24,8 @@ use crate::messages::Messages;
 use crate::reports::Reports;
 use crate::staffmode::Modes;
 use crate::vanish::Vanish;
-use crate::whispers::WhisperLog;\nuse crate::xray::XrayState;
+use crate::whispers::WhisperLog;
+use crate::xray::XrayState;
 use crate::{migrate, perm, store};
 
 /// The toggles that outlast a restart, in `toggles.json`, by UUID.
@@ -94,7 +95,8 @@ pub struct State {
     pub anchors: HashMap<u128, (String, [f64; 3])>,
     /// Frozen players to put back at their anchor at the tick's end.
     pub pull_back: Vec<u128>,
-    pub lag: LagState,\n    pub xray: XrayState,
+    pub lag: LagState,
+    pub xray: XrayState,
     pub ticks: u64,
     /// Incremented once a second on the global tick; each player's region runs its per-second
     /// housekeeping (lost powers, staff-mode restore retry, vanish fire/air) once per epoch.
@@ -155,7 +157,8 @@ impl State {
             report_menus_pending: Vec::new(),
             anchors: HashMap::new(),
             pull_back: Vec::new(),
-            lag: LagState::default(),\n            xray: store::read_json(&dir.join("xray.json")).unwrap_or_else(|e| { eprintln!("[staff-tools] {e}"); XrayState::default() }),
+            lag: LagState::default(),
+            xray: store::read_json(&dir.join("xray.json")).unwrap_or_else(|e| { eprintln!("[staff-tools] {e}"); XrayState::default() }),
             ticks: 0,
             second_epoch: 0,
             player_second: HashMap::new(),
@@ -170,7 +173,11 @@ impl State {
         self.vanish.as_ref().is_ok_and(|v| v.is(uuid))
     }
 
-    pub fn save_xray(&self) {\n        if let Err(e) = store::write_json(&self.dir.join("xray.json"), &self.xray) { eprintln!("[staff-tools] xray.json: {e}"); }\n    }\n\n    pub fn save_toggles(&self) {
+    pub fn save_xray(&self) {
+        if let Err(e) = store::write_json(&self.dir.join("xray.json"), &self.xray) { eprintln!("[staff-tools] xray.json: {e}"); }
+    }
+
+    pub fn save_toggles(&self) {
         if let Err(e) = store::write_json(&self.dir.join("toggles.json"), &self.toggles) {
             eprintln!("[staff-tools] {e}");
         }

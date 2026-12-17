@@ -179,7 +179,7 @@ impl Hooks for Mod {
             if old_id.ends_with("diamond_ore") || old_id == "minecraft:ancient_debris" {
                 s.xray.direct_target_break(uuid, &[[event.pos.x, event.pos.y, event.pos.z]]);
             } else if event.pos.y <= if matches!(dimension, crate::xray::Dimension::Nether) { 35 } else { 16 } && s.config.xray.enabled {
-                let _ = s.xray.rock_break(uuid, dimension, [event.pos.x, event.pos.y, event.pos.z], crate::store::now_ms(), None, false, s.config.xray.alert_threshold, s.config.xray.repeat_step);
+                if let Some(alert) = s.xray.rock_break(uuid, dimension, [event.pos.x, event.pos.y, event.pos.z], crate::store::now_ms(), None, false, s.config.xray.alert_threshold, s.config.xray.repeat_step) { s.xray_alerts.push(alert); }
                 s.save_xray();
             }
         });

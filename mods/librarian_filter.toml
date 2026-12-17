@@ -14,6 +14,10 @@ A port of the Fabric mod `librarian-filter` (Easy librarian trade mod) by IGxxD!
 behaviour for behaviour: the lectern/sign discovery, the villager lookup, the
 traded-at-this-level check, the offer slot, the price table, the double-price
 treasure tag, the happy and angry particles, the yes/no sound and the 200-tick glow all follow `LibrarianCore`.
+
+One thing the server side cannot read is an enchantment's own `max_level`, so a
+sign that names an enchantment without a level asks for one instead of assuming
+its maximum.
 The original is CC0-1.0.
 """
 authors = ["IGxxD! (original librarian-filter)", "jiaozhu114 (Horizon port)"]

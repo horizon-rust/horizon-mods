@@ -22,6 +22,11 @@ The original's `/reroll` family is ported too: the help line, `setup` (a trapped
 booth built from your position and facing), `list` (seven enchantments a page),
 `find` (glow the villagers selling one) and `clear`.
 
+This mod changes villagers on the server, so on a multiplayer server every player
+sees the new trade and `/reroll setup` hands out stacks and builds a booth.
+Check the server's rules before using it, and only run it where the operator
+allows it; on a shared world, take a backup first.
+
 One thing the server side cannot read is an enchantment's own `max_level`, so a
 sign that names an enchantment without a level asks for one instead of assuming
 its maximum, and `list` shows the level and price as `?`.

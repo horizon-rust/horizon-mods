@@ -33,7 +33,7 @@ mod state;
 mod store;
 mod text;
 mod vanish;
-mod whispers;
+mod whispers;\nmod xray;
 
 use mod_api::{
     Flow, Hand, Hooks, HostSide, InteractionResult, LevelSide, ServerHost, ServerTickPhase,

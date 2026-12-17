@@ -48,7 +48,7 @@ const USAGES: &[(&str, &str)] = &[
     ("staff lastpos <player:player_name>", perm::LASTPOS),
     ("staff log", perm::LOG),
     ("staff log <player:player_name>", perm::LOG),
-    ("staff log <player:player_name> <page:integer>", perm::LOG),
+    ("staff log <player:player_name> <page:integer>", perm::LOG),\n    ("staff xray", perm::XRAY),\n    ("staff xray <player:player_name>", perm::XRAY),\n    ("staff xray reset <player:player_name>", perm::XRAY),
     ("staff purge <player:player_name>", perm::PURGE),
     ("staff lag", perm::LAG),
     ("staff lag chunks", perm::LAG),
@@ -276,6 +276,8 @@ pub fn run(
                 actions::last_position(host, actor, uuid, &name);
             }
         }
+        ["staff", "xray"] => xray(host, actor, invocation, false),
+        ["staff", "xray", "reset"] => xray(host, actor, invocation, true),
         ["staff", "log"] => {
             let name = word(invocation, "player");
             let found = name.and_then(|n| state::find_player(host, n));
@@ -307,6 +309,26 @@ pub fn run(
         _ => {}
     }
     true
+}
+
+fn xray(host: &mut dyn ServerHost, actor: &Actor, invocation: &CommandInvocation, reset: bool) {
+    let name = word(invocation, "player");
+    let Some((uuid, shown)) = name.and_then(|n| state::find_player(host, n)) else {
+        if let Some(n) = name { actor.answer(host, "unknown-player", &[("player", n)]); }
+        else if reset { actor.say(host, Text::literal("Usage: /staff xray reset <player>")); }
+        else {
+            let rows = state::with(|s| s.xray.players.iter().filter(|(_, p)| p.max_cusum > 0.0).map(|(u,p)| format!("{u}: CUSUM {:.1}, buried {}, exposed {}, blocks {}", p.max_cusum,p.buried_veins,p.exposed_veins,p.rock_broken)).collect::<Vec<_>>()).unwrap_or_default();
+            actor.say(host, Text::literal(if rows.is_empty() { "No xray scores." } else { &rows.join("\n") }));
+        }
+        return;
+    };
+    if reset {
+        state::with(|s| { s.xray.reset(uuid); s.save_xray(); });
+        actor.say(host, Text::literal(&format!("Reset xray counters for {shown}.")));
+        return;
+    }
+    let line = state::with(|s| s.xray.players.get(&uuid).map(|p| format!("{shown}: CUSUM {:.1}, peak {:.1}, buried {}, exposed {}, blocks {}", p.cusum,p.max_cusum,p.buried_veins,p.exposed_veins,p.rock_broken))).flatten().unwrap_or_else(|| format!("{shown}: no xray score."));
+    actor.say(host, Text::literal(&line));
 }
 
 fn help_row(syntax: &str, cmd: &str, run: bool, desc: &str) -> Text {

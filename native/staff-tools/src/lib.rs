@@ -279,16 +279,20 @@ impl Hooks for Mod {
         if !matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
             return;
         }
-        let Some((ticks, second, lines)) = state::with(|s| {
+        let Some((ticks, second, lines, xray_alerts)) = state::with(|s| {
             s.ticks += 1;
             let second = s.ticks % 20 == 0;
             if second {
                 s.second_epoch = s.second_epoch.wrapping_add(1);
             }
-            (s.ticks, second, std::mem::take(&mut s.outbox))
+            (s.ticks, second, std::mem::take(&mut s.outbox), std::mem::take(&mut s.xray_alerts))
         }) else {
             return;
         };
+        for alert in xray_alerts {
+            let line = mod_api::Text::literal(format!("[XRAY] player {} {:?} CUSUM {:.1}, buried veins {}, blocks {}, at {},{},{}", alert.player, alert.dimension, alert.cusum, alert.buried_veins, alert.rock_broken, alert.position[0], alert.position[1], alert.position[2]));
+            for uuid in perm::holders(host, perm::XRAY) { tell(host, uuid, line.clone()); }
+        }
         for q in lines {
             let theirs = q
                 .skip

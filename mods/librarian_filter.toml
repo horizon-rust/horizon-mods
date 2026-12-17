@@ -15,9 +15,13 @@ behaviour for behaviour: the lectern/sign discovery, the villager lookup, the
 traded-at-this-level check, the offer slot, the price table, the double-price
 treasure tag, the happy and angry particles, the yes/no sound and the 200-tick glow all follow `LibrarianCore`.
 
+The original's `/reroll` family is ported too: the help line, `setup` (a trapped
+booth built from your position and facing), `list` (seven enchantments a page),
+`find` (glow the villagers selling one) and `clear`.
+
 One thing the server side cannot read is an enchantment's own `max_level`, so a
 sign that names an enchantment without a level asks for one instead of assuming
-its maximum.
+its maximum, and `list` shows the level and price as `?`.
 The original is CC0-1.0.
 """
 authors = ["IGxxD! (original librarian-filter)", "jiaozhu114 (Horizon port)"]
@@ -35,5 +39,5 @@ version = "0.1.0"
 published = "2026-12-18"
 game = "26.3"
 file = "librarian_filter.hmod"
-sha256 = "5ca82883b3578bfa9b14a9f839d484d20732f693fa018f13a7740b5b33ed76c9"
-changelog = "First release. Sign + right-click lectern workflow ported function for function from LibrarianCore: level parsing, matching priority, the original's 42-entry price table, the double_trade_price tag, happy/angry particles, yes/no sounds, 200-tick glow. Localised names are read at run time through host.translate (datapack max_level does not answer, so a sign without a level asks for one instead of guessing)."
+sha256 = "3dc6e3b95b9672b6043fb341b1ec56eff15443c33cf51f8327bc34da87809c45"
+changelog = "First release. Sign + right-click lectern workflow ported function for function from LibrarianCore: level parsing, matching priority, the original's 42-entry price table, the double_trade_price tag, happy/angry particles, yes/no sounds, 200-tick glow, and the /reroll family (help, setup, list, find, clear). Localised names are read at run time through host.translate (datapack max_level does not answer, so a sign without a level asks for one instead of guessing)."

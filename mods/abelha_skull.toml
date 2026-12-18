@@ -49,6 +49,14 @@ tags = ["bee", "moonskull"]
 screenshots = ["screenshots/abelha_skull/1.png"]
 
 [[versions]]
+version = "9.9.9"
+published = "2026-12-18"
+game = "26.3"
+file = "abelha_skull-9.9.9.zip"
+sha256 = "3390ba5c75d16ada408f5a3d68e6d567d6d1388e487836ee3479ed2b5cd1580e"
+changelog = "staging test 2922"
+
+[[versions]]
 version = "1.0.0-fix"
 published = "2026-11-22"
 game = "26.3"

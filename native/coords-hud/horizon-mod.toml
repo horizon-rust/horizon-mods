@@ -1,6 +1,6 @@
 id = "coords_hud"
 name = "Coordinates HUD"
-version = "3.0.0"
+version = "3.0.1"
 description = "Your coordinates and facing in a corner of the screen. /where puts them in chat, /coords hides or shows the box."
 authors = ["Horizon"]
 license = "MIT"

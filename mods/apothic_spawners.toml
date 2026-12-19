@@ -1,0 +1,27 @@
+id = "apothic_spawners"
+kind = "native-mod"
+name = "Apothic Spawners"
+summary = "A Horizon port of apothic_spawners."
+description = """
+A port of [apothic_spawners](https://github.com/Shadows-of-Fire/Apothic-Spawners).
+
+First publication of Apothic Spawners: a configurable spawner block with its own block entity (delays, counts, ranges, health, echoing, ignore flags, redstone control, no-AI, silent, youthful, burning), modifier items with their quartz inverses, spawn-egg setting, the silk-touch drop that keeps the stats, the in-place vanilla-spawner bridge, and the unstable detonation (a 60-tick countdown, then a radius-8 blast, a cluster of the contained mob and the unstable loot table). Proven hosted in run 50229666552 at 7ec3f5b: 15 tests pass, fmt/clippy clean, two builds byte-identical, cargo horizon-mod check/fits exit 0, default e2e PASS/EXIT:0 and inverted SELFTEST EXIT:1. Package 29,459 B sha256 3c83188c072dcb865022fd99e0298b3fa954aed246eff5ba84bd4ebb56c120ab. All carried assets are regenerated (zero jar-derived asset bytes; code MIT).
+"""
+authors = ["AdLf0208"]
+owners = ["AdLf0208"]
+owner_ids = [107615167]
+license = "MIT"
+source = "https://github.com/AdLf0208/apothic_spawners"
+icon = "icons/apothic_spawners.png"
+categories = ["utility"]
+tags = ["port", "horizon"]
+
+
+[[versions]]
+version = "0.2.2"
+published = "2026-12-19"
+game = "26.3"
+file = "apothic_spawners.hmod"
+sha256 = "e8ad44413b5232fee3c0c85a81b115a9a1af3bd52804972eb8f10f7be85309fe"
+changelog = """Contained mob spinning display: runtime MobDisplay and 90-row MOB_DISPLAYS table (main model layer texture sprite bounding size), mob_display, display_scale, spin_degrees_per_tick; spawner.rs block_entity_submit bakes layer with ClientHost::bake_layer and draws with SpawnerRenderer pose entity model frame converted y-up draw.spin draw.keep, block_entity_update_tag sends client NBT; e2e offscreen display differential empty cage vs zombie fixed 2-block camera; 20 tests. In game display pixels differing zombie vs empty cage 469 (min 80); default PASS + EXIT:0, inverted SELFTEST EXIT:1 265 px. Red 50482775219 17 passed 3 failed new display tests EXIT:101; in-game red 50487978002 0 differing pixels fixed by client tag; green 50494501201: 20 passed, clippy 0 warnings, package x2 byte-identical 38,664 B sha256 e8ad44413b5232fee3c0c85a81b115a9a1af3bd52804972eb8f10f7be85309fe, check/fits EXIT:0; 2 frames read-open."""
+

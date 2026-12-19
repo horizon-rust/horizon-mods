@@ -50,6 +50,6 @@ screenshots = ["screenshots/realistic_survival/1.jpg", "screenshots/realistic_su
 version = "0.1.0-alpha.1"
 published = "2026-12-18"
 game = "26.3"
-file = "https://github.com/kolann-rusty/realistic-survival/releases/download/v0.1.0-alpha.1/realistic_survival-0.1.0-alpha.1.hmod"
+file = "realistic_survival-0.1.0-alpha.1.hmod"
 sha256 = "c153de0e24c5c32918624d647b15ecf0c4d75ae9208cf2500fdb3b7ccf3b944e"
 changelog = "First alpha"

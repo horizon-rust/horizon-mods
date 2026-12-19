@@ -1,6 +1,6 @@
 id = "fps_overlay"
 name = "FPS Counter"
-version = "3.0.2"
+version = "3.0.3"
 description = "Frames per second in a corner of the screen, with the slowest frame and the 1% low if you like."
 authors = ["Horizon"]
 license = "MIT"

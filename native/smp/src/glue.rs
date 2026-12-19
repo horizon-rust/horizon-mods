@@ -47,7 +47,7 @@ use std::{
 
 /// The mod's id, name and version.
 pub const NAME: &str = "SMP";
-pub const VERSION: &str = "0.39.1";
+pub const VERSION: &str = "0.39.2";
 
 /// `config.json` in `world/horizon-smp/`, written with its defaults the
 /// first time, and again with the keys a newer version adds (values kept).
@@ -2540,7 +2540,7 @@ fn market_console(smp: &Smp, economy: &Economy, item: Option<&str>, now: i64) ->
     if base.buy <= 0 && base.sell <= 0 {
         return vec![smp_style::info(format!("The market doesn't trade {name}."))];
     }
-    let ways = match (base.buy > 0, base.sell > 0) {
+    let ways = match (base.buy > 0, smp.market.can_npc_sell(&id)) {
         (true, true) => "to buy or sell",
         (true, false) => "to buy (the market doesn't buy it)",
         (false, true) => "to sell (the market doesn't sell it)",

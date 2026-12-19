@@ -1,6 +1,6 @@
 id = "keystrokes"
 name = "Keystrokes"
-version = "3.0.1"
+version = "3.0.2"
 description = "Your movement keys, mouse buttons and space bar in a corner, lit while held, with clicks per second."
 authors = ["Horizon"]
 license = "MIT"

@@ -1,5 +1,5 @@
 id = "silentgems"
-kind = "mod"
+kind = "native-mod"
 name = "Silent's Gems"
 summary = "21 gems with storage blocks and 84 ores, plus overworld, nether and end worldgen."
 description = """
@@ -42,6 +42,16 @@ source = "https://github.com/AdLf0208/silentgems"
 icon = "icons/silentgems.png"
 categories = ["technology", "game-mechanics"]
 tags = ["port", "gems", "ores", "worldgen"]
+
+[[versions]]
+version = "5.2.9"
+published = "2026-12-18"
+game = "26.3"
+file = "silentgems.hmod"
+sha256 = "822bb87ee0353f2d040a0c8c743916e66eb7e5890ab19e3a8827121aa212213e"
+changelog = """Add the food items (sugar_cookie, cup_of_coffee, iron_potato, potato_on_a_stick and the four stews): eating raises food 17->19/20, effects speed/haste, bowls returned, recipes with empty controls, stews in furnace/smoker/campfire.
+
+Proven hosted in run 50283884204 at 7ec3f5b: 30 unit tests pass, fmt/clippy clean, two builds byte-identical, check/fits exit 0, default e2e PASS/EXIT:0 and inverted SELFTEST EXIT:1 with 4 read-open frames. Package 1,117,336 B sha256 822bb87ee0353f2d040a0c8c743916e66eb7e5890ab19e3a8827121aa212213e."""
 
 [[versions]]
 version = "5.2.0"

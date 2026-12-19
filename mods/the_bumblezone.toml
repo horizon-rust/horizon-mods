@@ -17,6 +17,14 @@ categories = ["utility"]
 tags = ["port", "horizon"]
 
 [[versions]]
+version = "0.1.6"
+published = "2026-12-19"
+game = "26.3"
+file = "the_bumblezone.hmod"
+sha256 = "9f0470f4c4e1da0ac077beb18336e59dd2e5ca9ab41533868957478e24195743"
+changelog = """Headless decoded spawner table for the nine biomes via LevelRef::biome_spawners (BiomeInfo.spawns decode): runtime DecodedSpawnEntry, DecodedSpawnCategory, spawners_decoded_line plus 3 tests; lib /the_bumblezone spawners-decoded <biome:id> prints the levels decoded table; 24 tests. In game decoded hive_pillar line matched spawner_contract; unmodded control answers Unknown or incomplete command; default PASS + EXIT:0, inverted SELFTEST EXIT:1 naming decoded spawner table named entries not an empty vanilla list. Red 50486416568 21 passed 3 failed new tests EXIT:101; green 50488943116: 24 passed, clippy 0 warnings, package x2 byte-identical 54,317 B sha256 9f0470f4c4e1da0ac077beb18336e59dd2e5ca9ab41533868957478e24195743, check/fits EXIT:0."""
+
+[[versions]]
 version = "0.1.2"
 published = "2026-11-24"
 game = "26.3"

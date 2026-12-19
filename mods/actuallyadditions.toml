@@ -40,6 +40,14 @@ categories = ["technology", "game-mechanics"]
 tags = ["port", "machines", "energy", "ore-processing"]
 
 [[versions]]
+version = "0.2.61"
+published = "2026-12-19"
+game = "26.3"
+file = "actuallyadditions.hmod"
+sha256 = "55632a2a91f2672704471d40482b612176b2e493a59321d04978167779dd8fb7"
+changelog = """Enori crystal cluster: six-facing block declared on minecraft:amethyst_cluster with upstream multi-box shape per facing light 7 strength 0.25/1.0 amethyst-cluster sounds no tool requirement; loot table silk touch takes block else 2-8 enori_crystal_shard carried; palette model parent template texture; 8 new carried files plus creative tab; 245 tests. In game Enori cluster places at crosshair; silk/break drops 2-8 enori_crystal_shard; default PASS + EXIT:0, inverted SELFTEST=cluster EXIT:1 naming break dropped 8 Enori Crystal Shard(s). Red 50472213947 245 passed e2e FAIL cluster did not place EXIT:1; green 50485004278: 245 passed, clippy 0 warnings, package x2 byte-identical 701,477 B sha256 55632a2a91f2672704471d40482b612176b2e493a59321d04978167779dd8fb7, check/fits EXIT:0; 11 frames read-open."""
+
+[[versions]]
 version = "0.2.51"
 published = "2026-12-17"
 game = "26.3"

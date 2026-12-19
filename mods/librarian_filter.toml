@@ -10,8 +10,8 @@ exactly that enchantment, at the original's lowest price.
 
 No commands, no saved data: the wish lives on the sign, as in the original.
 
-A port of the Fabric mod `librarian-filter` (Easy librarian trade mod) by IGxxD!,
-behaviour for behaviour: the lectern/sign discovery, the villager lookup, the
+A port of the Fabric mod [librarian-filter](https://github.com/gulab9762/Librarian-filter) (Easy librarian trade mod) by IGxxD!
+(https://github.com/gulab9762/Librarian-filter), behaviour for behaviour: the lectern/sign discovery, the villager lookup, the
 traded-at-this-level check, the offer slot, the price table, the double-price
 treasure tag, the happy and angry particles, the yes/no sound and the 200-tick glow all follow `LibrarianCore`.
 
@@ -31,6 +31,8 @@ One thing the server side cannot read is an enchantment's own `max_level`, so a
 sign that names an enchantment without a level asks for one instead of assuming
 its maximum, and `list` shows the level and price as `?`.
 The original is CC0-1.0.
+The Horizon port was written by an AI coding agent (Capy) from the original's
+CC0 source, and tested in game.
 """
 authors = ["IGxxD! (original librarian-filter)", "jiaozhu114 (Horizon port)"]
 owners = ["jiaozhu114"]

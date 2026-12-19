@@ -41,6 +41,14 @@ categories = ["storage", "technology"]
 tags = ["port", "storage", "ender-chest", "dimensional"]
 
 [[versions]]
+version = "0.2.24"
+published = "2026-12-19"
+game = "26.3"
+file = "dimstorage.hmod"
+sha256 = "9e6b3881f5724ba4cbb6c26a02ea83121a5f3eff89021f6890be4b2db999ca19"
+changelog = """Tank menu and screen: content menu type with data_slots hidden container slot since upstream menu has none, block menu open path, screen layout hook hides slot server-side, screen_draw reads menu data; 69 tests. In game tank menu opened title Dimensional Tank with 36 player slots, frame shows 16000/16000 mB of minecraft:water from data slots full gauge hidden container slot; default PASS + EXIT:0, inverted SELFTEST=tankmenu EXIT:1 naming offered title. Red 50489363571 67 passed 2 failed new tests EXIT:101; green 50498897720: 69 passed, clippy 0 warnings, package x2 byte-identical 127,494 B sha256 9e6b3881f5724ba4cbb6c26a02ea83121a5f3eff89021f6890be4b2db999ca19, check/fits EXIT:0."""
+
+[[versions]]
 version = "0.2.15"
 published = "2026-12-17"
 game = "26.3"

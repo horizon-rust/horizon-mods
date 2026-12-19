@@ -1,6 +1,6 @@
 id = "zoom"
 name = "Zoom"
-version = "3.0.3"
+version = "3.0.4"
 description = "Hold a key (Z by default) to zoom in; the mouse wheel changes the zoom while you hold it."
 authors = ["Horizon"]
 license = "MIT"

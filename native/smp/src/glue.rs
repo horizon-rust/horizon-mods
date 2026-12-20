@@ -4211,7 +4211,6 @@ fn shop_items(g: &Game<'_>, smp: &Smp, uuid: u128) -> Vec<Option<ItemStack>> {
                     "green",
                 ),
                 C::Help => g.button(smp_style::icons::HELP, smp_shop::HELP_TEXT, "white"),
-                C::Close => g.button(smp_style::icons::CLOSE, "Close", "red"),
             })
         })
         .collect()
@@ -4260,11 +4259,6 @@ fn shop_clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32, shift
     };
     match (&sale, &click) {
         (None, Click::Nothing) => return,
-        (_, Click::Close) => {
-            smp.shop.views.remove(&uuid);
-            game.native_close_menu(uuid);
-            return;
-        }
         _ => {}
     }
     let mut out = Vec::new();
@@ -4559,7 +4553,6 @@ fn market_items(g: &Game<'_>, smp: &mut Smp, uuid: u128, now: i64) -> Vec<Option
                         "gold",
                     )
                 }
-                C::Close => g.button(smp_style::icons::CLOSE, "Close", "red"),
             })
         })
         .collect();
@@ -4722,12 +4715,6 @@ fn market_clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32) {
             if let Err(err) = result {
                 tell(game, uuid, vec![Out::Error(err)]);
             }
-            return;
-        }
-        Click::Close => {
-            smp.quotes.remove(&uuid);
-            smp.market_menus.views.remove(&uuid);
-            game.native_close_menu(uuid);
             return;
         }
         Click::Show => {}
@@ -5366,7 +5353,6 @@ fn ah_items(g: &Game<'_>, smp: &mut Smp, uuid: u128, admin: bool) -> Vec<Option<
                         &lines,
                     )
                 }
-                C::Close => g.button(smp_style::icons::CLOSE, "Close", "red"),
             })
         })
         .collect()
@@ -5420,11 +5406,6 @@ fn ah_clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32, right: 
     };
     let out = match click {
         Click::Nothing => return,
-        Click::Close => {
-            a.close(uuid);
-            game.native_close_menu(uuid);
-            return;
-        }
         Click::Redraw => Vec::new(),
         Click::Buy(id) => a.buy(e, &me, &mut bag, id, now),
         Click::Bid(id) => a.bid(e, &me, id, None, now),

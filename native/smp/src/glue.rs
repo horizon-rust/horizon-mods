@@ -4899,9 +4899,15 @@ fn open_rtp(
 }
 
 /// The `/guide` menu's items: the home page (`topic` None) or a topic's page.
-fn guide_items(game: &Game<'_>, topic: Option<usize>) -> Vec<Option<ItemStack>> {
+fn guide_items(game: &Game<'_>, topic: Option<usize>, rules: &[String]) -> Vec<Option<ItemStack>> {
+    // Tooltip lines are cut short at the spaces, so a long sentence stays narrow.
+    const WIDTH: usize = 28;
     let lore = |lines: &[&str], color: &'static str| -> Vec<(String, &'static str)> {
-        lines.iter().map(|l| ((*l).to_owned(), color)).collect()
+        lines
+            .iter()
+            .flat_map(|l| smp_guide::wrap(l, WIDTH))
+            .map(|l| (l, color))
+            .collect()
     };
     let mut items: Vec<Option<ItemStack>> = (0..smp_guide::SIZE)
         .map(|_| Some(game.button("minecraft:gray_stained_glass_pane", " ", "gray")))
@@ -4909,19 +4915,14 @@ fn guide_items(game: &Game<'_>, topic: Option<usize>) -> Vec<Option<ItemStack>> 
     match topic.and_then(|i| smp_guide::TOPICS.get(i)) {
         None => {
             items[smp_guide::HEAD] = Some(game.with_lore(
-                game.button("minecraft:enchanted_book", "SMP guide", "gold"),
-                &lore(
-                    &[
-                        "Everything this server's SMP can do.",
-                        "Click a topic to read its commands.",
-                        "Type a command in chat to use it.",
-                    ],
-                    "gray",
-                ),
+                game.button("minecraft:enchanted_book", "SMP Guide", "gold"),
+                &lore(&["Click a topic to read its commands."], "gray"),
             ));
             for (cell, topic) in smp_guide::CELLS.iter().zip(&smp_guide::TOPICS) {
                 let mut lines = lore(topic.blurb, "gray");
-                lines.push((String::new(), "gray"));
+                if !lines.is_empty() {
+                    lines.push((String::new(), "gray"));
+                }
                 lines.push(("Click to read.".into(), "yellow"));
                 items[*cell] =
                     Some(game.with_lore(game.button(topic.icon, topic.name, topic.color), &lines));
@@ -4932,11 +4933,31 @@ fn guide_items(game: &Game<'_>, topic: Option<usize>) -> Vec<Option<ItemStack>> 
                 game.button(topic.icon, topic.name, topic.color),
                 &lore(topic.blurb, "gray"),
             ));
-            for (cell, entry) in smp_guide::CELLS.iter().zip(topic.entries) {
-                items[*cell] = Some(game.with_lore(
-                    game.button(entry.icon, entry.usage, "yellow"),
-                    &lore(entry.lore, "gray"),
+            // The rules page opens with the server's own rules, a line each.
+            let mut entries: Vec<(String, String, Vec<(String, &str)>)> = Vec::new();
+            if topic.name == smp_guide::RULES_TOPIC {
+                for (i, rule) in rules.iter().enumerate() {
+                    entries.push((
+                        "minecraft:paper".into(),
+                        format!("Rule {}", i + 1),
+                        lore(&[rule], "gray"),
+                    ));
+                }
+            }
+            for entry in topic.entries {
+                entries.push((
+                    entry.icon.into(),
+                    entry.usage.into(),
+                    lore(entry.lore, "gray"),
                 ));
+            }
+            for (cell, (icon, name, lines)) in smp_guide::CELLS.iter().zip(&entries) {
+                let color = if name.starts_with("Rule ") {
+                    "gold"
+                } else {
+                    "yellow"
+                };
+                items[*cell] = Some(game.with_lore(game.button(icon, name, color), lines));
             }
             items[smp_guide::BACK] = Some(game.with_lore(
                 game.button("minecraft:arrow", "Back to the guide", "green"),
@@ -4947,10 +4968,18 @@ fn guide_items(game: &Game<'_>, topic: Option<usize>) -> Vec<Option<ItemStack>> 
     items
 }
 
+/// The server's rules (`places.rules` in config.json), for the guide's rules page.
+fn guide_rules(smp: &Smp) -> Vec<String> {
+    smp.places
+        .as_ref()
+        .map(|p| p.config.rules.clone())
+        .unwrap_or_default()
+}
+
 /// `/guide`: the chest menu that explains the SMP.
 fn open_guide(game: &mut Game<'_>, smp: &mut Smp, me: &Player) -> Vec<Out> {
-    let items = guide_items(game, None);
-    match game.native_open_menu(me.uuid, smp_guide::ROWS, Text::literal("SMP guide"), items) {
+    let items = guide_items(game, None, &guide_rules(smp));
+    match game.native_open_menu(me.uuid, smp_guide::ROWS, Text::literal("SMP Guide"), items) {
         Some(w) => {
             smp.guide_menus.insert(me.uuid, (w, None));
             Vec::new()
@@ -4975,7 +5004,7 @@ fn guide_clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32) {
         return;
     };
     smp.guide_menus.insert(uuid, (window, next));
-    let items = guide_items(game, next);
+    let items = guide_items(game, next, &guide_rules(smp));
     game.native_set_menu_items(uuid, items);
 }
 

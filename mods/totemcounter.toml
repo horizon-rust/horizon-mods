@@ -29,6 +29,14 @@ categories = ["utility"]
 tags = ["hud", "totem", "nametag", "pvp", "counter", "port"]
 
 [[versions]]
+version = "1.1.6"
+published = "2026-12-20"
+game = "26.3"
+file = "totem_counter.hmod"
+sha256 = "6519dcfa03efcef5abd3873cae0109a810b5187bf67986f94407b9a4636bc032"
+changelog = "Rebuilt for Horizon Nightly 2026-12-20 (`c666da0`). No behaviour or setting change since 1.1.5."
+
+[[versions]]
 version = "1.1.5"
 published = "2026-12-14"
 game = "26.3"

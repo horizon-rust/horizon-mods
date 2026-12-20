@@ -54,6 +54,14 @@ categories = ["social", "utility"]
 tags = ["voice", "voice-chat", "proximity", "plasmo-voice", "push-to-talk", "groups", "client-side", "port"]
 
 [[versions]]
+version = "0.5.3"
+published = "2026-12-20"
+game = "26.3"
+file = "proximity_voice-0.5.3.hmod"
+sha256 = "83ec8409ac29195b437693ba753cfc844e25c11307a3a5ab5bf7678605594697"
+changelog = "Rebuilt for Nightly 2026-12-19 (c666da0): 0.5.2 was left out of the launcher's build on later Nightlies. The mod's own types no longer share names with the mod API's, so it keeps fitting later Nightlies."
+
+[[versions]]
 version = "0.5.2"
 published = "2026-12-19"
 game = "26.3"

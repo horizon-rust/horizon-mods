@@ -310,6 +310,10 @@ pub(super) fn tick(game: &mut Game<'_>, smp: &mut Smp, second: bool, now: i64) -
         log::info!("[smp] [team {}] {name}: {text}", said.team);
         let line = Text::literal(smp_teams::chat_line(&name, text)).with_color(text::AQUA);
         for &m in &said.members {
+            // A member who turned team chat off isn't sent it; its sender always reads their own line.
+            if m != from && crate::chatprefs_glue::hides(m, crate::smp_chatprefs::Kind::Team) {
+                continue;
+            }
             game.native_tell(m, line.clone());
         }
         let spy =

@@ -35,6 +35,7 @@ fn usages() -> &'static [Usage] {
         let mut usages = Vec::new();
         crate::glue::commands(&mut usages);
         crate::ping_glue::commands(&mut usages);
+        crate::chatprefs_glue::commands(&mut usages);
         usages
     })
 }

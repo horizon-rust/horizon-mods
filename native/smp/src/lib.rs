@@ -11,6 +11,7 @@ pub(crate) use mod_api::profiling as spans;
 pub(crate) use util::now_ms;
 mod border_glue;
 mod casino_glue;
+mod chatprefs_glue;
 mod claims_glue;
 mod command_line;
 mod glue;
@@ -126,6 +127,9 @@ impl Hooks for Mod {
         };
         let mut ran = false;
         ping_glue::perform(&mut game, &me, line, &mut ran);
+        if !ran {
+            chatprefs_glue::perform(&mut game, &me, line, &mut ran);
+        }
         if !ran {
             glue::perform(&mut game, &me, may, line, &mut ran);
         }
@@ -596,10 +600,23 @@ impl Hooks for Mod {
     /// A player joined: a newcomer or a player with no spawn point starts at a random spot.
     fn player_logged_in(
         &self,
-        _host: &mut dyn ServerHost,
+        host: &mut dyn ServerHost,
         event: &mut mod_api::PlayerLoggedInEvent<'_>,
     ) {
         glue::spawn_news(event.player, "join");
+        chatprefs_glue::joined(&mut Game::new(host), event.player);
+    }
+
+    /// A public chat line about to reach `event.recipient`: kept from a player who turned public chat off.
+    fn chat_recipient(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut mod_api::ChatRecipientEvent<'_>,
+    ) -> Flow {
+        cancel(
+            event.sender != event.recipient
+                && chatprefs_glue::hides(event.recipient, smp_chatprefs::Kind::Public),
+        )
     }
 
     /// A player who joined is about to be placed: a newcomer is placed at a random spot, not at the world spawn.
@@ -683,6 +700,8 @@ pub mod smp_casino_crash;
 pub mod smp_casino_roulette;
 #[path = "rules/smp_casino_slots.rs"]
 pub mod smp_casino_slots;
+#[path = "rules/smp_chatprefs.rs"]
+pub mod smp_chatprefs;
 #[path = "rules/smp_claim_settings.rs"]
 pub mod smp_claim_settings;
 #[path = "rules/smp_claims.rs"]

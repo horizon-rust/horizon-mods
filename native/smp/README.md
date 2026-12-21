@@ -56,6 +56,7 @@ header and footer).
 | `/claims map` | the claimed chunks around you in the chat, 11 by 11 chunks with north up: `O` where you stand, `#` yours, `+` an owner who trusts you, `X` someone else's, `-` free |
 | `/pc <message>` | proximity chat: only you and the players within 64 blocks of you, in your dimension, read it (as `[Nearby] name: message`, with your nickname if you have one); you're never told who heard it, and the console logs it. Muted players can't use it and chat-guard checks it by default; a server whose `punishments.toml` or chat-guard settings were written before should add `pc` to `muted-commands` and `commands.messages`. `/smp off chat` turns it off |
 | `/pingsound`, `/pingsound on`, `/pingsound off` | whether you hear a ding when someone names you in chat or `/msg`s you; turns it on or off |
+| `/chat`, `/chat <kind> on`, `/chat <kind> off` | which chat you are sent, each turned off for yourself and back on: `public`, `team`, `nearby` (`/pc`), `dm` (`/msg`, `/tell`, `/w` from players), `joinleave`, `death` and `advancement` (other players' messages; your own death and advancements still show). `/chat` alone lists all seven. Your own lines are never hidden from you, and `/msg` from the console is still sent. Hiding public chat also hides `/say` and `/me` lines |
 | `/trust <player>`, `/untrust <player>` | lets a player (or no longer) build and use things on all your land |
 | `/claim trust-team true\|false` | whether everyone in your team may build and use things on all your land (off by default) |
 | `/team create <name>`, `/team rename <name>` | founds a team and makes you its owner (free; you are in no other); renames yours (owner) |
@@ -357,6 +358,12 @@ team-owned land, and blocking friendly fire from arrows and potions.
 experience orb pickup sound to that player alone, and so does a `/msg`, `/tell` or `/w` to them; never the sender, at
 most once each 3 s per player. `/pingsound off` turns it off for oneself (`pings.json`), `/pingsound on` back.
 
+**Chat settings.** `/chat <kind> off` stops one kind of line reaching you; everything is on until you turn it off. Public
+chat is held back per receiver (`chat_recipient`); team and nearby chat are the SMP's own lines, which skip a receiver
+who turned them off; direct messages, joins and leaves, deaths and advancements are lines the game sends, so the SMP
+tells it (`player_hide_messages`) when a player logs in and when they change a setting. What each player turned off is
+`chatprefs.json`, kept across restarts. Needs an engine with `player_hide_messages`.
+
 **The scoreboard.** A sidebar on the right, titled `board.title` ("Horizon SMP"): your own block first (your name, or
 your nickname; your balance, `125.4k`, `3.2M`; your playtime, `2h 05m`; the players online), then `board.footer`
 (`play.playhorizon.dev`, empty for none). It lists no ranking: `/baltop` does (`board.top`, of 0.14 to 0.29, is
@@ -455,6 +462,7 @@ folder is untouched until the mod first runs on it; it changes no block and no p
 | `board.json` | the players who hid the sidebar (`/sidebar off`) |
 | `switches.json` | the parts operators turned off (`/smp off`): by whom, when and why |
 | `casino.json` | the day's ledger: each player's bets, wins and rounds today (the daily loss cap), the day's biggest wins, each game's totals, the pot's last sweep |
+| `chatprefs.json` | the kinds of chat each player turned off (`/chat <kind> off`) |
 | `pings.json` | the players who turned chat pings off (`/pingsound off`) |
 | `teams.json` | each team (owner, members, pvp, homes with who set them), the claim owners who trust their team, and the staff who spy on team chat |
 | `claims.json` | each claimed chunk (`<dimension> <chunk x> <chunk z>`) with its owner, whom each owner trusts, and `settings`: for each owner (UUID) the toggles of `/claim settings` that differ from their default (`{"<uuid>": {"doors": true}}`); a file without `settings` reads as every default, which is how claims behaved before |
@@ -595,3 +603,8 @@ server is the owners' decision.
   first. Use `/order claim` for overflow, even while orders are closed.
 - The sell box flags stale quotes and keeps the original payout protection until you change its contents.
   Order routing accounts for seller tax on the fill, and failed settlements roll back partial audit writes.
+
+### 0.40.0
+
+- `/chat` turns public chat, team chat, nearby chat, direct messages, join and leave messages, death messages and
+  advancement messages off and on for yourself. Needs the engine's new `player_hide_messages` host function.

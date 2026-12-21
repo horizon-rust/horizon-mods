@@ -2240,8 +2240,14 @@ pub(crate) fn perform(
             .map_or_else(|| me.name.clone(), |n| format!("~{n}"));
         match all.iter().find(|b| b.uuid == me.uuid) {
             Some(body) => {
-                let out = smp_proximity::command(body, &shown, &all, line);
-                if matches!(out.first(), Some(Out::Tell(..))) {
+                let mut out = smp_proximity::command(body, &shown, &all, line);
+                let said = matches!(out.first(), Some(Out::Tell(..)));
+                // A player who turned nearby chat off isn't sent it.
+                out.retain(|o| {
+                    !matches!(o, Out::Tell(to, _) if *to != me.uuid
+                        && crate::chatprefs_glue::hides(*to, crate::smp_chatprefs::Kind::Nearby))
+                });
+                if said {
                     // For moderation: the console keeps what was said nearby.
                     log::info!("[smp] /pc {} ({}): {}", me.name, body.at.dimension, line);
                 }

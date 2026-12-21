@@ -2,8 +2,7 @@
 """Which published code mods still work on a given game build, and which API changes break the most of them.
 
 For the newest version of every `native-mod` and `mod` entry in mods/, downloads its package from its own release,
-rehashes it against the entry's SHA-256, and asks `cargo horizon-mod fits <package> --build <build>` (the launcher's
-own rule: docs/modding/src/reference/sdk/04-fit.md in horizon-rust/horizon). Writes a Markdown report and a JSON file.
+rehashes it against the entry's SHA-256, and asks `cargo horizon-mod fits <package> --build <build>`. Writes a Markdown report and a JSON file.
 
   fit_report.py <checkout> <tool> <build> <out-dir>
 
@@ -32,7 +31,7 @@ STATUSES = ("fits", "made-for", "does-not-fit", "exact", "content", "no-uses", "
 LABELS = {
     "fits": "fits: nothing it uses changed",
     "made-for": "made for this build",
-    "does-not-fit": "does not fit: an item it uses changed",
+    "does-not-fit": "a source API or Wasm incompatibility",
     "exact": "made for one build (mixin, loop, bridge or internals)",
     "content": "content mod, no code to check",
     "no-uses": "package lists no `uses.json` (made by an older tool)",
@@ -46,10 +45,16 @@ def classify(code, text):
     items = [l.strip() for l in lines if l.startswith("    ")]
     body = " ".join(lines)
     if code == 1 and "does not fit" in body:
+        # Wasm failures are on the verdict line. Source changes have indented details.
+        if not items:
+            items = [line.partition("  does not fit: ")[2] for line in lines if "  does not fit: " in line]
         return "does-not-fit", items
     if code == 0:
         return ("made-for" if re.search(r"\bmade for\s*$", lines[-1]) else "fits"), []
     if code == 2:
+        for line in lines:
+            if "  unknown: " in line:
+                return "error", [line.partition("  unknown: ")[2]]
         if "made for exactly one build" in body:
             return "exact", []
         if "is a content mod" in body:
@@ -136,10 +141,12 @@ def report(results, build):
                 f"({100 * count['fits'] // judged}%)."]
     users = collections.defaultdict(set)
     for id_, r in results.items():
+        if r["status"] != "does-not-fit":
+            continue
         for item in r["items"]:
             users[item_key(item)].add(id_)
     if users:
-        out += ["", "## API changes that switch off the most mods", "", "| Mods | Change |", "| ---: | --- |"]
+        out += ["", "## Most common incompatibilities", "", "| Mods | Change |", "| ---: | --- |"]
         for key, ids in sorted(users.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:25]:
             out.append(f"| {len(ids)} | {key} |")
     for status, title in (("does-not-fit", "Do not fit"), ("no-uses", "No `uses.json`"), ("exact", "Made for one build"),

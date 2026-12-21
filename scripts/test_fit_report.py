@@ -29,6 +29,19 @@ class Classify(unittest.TestCase):
         self.assertEqual(len(items), 2)
         self.assertTrue(items[1].endswith("(removed)"))
 
+    def test_wasm_changes_keep_the_rebuild_reason(self):
+        text = "Zoom:\nc666da0  does not fit: the Wasm transport layout changed. Rebuild for this game.\n"
+        self.assertEqual(fit_report.classify(1, text),
+                         ("does-not-fit", ["the Wasm transport layout changed. Rebuild for this game."]))
+
+    def test_missing_sdk_is_not_ranked_as_an_api_change(self):
+        text = "Zoom:\nc666da0  unknown: signed SDK unavailable\nCould not verify every Wasm build.\n"
+        status, items = fit_report.classify(2, text)
+        self.assertEqual((status, items), ("error", ["signed SDK unavailable"]))
+        report = fit_report.report({"zoom": {"version": "3", "status": status, "items": items}}, BUILD)
+        self.assertIn("signed SDK unavailable", report)
+        self.assertNotIn("| 1 | signed SDK unavailable |", report)
+
     def test_mods_the_check_cannot_judge(self):
         cases = {
             "Accurate Placement is made for exactly one build (it has a [native.mixin] table), so `fits` doesn't apply.": "exact",

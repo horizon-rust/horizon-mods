@@ -12,6 +12,25 @@ const MAIN: usize = 36;
 /// Ticks within which a second kit use is the same click.
 const KIT_GAP: u64 = 4;
 
+/// Creative drag-to-trash sends an empty slot. Only trust the existing server stack.
+pub fn clears_non_kit_item(host: &dyn ServerHost, event: &mod_api::CreativeSlotEvent<'_>) -> bool {
+    if event.item != "minecraft:air" || event.count != 0 {
+        return false;
+    }
+    let slot = match event.slot {
+        5..=8 => 44 - event.slot, // Menu armour is head first. Inventory armour is feet first.
+        36..=44 => event.slot - 36,
+        9..=35 => event.slot,
+        45 => 40,
+        _ => return false,
+    };
+    read_slots(host, event.player).is_ok_and(|slots| {
+        slots[slot as usize]
+            .as_ref()
+            .is_some_and(|stack| tool_of(stack).is_none())
+    })
+}
+
 fn read_slots(host: &dyn ServerHost, uuid: u128) -> Result<Vec<Option<ItemStack>>, String> {
     let held = host
         .player(uuid)
@@ -474,6 +493,25 @@ fn looked_at(host: &mut dyn ServerHost, uuid: u128) -> Option<u128> {
     best.map(|(_, found)| found)
 }
 
+/// The player visited longest ago; never-visited players come first, ties broken by `tiebreak`.
+fn least_recent(
+    others: &[u128],
+    seen: &std::collections::HashMap<u128, u64>,
+    tiebreak: usize,
+) -> u128 {
+    let oldest = others
+        .iter()
+        .map(|u| seen.get(u).copied().unwrap_or(0))
+        .min()
+        .unwrap_or(0);
+    let pool: Vec<u128> = others
+        .iter()
+        .copied()
+        .filter(|u| seen.get(u).copied().unwrap_or(0) == oldest)
+        .collect();
+    pool[tiebreak % pool.len()]
+}
+
 fn random_teleport(host: &mut dyn ServerHost, actor: &Actor, uuid: u128) {
     let others: Vec<u128> = host
         .players()
@@ -485,16 +523,25 @@ fn random_teleport(host: &mut dyn ServerHost, actor: &Actor, uuid: u128) {
     if others.is_empty() {
         return actor.answer(host, "teleport-nobody", &[]);
     }
-    let pick = std::time::SystemTime::now()
+    let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos() as usize);
-    let target = others[pick % others.len()];
+    let Some(target) =
+        state::with(|s| least_recent(&others, s.teleport_visits.entry(uuid).or_default(), nanos))
+    else {
+        return;
+    };
     let line = format!(
         "tp {} {}",
         store::uuid_string(uuid),
         store::uuid_string(target)
     );
     if host.commands().run_command(&line) {
+        state::with(|s| {
+            let seen = s.teleport_visits.entry(uuid).or_default();
+            let stamp = seen.values().max().map_or(1, |m| m + 1);
+            seen.insert(target, stamp);
+        });
         let name = state::name_of(host, target);
         actor.answer(host, "teleport-done", &[("player", &name)]);
         let _ = record(actor, "random-teleport", Some((target, &name)), "");
@@ -504,6 +551,25 @@ fn random_teleport(host: &mut dyn ServerHost, actor: &Actor, uuid: u128) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn random_teleport_visits_everyone_before_repeating() {
+        let others = [1u128, 2, 3];
+        let mut seen = std::collections::HashMap::new();
+        let mut order = Vec::new();
+        for (i, tiebreak) in [7usize, 0, 5, 2].into_iter().enumerate() {
+            let t = least_recent(&others, &seen, tiebreak);
+            seen.insert(t, i as u64 + 1);
+            order.push(t);
+        }
+        let mut first = order[..3].to_vec();
+        first.sort();
+        assert_eq!(first, [1, 2, 3]);
+        assert_eq!(
+            order[3], order[0],
+            "the one seen longest ago comes round again"
+        );
+    }
     use mod_api::__private::game::{BackendMutRefOf, BackendRefOf};
     use mod_api::__private::parts_installation::{item_key, item_key_slot};
     use mod_api::prelude::{
@@ -516,6 +582,47 @@ mod tests {
         ItemKey, LevelRef, PlayerAbilities, PlayerDataRefusal, TextFormError, TransactionSeal,
         WorldEpoch,
     };
+
+    #[test]
+    fn failed_teleport_leaves_the_new_player_first_in_line() {
+        let _serial = state::test_serial();
+        let dir = store::scratch("teleport-retry");
+        state::set(Some(state::State::open(
+            &dir,
+            None,
+            Default::default(),
+            Default::default(),
+        )));
+        let mut host = FakeHost::new();
+        let level = host.level.level();
+        let actor = Actor {
+            uuid: Some(10),
+            name: "Staff".into(),
+            bypass: false,
+        };
+        let tp = |target| {
+            format!(
+                "tp {} {}",
+                store::uuid_string(10),
+                store::uuid_string(target)
+            )
+        };
+        host.players.join(20, 2, level);
+        host.commands.known(&tp(20));
+        random_teleport(&mut host, &actor, 10);
+
+        // The new player's first teleport fails. They must still be next when it succeeds.
+        host.players.join(30, 3, level);
+        random_teleport(&mut host, &actor, 10);
+        host.commands.known(&tp(30));
+        random_teleport(&mut host, &actor, 10);
+
+        let rows = state::with(|s| s.log.page(Some(10), 1).rows).unwrap();
+        let targets: Vec<_> = rows.iter().map(|row| row.target_name.as_str()).collect();
+        assert_eq!(targets, ["Player3", "Player2"]);
+        state::set(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     struct RestoreHost {
         fake: FakeHost,
@@ -602,6 +709,7 @@ mod tests {
         fn item_key_id(&self, key: ItemKey) -> String {
             match item_key_slot(key) {
                 1 => "minecraft:diamond".into(),
+                2 => "minecraft:filled_map".into(),
                 _ => "minecraft:stone".into(),
             }
         }
@@ -665,6 +773,48 @@ mod tests {
         }
     }
     mod_api::impl_backend_mut_areas!(RestoreHost, except(players));
+
+    #[test]
+    fn creative_trash_protects_the_kit_mark_regardless_of_item_type() {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let mut host = RestoreHost::new(42, true);
+        host.slots[4] = ItemStack::new(item_key(2), 1);
+        host.slots[0] = ItemStack::new(item_key(1), 1);
+        let mut event = mod_api::CreativeSlotEvent {
+            player: 42,
+            name: "Staff",
+            slot: 40,
+            item: "minecraft:air",
+            count: 0,
+            cancelled: false,
+        };
+        assert!(clears_non_kit_item(&host, &event));
+        event.slot = 36;
+        assert!(clears_non_kit_item(&host, &event));
+
+        let mut mark = Compound::new();
+        mark.insert(MARK.into(), Tag::String(Tool::Freeze.id().into()));
+        let mut patch = Compound::new();
+        patch.insert("minecraft:custom_data".into(), Tag::Compound(mark));
+        host.slots[0]
+            .as_mut()
+            .unwrap()
+            .apply_components(&patch)
+            .unwrap();
+        assert!(!clears_non_kit_item(&host, &event));
+        host.slots[39] = host.slots[0].clone();
+        host.slots[36] = host.slots[4].clone();
+        event.slot = 5;
+        assert!(!clears_non_kit_item(&host, &event));
+        event.slot = 8;
+        assert!(clears_non_kit_item(&host, &event));
+        event.slot = -1;
+        assert!(!clears_non_kit_item(&host, &event));
+        event.slot = 40;
+        event.item = "minecraft:diamond";
+        event.count = 1;
+        assert!(!clears_non_kit_item(&host, &event));
+    }
 
     #[test]
     fn restore_stays_queued_on_far_or_failed_attempt_until_local_restore_succeeds() {

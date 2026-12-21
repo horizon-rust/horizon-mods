@@ -86,6 +86,28 @@ fn online_player_uuid(host: &dyn ServerHost, name: &str) -> Option<u128> {
         .map(|p| p.uuid())
 }
 
+/// The SMP's `/pc`: social spy shows it to every spy but the sender, as typed. Who else hears it is the
+/// SMP's to decide (and it may refuse it), so the spy copy doesn't depend on that.
+fn spy_on_proximity(s: &mut State, from: u128, name: &str, text: &str) {
+    let line = s
+        .messages
+        .text("spy-proximity-format", &[("from", name), ("message", text)]);
+    let spies: Vec<u128> = s
+        .toggles
+        .socialspy
+        .iter()
+        .filter_map(|k| store::parse_uuid(k))
+        .filter(|&u| u != from)
+        .filter(|&u| s.entities.values().any(|&on| on == u))
+        .collect();
+    s.outbox.extend(spies.into_iter().map(|u| Queued {
+        to: u,
+        node: Some(perm::SOCIALSPY),
+        skip: None,
+        line: line.clone(),
+    }));
+}
+
 fn acting_held(host: &dyn ServerHost) -> Flow {
     cancel(acting(host).is_some_and(held))
 }
@@ -310,18 +332,36 @@ impl Hooks for Mod {
         }
         // Per-second region-local housekeeping: lost-power flight/mode cleanup, staff-mode
         // restore retries, and vanish fire/air protection run in each player's owning region.
-        let Some(epoch) = state::with(|s| s.second_epoch) else {
+        let Some((epoch, second_seeded, pending_uuids)) = state::with(|s| {
+            let pending = if s.second_seeded {
+                s.second_pending.iter().copied().collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            (s.second_epoch, s.second_seeded, pending)
+        }) else {
             return;
         };
-        let local_players: Vec<mod_api::PlayerRef> = host
-            .players()
-            .server_players()
-            .into_iter()
-            .filter(|&p| state::is_local_player(host, p) && p.level(host) == Some(level))
-            .collect();
+        if second_seeded && pending_uuids.is_empty() {
+            return;
+        }
+        let local_players: Vec<mod_api::PlayerRef> = if second_seeded {
+            pending_uuids
+                .into_iter()
+                .filter_map(|uuid| host.player(uuid))
+                .filter(|&p| state::is_local_player(host, p) && p.level(host) == Some(level))
+                .collect()
+        } else {
+            host.players()
+                .server_players()
+                .into_iter()
+                .filter(|&p| state::is_local_player(host, p) && p.level(host) == Some(level))
+                .collect()
+        };
         for player in local_players {
             let uuid = player.uuid();
             let todo = state::with(|s| {
+                s.second_pending.remove(&uuid);
                 if s.player_second.get(&uuid) == Some(&epoch) {
                     return None;
                 }
@@ -471,13 +511,19 @@ impl Hooks for Mod {
         // Action-bar reminders forward across regions via the shared roster.
         // For players local to the global host (single-threaded servers / tests without
         // `level_tick_post`), also run the per-second housekeeping once per epoch.
-        let epoch = state::with(|s| s.second_epoch).unwrap_or(0);
+        let epoch = state::with(|s| {
+            s.second_seeded = true;
+            s.second_pending.clear();
+            s.second_epoch
+        })
+        .unwrap_or(0);
         let online: Vec<u128> = host
             .players()
             .server_players()
             .iter()
             .map(|p| p.uuid())
             .collect();
+        let mut far_pending = Vec::new();
         for uuid in online {
             if let Some(player) = host.player(uuid) {
                 if state::is_local_player(host, player) {
@@ -504,6 +550,8 @@ impl Hooks for Mod {
                             }
                         }
                     }
+                } else {
+                    far_pending.push(uuid);
                 }
                 let key = state::with(|s| {
                     if s.frozen(uuid) {
@@ -519,6 +567,9 @@ impl Hooks for Mod {
                     let _ = player.action_bar(host, message(key, &[]));
                 }
             }
+        }
+        if !far_pending.is_empty() {
+            state::with(|s| s.second_pending.extend(far_pending));
         }
     }
 
@@ -618,7 +669,12 @@ impl Hooks for Mod {
             s.restores.remove(&uuid);
             s.restock_due.remove(&uuid);
             s.player_second.remove(&uuid);
+            s.second_pending.remove(&uuid);
             s.kit_used.remove(&uuid);
+            s.teleport_visits.remove(&uuid);
+            for visits in s.teleport_visits.values_mut() {
+                visits.remove(&uuid);
+            }
             s.report_menus.remove(&uuid);
             s.anchors.remove(&uuid);
         });
@@ -690,6 +746,7 @@ impl Hooks for Mod {
             event.replies.push(none);
             return Flow::Cancel;
         }
+        let proximity = actions::proximity_message(line);
         let refused = state::with(|s| {
             if s.frozen(uuid) && !freeze::command_allowed(line, &s.config.freeze.allowed_commands) {
                 return Some(s.messages.text("frozen-command", &[]));
@@ -729,6 +786,9 @@ impl Hooks for Mod {
                         eprintln!("[staff-tools] whispers.log: {e}");
                     }
                 }
+            }
+            if let Some(text) = &proximity {
+                spy_on_proximity(s, uuid, name, text);
             }
             None
         })
@@ -775,6 +835,10 @@ impl Hooks for Mod {
         host: &mut dyn ServerHost,
         event: &mut mod_api::ServerListPingEvent<'_>,
     ) -> Flow {
+        let any_vanished = state::with(|s| s.vanish.as_ref().is_ok_and(|v| !v.is_empty()));
+        if any_vanished != Some(true) {
+            return Flow::Continue;
+        }
         let online: Vec<u128> = host
             .players()
             .server_players()
@@ -1068,10 +1132,13 @@ impl Hooks for Mod {
 
     fn creative_slot(
         &self,
-        _host: &mut dyn ServerHost,
+        host: &mut dyn ServerHost,
         event: &mut mod_api::CreativeSlotEvent<'_>,
     ) -> Flow {
-        cancel(held(event.player))
+        let (locked, staff) =
+            state::with(|s| (s.frozen(event.player), s.in_mode.contains(&event.player)))
+                .unwrap_or_default();
+        cancel(locked || staff && !modes::clears_non_kit_item(host, event))
     }
 
     fn player_swap_hands(
@@ -1959,6 +2026,35 @@ mod tests {
     }
 
     #[test]
+    fn social_spy_shows_proximity_chat_to_every_spy_but_the_sender() {
+        let _serial = serial();
+        let dir = store::scratch("spy-proximity");
+        start(&dir);
+        let queued = state::with(|s| {
+            for uuid in [10, 30, 40, 50] {
+                s.entities.insert(uuid as i32, uuid);
+            }
+            // 10 says it, 30 and 40 are spies, 50 is no spy.
+            for uuid in [10, 30, 40] {
+                s.toggles.socialspy.insert(store::uuid_string(uuid));
+            }
+            spy_on_proximity(s, 10, "Alice", "hello there");
+            let line = s.messages.text(
+                "spy-proximity-format",
+                &[("from", "Alice"), ("message", "hello there")],
+            );
+            (
+                s.outbox.iter().map(|q| q.to).collect::<Vec<_>>(),
+                s.outbox.iter().all(|q| q.line == line),
+            )
+        })
+        .unwrap();
+        assert_eq!(queued, (vec![30, 40], true));
+        state::set(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn non_player_actor_bypass_requires_console_or_level_3() {
         let _serial = serial();
         let dir = store::scratch("actor-gate");
@@ -2031,6 +2127,62 @@ mod tests {
         actions::set_frozen(&mut sc_host, &low_actor, 1, "Target", true);
         assert_eq!(state::with(|s| s.frozen(1)), Some(false));
         assert!(!sc_host.commands.feedback.is_empty());
+
+        state::set(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn region_second_pending_fast_paths_when_empty_and_ping_skips_without_vanished() {
+        let _serial = serial();
+        let dir = store::scratch("second_pending_and_ping");
+        let mut host = FakeHost::new();
+        let level = host.level.level();
+        host.players.join(11, 101, level);
+        start(&dir);
+
+        // When second_seeded is true and second_pending is empty, level_tick_post takes the
+        // fast path and returns before querying server_players or player_inventory_slots
+        // (which would panic on FakeHost if reached).
+        state::with(|s| {
+            s.second_epoch = 1;
+            s.second_seeded = true;
+            s.second_pending.clear();
+        });
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let mut tick = mod_api::LevelTickPostEvent { level };
+        Mod.level_tick_post(mod_api::HostSide::Server(&mut host), &mut tick);
+        assert_eq!(state::with(|s| s.second_pending.is_empty()), Some(true));
+
+        // Disconnecting a player removes any queued pending entry.
+        state::with(|s| {
+            s.second_pending.insert(11);
+        });
+        let mut quit = mod_api::PlayerLoggedOutEvent {
+            player: 11,
+            name: "Alex",
+        };
+        Mod.player_logged_out(&mut host, &mut quit);
+        assert_eq!(state::with(|s| s.second_pending.is_empty()), Some(true));
+
+        // Server list ping with nobody vanished takes the fast path without modifying players.
+        let mut motd = mod_api::Text::literal("Horizon");
+        let mut favicon = None;
+        let mut sample = vec![("Alex".to_string(), 11u128)];
+        let mut ping = mod_api::ServerListPingEvent {
+            protocol: 770,
+            virtual_host: "localhost",
+            address: "127.0.0.1",
+            motd: &mut motd,
+            favicon: &mut favicon,
+            online: 1,
+            max_players: 20,
+            sample: &mut sample,
+            hide_players: false,
+            cancelled: false,
+        };
+        assert_eq!(Mod.server_list_ping(&mut host, &mut ping), Flow::Continue);
+        assert_eq!(sample, vec![("Alex".to_string(), 11u128)]);
 
         state::set(None);
         let _ = std::fs::remove_dir_all(&dir);

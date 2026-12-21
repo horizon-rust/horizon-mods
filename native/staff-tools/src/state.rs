@@ -70,6 +70,8 @@ pub struct State {
     pub restock_due: BTreeSet<u128>,
     /// The tick of each player's last kit use: one click can arrive as two packets.
     pub kit_used: HashMap<u128, u64>,
+    /// Staff UUID → online target UUID → order of the last successful random teleport.
+    pub teleport_visits: HashMap<u128, HashMap<u128, u64>>,
     /// Staff chat and social spy lines for the tick's end: a hook can't always reach players.
     pub outbox: Vec<Queued>,
     pub invsee: Invsee<Held>,
@@ -105,6 +107,8 @@ pub struct State {
     /// Incremented once a second on the global tick; each player's region runs its per-second
     /// housekeeping (lost powers, staff-mode restore retry, vanish fire/air) once per epoch.
     pub second_epoch: u64,
+    pub second_seeded: bool,
+    pub second_pending: BTreeSet<u128>,
     pub player_second: HashMap<u128, u64>,
 }
 
@@ -148,6 +152,7 @@ impl State {
             restores: BTreeSet::new(),
             restock_due: BTreeSet::new(),
             kit_used: HashMap::new(),
+            teleport_visits: HashMap::new(),
             outbox: Vec::new(),
             invsee: Invsee::default(),
             invsee_pending: Vec::new(),
@@ -172,6 +177,8 @@ impl State {
             block_states: HashMap::new(),
             ticks: 0,
             second_epoch: 0,
+            second_seeded: false,
+            second_pending: BTreeSet::new(),
             player_second: HashMap::new(),
         }
     }

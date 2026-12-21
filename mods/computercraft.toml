@@ -29,6 +29,34 @@ categories = ["utility"]
 tags = ["port", "horizon"]
 
 [[versions]]
+version = "0.2.76"
+published = "2026-12-19"
+game = "26.3"
+file = "computercraft.hmod"
+sha256 = "c005c526ea97d67df2a6a06e2e90a13298e7ee9a46d47c4de690bd499b8e9002"
+changelog = """Pcall table writeback method non-last return: Stmt::Return now forwards TrackedList.snapshot_fields for every call expression so a returned root forwarded through a non-last return slot is consumed correctly; 539 tests, 0 warnings; hosted run 50532472172 default e2e PASS EXIT:0 (true 1 2 3, insert 3 1 2 4, before-error false 1 2 3; twin/rebound/fresh unchanged) and SELFTEST=pcallmethodnonlastreturn EXIT:1. Package built twice byte-identical (348,165 B, sha256 c005c526ea97d67df2a6a06e2e90a13298e7ee9a46d47c4de690bd499b8e9002), check/fits EXIT:0; 1 frame read-open and deleted."""
+
+[[versions]]
+version = "0.2.75"
+published = "2026-12-19"
+game = "26.3"
+file = "computercraft.hmod"
+sha256 = "78affc41c0a54cdd1848586c83a962d4a41fe52e09c402876c448891b8fad832"
+changelog = """Call result as another calls argument id(id(o)): TrackedList.snapshot_fields captured per expression in evaluate_list_tracked as field channel captures fields (last-slot call aligned/truncated, non-last call first value, empty otherwise); named call door mirrors a Call arguments captured paths onto its parameter through ordinary snapshot registration; 536 tests. In game chained-root sort true 1 2 3, insert true 3 1 2 4, before error false 1 2 3, twin/rebound/fresh true 3 1 2, third computer unchanged; default PASS + EXIT:0, inverted SELFTEST=pcallmethodchainedroot EXIT:1 naming expected [true 3 1 2] got [true 1 2 3]. Red 50483647741 534 passed 2 failed pcall_table_writeback_method_chained_root and suspension_replays EXIT:101; green 50497718008: 536 passed, clippy 0 warnings, package x2 byte-identical 348,095 B sha256 78affc41c0a54cdd1848586c83a962d4a41fe52e09c402876c448891b8fad832, check/fits EXIT:0."""
+
+[[versions]]
+version = "0.2.70"
+published = "2026-12-18"
+game = "26.3"
+file = "computercraft.hmod"
+sha256 = "190791f67779f952161db4be52f72ab93afdca4e1ad956b51b24bd67926c8822"
+changelog = """- Slice 75: a method's non-first multi-return field consumed by a later protected parameter (`table.sort(b.v)`): the pcall function arm now arms `pending_param_fields` from the expanded arguments' field provenances at parameter `index - 1`, and the gate accepts a later argument that carries only a tracked field. Pure `runtime.rs`, no new Horizon API.
+- Manifest trim: collapsed the 0.2.0–0.2.49 history to a pointer line (72,298 → 50,957 B), closing the pre-existing exact-build-only `fits` red.
+- Hosted TDD: red run 50152112904 (`520 passed; 1 failed` at `src/runtime.rs:20818`, left `["true\t3\t1\t2"]` right `["true\t1\t2\t3"]`); final green run 50169520927: 521 passed, fmt/clippy `EXIT:0`, package x2 `BUILD_CMP=identical`, check/fits `EXIT:0`, e2e PASS `EXIT:0` with every phase-CC line, inverted `SELFTEST=pcallmethodsecond` `FAIL: … expected [true 3 1 2], got [true 1 2 3]` `EXIT:1`.
+- Delivered package 0.2.70: 341,337 B, sha256 `190791f6...`, deployed from the hosted artifact; gates check-slice strict0, check-e2e-logs 135/135, skills notes/vision/ci, verify-sdk-package 1/1; headless, no frames, no visual claim.
+- Next slice: a method return's computed key that is a call expression (`return b[pick()]`)."""
+
+[[versions]]
 version = "0.2.69"
 published = "2026-12-17"
 game = "26.3"

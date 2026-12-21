@@ -95,7 +95,7 @@ default to operator level 3, the level vanilla needs for `/op`, so operators can
 | `/perm role <role> permission set\|settemp\|unset ...`, `parent add\|remove <role>`, `meta ...` | A role's nodes, parents and values, as for players |
 | `/perm track <track> create`, `delete`, `info`, `append <role>`, `insert <role> <position>`, `remove <role>` | Tracks, lowest role first |
 | `/perm roles`, `/perm tracks` | The lists |
-| `/perm tree [prefix]` | The declared nodes the server has asked about, with their types and defaults |
+| `/perm tree [filter]` | The declared nodes the server has asked about, with their types and defaults. Search any part of a name, ignoring case |
 | `/perm log [page]` | The audit log, newest first |
 | `/perm info` | Whether the mod is the selected handler, and counts |
 | `/perm reload` | Read `permissions.toml` and `messages.toml` again |
@@ -136,6 +136,17 @@ All in `horizon-mod-data/permissions/` beside the server:
 - `audit.log`: every change, appended: when, who, what. Expiries of players online are logged too; one that ends
   while its player is offline is dropped, unlogged, when their file is next read (a player is kept in memory only
   while online or asked about).
+
+### Name format
+
+The `name-format` line of `messages.toml` sets how a player's name is written in chat, the Tab list, join and leave
+lines and over their head. `{prefix}`, `{name}` and `{suffix}` are filled in and `&` colour codes work; the default
+is `{prefix}{name}{suffix}`. For example `name-format = "{prefix}&f{name}&8 »&r "` makes chat read
+`[Admin] Steve » hello` (the line is still wrapped as `<name> message`).
+`/perm reload` applies a change.
+
+The format dresses the name only, so the message keeps its signature. The `<` `>` around the name come from the
+`minecraft:chat` chat type, which a mod can't change; a data pack that overrides it does.
 
 Lines players read are in `config/permissions/messages.toml`: any key of the defaults
 ([src/messages.rs](src/messages.rs)) replaces that line; an unknown key is refused so a typo shows.

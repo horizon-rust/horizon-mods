@@ -10,13 +10,13 @@ with operator levels, and with a permission handler such as `permissions` when o
 | `/vanish`, `/vanish list` | `staff-tools.vanish` | op 3 | out of the Tab list and the world for everyone without `staff-tools.vanish.see` (op 3); lasts over a rejoin and a restart |
 | `/invsee <player>` | `staff-tools.invsee` | op 3 | their inventory in a chest menu, online or off; click to take or put a stack |
 | `/endersee <player>` | `staff-tools.endersee` | op 3 | the same for their ender chest |
-| `/invrestore <player> list`, `/invrestore <player> [index] [force]` | `staff-tools.invrestore` | op 3 | list or restore a player's pre-death inventory, armor, offhand, and XP (last 10 deaths saved automatically) |
+| `/invrestore <player> list`, `/invrestore <player> history`, `/invrestore <player> [index] [force]` | `staff-tools.invrestore` | op 3 | list, restore, or review who restored a player's pre-death inventory, armor, offhand, and XP (last 10 deaths saved automatically) |
 | `/report <player> <reason>` | `staff-tools.report` | everyone | tells the staff |
 | `/reports [page]`, `/reports menu` | `staff-tools.reports` | op 3 | the reports, newest first; holders are told of new ones |
 | `/staff lastpos <player>` | `staff-tools.lastpos` | op 3 | where they left; click to go there |
 | `/freeze <player>`, `/freeze list`, `/unfreeze <player>` | `staff-tools.freeze` | op 3 | see below |
 | `/sc <message>`, `/sc` | `staff-tools.chat` | op 3 | staff chat: one line, or everything you say until `/sc` again |
-| `/socialspy` | `staff-tools.socialspy` | op 3 | shows you others' `/msg`, `/tell` and `/w` |
+| `/socialspy` | `staff-tools.socialspy` | op 3 | shows you others' `/msg`, `/tell` and `/w`, and the SMP's `/pc` proximity chat, as typed (also what `/smp off chat` or a later mod stops) |
 | `/staffmode` | `staff-tools.mode` | op 3 | see below |
 | `/staff log [player] [page]` | `staff-tools.log` | op 3 | what staff did, to whom and when |
 | `/staff purge <player>` | `staff-tools.purge` | op 4 | see below |

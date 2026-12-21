@@ -1,0 +1,15 @@
+id = "replay_studio"
+name = "Replay Studio"
+version = "0.1.0"
+description = "Record, browse and edit Horizon replays: recordings browser, timeline, free camera and camera paths."
+authors = ["Joansitoh"]
+license = "MIT"
+homepage = "https://github.com/Joansitoh/replay-studio"
+api = "0.2"
+side = "client"
+# registries: the one capability the manifest takes today; the official wasm template and Zoom carry it too.
+capabilities = ["registries"]
+
+[wasm]
+sha512 = "e29e7a069a4512ba85f372c71d4e7db1583b26fc914e711bbd8a116a6fca755cf232abec58dcf0c0ce9220839e8bbe709e3ab7a32397c10fdfa23a260c1d7982"
+toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"

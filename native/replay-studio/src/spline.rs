@@ -164,13 +164,9 @@ fn euler(q: Quat, yaw1: f32, yaw2: f32) -> (f32, f32, f32) {
     let pitch = -forward.y.asin().to_degrees();
     let mean = (yaw1 + yaw2) * 0.5;
     // Yaw 0 looks along +Z and 90 along -X, as the game's.
-    let mut yaw = (-forward.x).atan2(forward.z).to_degrees();
-    while yaw - mean > 180.0 {
-        yaw -= 360.0;
-    }
-    while yaw - mean < -180.0 {
-        yaw += 360.0;
-    }
+    let yaw = (-forward.x).atan2(forward.z).to_degrees();
+    // One modular step, not a loop: a huge or non-finite mean would never get within half a turn.
+    let yaw = mean + ((yaw - mean + 180.0).rem_euclid(360.0) - 180.0);
     let up = q * Vec3::new(0.0, 1.0, 0.0);
     let right = forward.cross(up).normalize_or_zero();
     let roll = right.y.atan2(up.y).to_degrees();
@@ -272,6 +268,15 @@ mod tests {
         let points = track.sample_path(100);
         assert_eq!(points.len(), 12);
         assert!((points[11] - DVec3::new(5.0, 0.0, 0.0)).length() < 1e-9);
+    }
+
+    #[test]
+    fn a_huge_yaw_still_evaluates() {
+        // Far past f32's exact integers, a 360-degree step no longer changes the value.
+        let mut track = CameraTrack::default();
+        track.insert(key(0, [0.0; 3], 1e10, 0.0, 70.0));
+        track.insert(key(1000, [0.0; 3], 1e10 + 360.0, 0.0, 70.0));
+        assert!(track.evaluate(500).is_some());
     }
 
     #[test]

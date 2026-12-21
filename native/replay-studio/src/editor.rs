@@ -34,10 +34,27 @@ pub struct Project {
 }
 
 impl Project {
-    /// The project in the replay's mod data, or an empty one when it is absent or unreadable.
-    pub fn read(data: Option<&[u8]>) -> Self {
-        data.and_then(|d| serde_json::from_slice(d).ok())
-            .unwrap_or_default()
+    /// The project in the replay's mod data: an empty one when it is absent, `None` when it
+    /// can't be read. Keyframes and cuts come back in time order, one per time, and yaws within
+    /// half a turn, whoever wrote them.
+    pub fn read(data: Option<&[u8]>) -> Option<Self> {
+        let Some(data) = data else {
+            return Some(Self::default());
+        };
+        let mut project: Self = serde_json::from_slice(data).ok()?;
+        let keys = &mut project.track.keyframes;
+        keys.sort_by_key(|k| k.time_ms);
+        keys.dedup_by_key(|k| k.time_ms);
+        for k in keys.iter_mut() {
+            k.yaw = if k.yaw.is_finite() {
+                (k.yaw + 180.0).rem_euclid(360.0) - 180.0
+            } else {
+                0.0
+            };
+        }
+        project.splits.sort_unstable();
+        project.splits.dedup();
+        Some(project)
     }
 
     pub fn bytes(&self) -> Vec<u8> {
@@ -316,7 +333,10 @@ enum Drag {
 pub struct Editor {
     pub duration_ms: u32,
     pub standalone: bool,
+    /// Where the playhead is drawn: the replay's clock, or a playhead drag's preview.
     pub position_ms: u32,
+    /// The replay's own clock, which a drag doesn't move: a session replay never seeks before it.
+    replay_ms: u32,
     pub playing: bool,
     pub speed: f64,
     pub freecam: Freecam,
@@ -339,6 +359,7 @@ impl Editor {
             duration_ms,
             standalone,
             position_ms: 0,
+            replay_ms: 0,
             playing: true,
             speed: 1.0,
             freecam: Freecam::default(),
@@ -360,6 +381,7 @@ impl Editor {
         self.standalone = state.standalone;
         self.playing = !state.paused;
         self.speed = state.speed;
+        self.replay_ms = state.position_ms;
         if self.drag != Some(Drag::Playhead) {
             self.position_ms = state.position_ms;
             self.selected_scene = self.scene_at(self.position_ms);
@@ -574,7 +596,7 @@ impl Editor {
         let hit = |x: f32, w: f32| inside(at, [x, y, w, BTN_H]);
         let transport = header.transport_x;
         if hit(transport[0], BTN_W) {
-            out.push(Effect::Seek(0));
+            out.push(self.seek_to(0));
         } else if hit(transport[1], BTN_W) {
             out.push(self.seek_to(self.position_ms.saturating_sub(STEP_MS)));
         } else if hit(transport[2], BTN_W) {
@@ -590,7 +612,7 @@ impl Editor {
                 .min(self.duration_ms);
             out.push(self.seek_to(to));
         } else if hit(transport[4], BTN_W) {
-            out.push(Effect::Seek(self.duration_ms));
+            out.push(self.seek_to(self.duration_ms));
         } else if header.speed_x.is_some_and(|x| hit(x, 32.0)) {
             out.push(Effect::SetSpeed(next_speed(self.speed)));
         } else if header.freecam_x.is_some_and(|x| hit(x, header.freecam_w)) {
@@ -634,7 +656,7 @@ impl Editor {
         Effect::Seek(if self.standalone {
             to
         } else {
-            to.max(self.position_ms)
+            to.max(self.replay_ms)
         })
     }
 
@@ -650,9 +672,19 @@ impl Editor {
             }
             Some(Drag::Keyframe(i)) if i < self.project.track.keyframes.len() => {
                 let keys = &mut self.project.track.keyframes;
-                keys[i].time_ms = t;
-                keys.sort_by_key(|k| k.time_ms);
-                let i = keys.iter().position(|k| k.time_ms == t).unwrap_or(i);
+                // Another keyframe's time is taken: this one waits where it is, so the two never
+                // merge and the drag keeps moving the same keyframe.
+                if keys
+                    .iter()
+                    .enumerate()
+                    .any(|(j, k)| j != i && k.time_ms == t)
+                {
+                    return true;
+                }
+                let mut key = keys.remove(i);
+                key.time_ms = t;
+                let i = keys.partition_point(|k| k.time_ms < t);
+                keys.insert(i, key);
                 self.selected_keyframe = Some(i);
                 self.drag = Some(Drag::Keyframe(i));
                 true
@@ -1016,12 +1048,74 @@ mod tests {
 
     #[test]
     fn a_session_replay_never_seeks_back() {
+        let (w, h) = (640.0, 360.0);
         let mut e = editor(30_000);
-        e.position_ms = 10_000;
+        e.replay_ms = 10_000;
         e.standalone = false;
+        // A playhead dragged back previews there, but the replay stays where it is.
+        e.position_ms = 2000;
         assert_eq!(e.seek_to(2000), Effect::Seek(10_000));
+        let start = [
+            HeaderLayout::new(w).transport_x[0] + 2.0,
+            h - TIMELINE_H + 6.0,
+        ];
+        assert_eq!(e.mouse_pressed(start, 0, w, h).1, [Effect::Seek(10_000)]);
         e.standalone = true;
         assert_eq!(e.seek_to(2000), Effect::Seek(2000));
+        assert_eq!(e.mouse_pressed(start, 0, w, h).1, [Effect::Seek(0)]);
+    }
+
+    #[test]
+    fn a_dragged_keyframe_stays_itself_over_another() {
+        use crate::spline::CameraKeyframe;
+        let key = |time_ms, x| CameraKeyframe {
+            time_ms,
+            position: [x, 0.0, 0.0],
+            yaw: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            fov: 70.0,
+        };
+        let (w, h) = (640.0, 360.0);
+        let (start, tw) = track_bounds(w);
+        let mut e = editor(10_000);
+        e.project.track.keyframes = vec![key(1000, 1.0), key(2000, 2.0)];
+        let bar_y = h - TIMELINE_H + 24.0 + 18.0 + 12.0;
+        let (_, effects) = e.mouse_pressed([start + tw * 0.2, bar_y], 0, w, h);
+        assert!(effects.is_empty());
+        // Onto the other keyframe's time, then past it: the same keyframe moves all the way.
+        assert!(e.mouse_dragged([start + tw * 0.1, bar_y], w));
+        assert!(e.mouse_dragged([start + tw * 0.05, bar_y], w));
+        assert_eq!(e.mouse_released(0), [Effect::Save]);
+        let keys: Vec<(u32, f64)> = e
+            .project
+            .track
+            .keyframes
+            .iter()
+            .map(|k| (k.time_ms, k.position[0]))
+            .collect();
+        assert_eq!(keys, [(500, 2.0), (1000, 1.0)]);
+        assert_eq!(e.selected_keyframe, Some(0));
+    }
+
+    #[test]
+    fn a_project_reads_in_time_order() {
+        let json = br#"{"keyframes":[
+            {"time_ms":5000,"position":[0,0,0],"yaw":540.0,"pitch":0,"fov":70},
+            {"time_ms":1000,"position":[0,0,0],"yaw":-90.0,"pitch":0,"fov":70}
+        ],"splits":[9000,3000]}"#;
+        let p = Project::read(Some(json)).unwrap();
+        let keys: Vec<(u32, f32)> = p
+            .track
+            .keyframes
+            .iter()
+            .map(|k| (k.time_ms, k.yaw))
+            .collect();
+        assert_eq!(keys, [(1000, -90.0), (5000, -180.0)]);
+        assert_eq!(p.splits, [3000, 9000]);
+        // Absent data is an empty project; data that isn't one is unreadable, not empty.
+        assert_eq!(Project::read(None), Some(Project::default()));
+        assert_eq!(Project::read(Some(b"not json")), None);
     }
 
     #[test]
@@ -1045,7 +1139,7 @@ mod tests {
         assert!(json["keyframes"].is_array());
         assert_eq!(json["splits"][0], 4000);
         // The built-in Studio's own JSON, with no cuts, reads as a project.
-        let p = Project::read(Some(br#"{"keyframes":[]}"#));
+        let p = Project::read(Some(br#"{"keyframes":[]}"#)).unwrap();
         assert!(p.splits.is_empty());
     }
 }

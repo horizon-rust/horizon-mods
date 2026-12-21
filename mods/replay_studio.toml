@@ -15,6 +15,10 @@ Horizon's own Replay Studio editor, an official Horizon Extra, formerly built in
 Recording, `.mcpr` files and playback stay in the game; the mod drives them through the game's replay calls and draws
 the editor. It reads nothing else and makes no network calls.
 
+**Multiplayer.** The free camera works only while you watch a replay, never in a live world, and it is off until you
+turn it on. Still, some servers disallow free cameras or replay tools, and an anticheat may flag them: check the
+server's rules before you use this mod on a server you don't run.
+
 Known limits: the editor's "Pause Menu" button hides the editor (Esc then opens the game's menu), and the browser opens
 in a world, not on the title screen.
 
@@ -31,9 +35,9 @@ categories = ["utility"]
 tags = ["replay", "recording", "camera", "cinematic", "editor"]
 
 [[versions]]
-version = "0.1.0"
+version = "0.1.1"
 published = "2026-12-21"
 game = "26.3"
-file = "replay_studio-0.1.0.hmod"
-sha256 = "72c366bf08c2924802e37a5a1252851b978ad0b2833d7fce080a80f7a89ca4ff"
-changelog = "First release: the built-in Replay Studio editor as a WebAssembly mod (recordings browser, timeline, free camera, camera paths, /replaystudio). Built on Mod SDK 7ec3f5b (Nightly 2026-12-14 or newer)."
+file = "replay_studio-0.1.1.hmod"
+sha256 = "e3c2b625887c2893dc24c86dc9d7d5945e9674a6315084d3f914dfbb03a665cb"
+changelog = "First release: the built-in Replay Studio editor as a WebAssembly mod (recordings browser, timeline, free camera, camera paths, /replaystudio). Closing a replay keeps it open when its camera path can't be saved, and the editor never writes over a camera path it couldn't read. Built on Mod SDK 7ec3f5b (Nightly 2026-12-14 or newer)."

@@ -108,6 +108,8 @@ struct State {
     hidden: bool,
     /// When the camera path last changed without being written into the replay.
     unsaved_since: Option<u64>,
+    /// The replay's saved project could not be read: the editor never writes over it.
+    unreadable_project: bool,
     /// The view the game placed this frame, before the free camera replaced it: the player's.
     view: Option<([f64; 3], f32, f32)>,
     /// The game's field of view this frame, before the free camera's.
@@ -206,6 +208,10 @@ impl ReplayStudio {
                     Some(speed) => host.replay_set_speed(speed).map_err(replay_error),
                     None => Ok(()),
                 }
+            }
+            // Pending camera edits go into the replay first; a failed write keeps it open.
+            Action::CloseReplay if !self.save(host, state) => {
+                Err(state.message.unwrap_or("replay_studio.error.save"))
             }
             Action::CloseReplay => host.replay_close().map_err(replay_error),
             Action::Done => {
@@ -315,10 +321,9 @@ impl ReplayStudio {
                 let _ = host.show_action_bar(Text::literal(text));
                 Ok(())
             }
-            Effect::CloseReplay => {
-                self.save(host, state);
-                host.replay_close().map_err(replay_error)
-            }
+            // A failed write keeps the replay open, its message shown and the path unsaved.
+            Effect::CloseReplay if !self.save(host, state) => Ok(()),
+            Effect::CloseReplay => host.replay_close().map_err(replay_error),
         };
         if let Err(key) = result {
             state.message = Some(key);
@@ -385,10 +390,10 @@ impl ReplayStudio {
                 Some(replay) => view::replay_line(&replay),
                 None => ("replay_studio.error.not_open", none()),
             },
-            C::CloseReplay => {
-                self.save(host, state);
-                replied(host.replay_close(), "replay_studio.command.replay.closed")
+            C::CloseReplay if !self.save(host, state) => {
+                (state.message.unwrap_or("replay_studio.error.save"), none())
             }
+            C::CloseReplay => replied(host.replay_close(), "replay_studio.command.replay.closed"),
             C::Freecam(on) => {
                 if state.freecam().is_some() != on {
                     self.apply(host, state, Effect::ToggleFreecam);
@@ -451,17 +456,24 @@ impl ReplayStudio {
         }
     }
 
-    /// Writes the camera path into the replay, if it changed since it was last written.
-    fn save(&self, host: &mut dyn ClientHost, state: &mut State) {
+    /// Writes the camera path into the replay, if it changed since it was last written. Returns
+    /// whether nothing is left unsaved: false when the write failed and the path waits to retry.
+    fn save(&self, host: &mut dyn ClientHost, state: &mut State) -> bool {
         let (Some(editor), Some(_)) = (&state.editor, state.unsaved_since) else {
-            return;
+            return true;
         };
+        if state.unreadable_project {
+            // The replay holds a project this editor couldn't read: keep it, drop the edits.
+            state.unsaved_since = None;
+            state.message = Some("replay_studio.error.project_unreadable");
+            return true;
+        }
         let project = &editor.project;
         let data = (*project != Project::default()).then(|| project.bytes());
         state.unsaved_since = None;
         let key = match host.replay_write_mod_data(data) {
             // A replay that is gone has nothing to save into.
-            Ok(()) | Err(ReplayEditError::NotOpen) => return,
+            Ok(()) | Err(ReplayEditError::NotOpen) => return true,
             Err(ReplayEditError::Stale) => "replay_studio.error.save_stale",
             Err(ReplayEditError::TooLarge) => "replay_studio.error.save_too_large",
             Err(_) => "replay_studio.error.save",
@@ -469,6 +481,7 @@ impl ReplayStudio {
         state.message = Some(key);
         // The path stays unsaved, and the next tick past the delay tries again.
         state.unsaved_since = Some(host.millis());
+        false
     }
 }
 
@@ -631,11 +644,17 @@ impl Hooks for ReplayStudio {
         if event.request == state.request {
             state.request = 0;
         }
-        let data = host.replay_read_mod_data().ok().flatten();
+        // A failed read or a project this editor can't decode is not an empty one: the editor
+        // starts empty but never writes over what the replay holds.
+        let project = host
+            .replay_read_mod_data()
+            .ok()
+            .and_then(|data| Project::read(data.as_deref()));
+        state.unreadable_project = project.is_none();
         let mut editor = Editor::new(
             event.duration_ms,
             event.standalone,
-            Project::read(data.as_deref()),
+            project.unwrap_or_default(),
         );
         editor.markers = host.replay_markers().unwrap_or_default();
         state.editor = Some(editor);
@@ -672,6 +691,7 @@ impl Hooks for ReplayStudio {
         state.show_editor = false;
         state.hidden = false;
         state.unsaved_since = None;
+        state.unreadable_project = false;
         state.last_frame = None;
     }
 

@@ -20,8 +20,9 @@ and [#18628](https://github.com/horizon-rust/horizon/issues/18628).
 
 ## Build
 
-Builds run in CI (`.github/workflows/ci.yml`): format, clippy, tests and the wasm `.hmod`, kept as an artifact.
-Locally, with `cargo-horizon-mod` installed from the pinned SDK build in `Cargo.toml`:
+The mod's own repository ([Joansitoh/replay-studio](https://github.com/Joansitoh/replay-studio)) builds it in CI:
+format, clippy, tests and the wasm `.hmod`, kept as an artifact. Locally, with `cargo-horizon-mod` installed from
+the pinned SDK build in `Cargo.toml`:
 
 ```sh
 cargo horizon-mod check

@@ -108,6 +108,8 @@ pub struct State {
     /// housekeeping (lost powers, staff-mode restore retry, vanish fire/air) once per epoch.
     pub second_epoch: u64,
     pub activity: HashMap<u128, crate::player_activity::Track>,
+    pub second_seeded: bool,
+    pub second_pending: BTreeSet<u128>,
     pub player_second: HashMap<u128, u64>,
 }
 
@@ -177,6 +179,8 @@ impl State {
             ticks: 0,
             second_epoch: 0,
             activity: HashMap::new(),
+            second_seeded: false,
+            second_pending: BTreeSet::new(),
             player_second: HashMap::new(),
         }
     }

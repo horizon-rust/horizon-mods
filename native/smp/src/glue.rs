@@ -31,7 +31,7 @@ use crate::{
     smp_proximity,
     smp_report::{self, Report},
     smp_shop::{self, Shop},
-    smp_store,
+    smp_store, smp_style,
     smp_switch::{self, Part, Switches},
     smp_teams::{self, Teams},
     smp_trade::{self, Act, Cell, Trades},
@@ -47,7 +47,7 @@ use std::{
 
 /// The mod's id, name and version.
 pub const NAME: &str = "SMP";
-pub const VERSION: &str = "0.39.0";
+pub const VERSION: &str = "0.39.1";
 
 /// `config.json` in `world/horizon-smp/`, written with its defaults the
 /// first time, and again with the keys a newer version adds (values kept).
@@ -168,6 +168,8 @@ struct RegionQueue {
     market_refreshes: HashSet<u128>,
     /// Open `/sell` menus waiting to refresh their live payout preview in each player's owning region.
     sell_refreshes: HashSet<u128>,
+    /// Far players whose carried market chart maps need a refresh after a market minute.
+    chart_refreshes: HashSet<u128>,
     /// Incremented every market minute so each region refreshes carried chart maps once per minute.
     market_chart_epoch: u64,
     market_chart_now: i64,
@@ -203,7 +205,7 @@ impl RegionQueue {
             || !self.border_clears.is_empty()
             || !self.sell_returns.is_empty()
             || !self.trade_escrows.is_empty()
-            || self.market_chart_epoch > 0
+            || !self.chart_refreshes.is_empty()
     }
 }
 
@@ -634,13 +636,23 @@ fn mail_escrow_out(smp: &mut Smp, mail: MailOut) {
 pub fn commands(commands: &mut Vec<Usage>) {
     for usage in [
         "balance [player:player_name]",
+        "balance help",
         "bal [player:player_name]",
+        "bal help",
+        "pay",
+        "pay help",
         "pay <player:player_name> <amount:integer>",
         "baltop [page:integer]",
+        "baltop help",
         "worth [item:item]",
+        "worth help",
         "sell",
+        "sell help",
+        "buy",
+        "buy help",
         "buy <item:item> [count:integer]",
         "shop",
+        "shop help",
         "market",
         "market <item:item>",
         "market help",
@@ -659,16 +671,21 @@ pub fn commands(commands: &mut Vec<Usage>) {
         "order cancel",
         "order cancel <id:word>",
         "order claim",
+        "trade",
+        "trade help",
         "trade <player:player_name>",
         "trade accept [player:player_name]",
         "trade deny [player:player_name]",
         "trade cancel",
         "trade money <amount:integer>",
+        "coinflip",
+        "coinflip help",
         "coinflip <amount:integer> [player:player_name]",
         "coinflip accept <player:player_name>",
         "coinflip cancel",
         "coinflip list",
         "lottery",
+        "lottery help",
         "lottery buy <tickets:integer>",
         "casino",
         "casino help",
@@ -680,12 +697,21 @@ pub fn commands(commands: &mut Vec<Usage>) {
         "casino blackjack",
         "spawn",
         "home [name:word]",
+        "home help",
         "sethome [name:word]",
+        "sethome help",
         "delhome [name:word]",
+        "delhome help",
         "homes",
+        "warp",
+        "warp help",
         "warp <name:word>",
         "warps",
+        "tpa",
+        "tpa help",
         "tpa <player:player_name>",
+        "tpahere",
+        "tpahere help",
         "tpahere <player:player_name>",
         "tpaccept [player:player_name]",
         "tpdeny [player:player_name]",
@@ -699,22 +725,34 @@ pub fn commands(commands: &mut Vec<Usage>) {
         "wild spread",
         "playtime [player:player_name]",
         "claim",
+        "claim help",
         "claim info",
         "claim show",
         "claim settings",
         "unclaim",
         "claims",
         "claims map",
+        "trust",
+        "trust help",
         "trust <player:player_name>",
+        "untrust",
+        "untrust help",
         "untrust <player:player_name>",
         "sidebar",
+        "sidebar help",
         "sidebar on",
         "sidebar off",
+        "nick",
+        "nick help",
+        "nick off",
         "nick <name:word>",
+        "realname",
+        "realname help",
         "realname <nick:word>",
         "pc",
         "pc <message:text>",
         "ah",
+        "ah help",
         "ah search <words:text>",
         "ah sell <price:integer> [count:integer]",
         "ah auction <start:integer> [hours:integer]",
@@ -724,23 +762,35 @@ pub fn commands(commands: &mut Vec<Usage>) {
         "ah claim",
         "ah mine",
         "ah mail",
+        "eco",
+        "eco help",
         "eco stats",
+        "money",
+        "money help",
         "money stats",
     ] {
         commands.push(Usage::new(usage));
     }
     for (usage, may) in [
         ("setspawn", May::SetSpawn),
+        ("setwarp", May::WarpManage),
+        ("setwarp help", May::WarpManage),
         ("setwarp <name:word>", May::WarpManage),
+        ("delwarp", May::WarpManage),
+        ("delwarp help", May::WarpManage),
         ("delwarp <name:word>", May::WarpManage),
         ("nick <player:player_name> <nick:word>", May::NickOthers),
         ("ledger", May::Ledger),
+        ("ledger help", May::Ledger),
         ("ledger minted", May::Ledger),
         ("ledger <player:player_name> [page:integer]", May::Ledger),
         ("smp", May::Switch),
+        ("smp help", May::Switch),
         ("smp status", May::Switch),
-        ("smp on [part:word]", May::Switch),
-        ("smp off [part:word] [reason:text]", May::Switch),
+        ("smp on", May::Switch),
+        ("smp on all", May::Switch),
+        ("smp off", May::Switch),
+        ("smp off all [reason:text]", May::Switch),
     ]
     .into_iter()
     .chain(smp_admin::USAGES)
@@ -748,6 +798,14 @@ pub fn commands(commands: &mut Vec<Usage>) {
         commands.push(Usage::node(usage, may));
     }
     teams::usages(commands);
+    for part in Part::ALL {
+        let name = part.name();
+        commands.push(Usage::node(&format!("smp on {name}"), May::Switch));
+        commands.push(Usage::node(
+            &format!("smp off {name} [reason:text]"),
+            May::Switch,
+        ));
+    }
     // Staff make money (an event prize, a bug refund: with a reason
     // everyone reads) and take a cheat's gains away.
     for name in ["eco", "money"] {
@@ -1373,20 +1431,24 @@ fn process_region_work(
     }
 
     // 6. Refresh carried market chart maps for local players once per market minute.
-    let chart_info = {
+    let chart_pending: Option<(u64, i64, Vec<u128>)> = {
         let mut guard = state(smp_dir.to_path_buf(), &*game.h);
         let Some(smp) = guard.as_mut() else {
             return;
         };
-        (smp.region.market_chart_epoch, smp.region.market_chart_now)
+        if smp.region.chart_refreshes.is_empty() {
+            None
+        } else {
+            Some((
+                smp.region.market_chart_epoch,
+                smp.region.market_chart_now,
+                smp.region.chart_refreshes.iter().copied().collect(),
+            ))
+        }
     };
-    if chart_info.0 > 0 {
-        let local_players: Vec<u128> = game
-            .h
-            .players()
-            .server_players()
+    if let Some((chart_epoch, chart_now, candidates)) = chart_pending {
+        let local_players: Vec<u128> = candidates
             .into_iter()
-            .map(|p| p.uuid())
             .filter(|&u| game.is_local_in_level(u, level))
             .collect();
         let mut need_maps = Vec::new();
@@ -1394,8 +1456,9 @@ fn process_region_work(
             let mut guard = state(smp_dir.to_path_buf(), &*game.h);
             if let Some(smp) = guard.as_mut() {
                 for u in local_players {
-                    if smp.region.player_chart_epoch.get(&u) != Some(&chart_info.0) {
-                        smp.region.player_chart_epoch.insert(u, chart_info.0);
+                    smp.region.chart_refreshes.remove(&u);
+                    if smp.region.player_chart_epoch.get(&u) != Some(&chart_epoch) {
+                        smp.region.player_chart_epoch.insert(u, chart_epoch);
                         need_maps.push(u);
                     }
                 }
@@ -1431,7 +1494,7 @@ fn process_region_work(
                         };
                         let pic = cache
                             .entry(m)
-                            .or_insert_with(|| chart_picture(smp, &id, chart, chart_info.1));
+                            .or_insert_with(|| chart_picture(smp, &id, chart, chart_now));
                         out.push((u, m, pic.clone()));
                     }
                 }
@@ -2054,7 +2117,9 @@ pub(crate) fn perform(
         show(game, out);
         return;
     }
-    if let Some(part) = smp_switch::Part::of_command(word).filter(|&p| !smp.switches.on(p)) {
+    if !line.split_whitespace().eq(["order", "claim"])
+        && let Some(part) = smp_switch::Part::of_command(word).filter(|&p| !smp.switches.on(p))
+    {
         let refusal = smp_switch::refusal(part);
         drop(guard);
         *ran = true;
@@ -2279,8 +2344,20 @@ pub(crate) fn perform(
                 "Homes and warps are off: their file can't be read (see the server log).".into(),
             )],
         }
-    } else if word == "market" && line.split_whitespace().nth(1) == Some("help") {
+    } else if matches!(word, "market" | "shop") && line.split_whitespace().nth(1) == Some("help") {
         orders::help("market", smp.market.config.orders.enabled)
+    } else if word == "sell" && line.split_whitespace().nth(1) == Some("help") {
+        smp_style::help(
+            "Sell Box",
+            &[
+                (
+                    "/sell",
+                    "Open the sell box and drop in plain items to sell.",
+                ),
+                ("/worth [item]", "Check an item's current sell price."),
+            ],
+            Some("Items are priced and paid when you click Confirm or close the box."),
+        )
     } else if matches!(word, "order" | "orders") {
         orders::command(game, smp, &me, trades, line).unwrap_or_else(|err| vec![Out::Error(err)])
     } else if word == "sell" {
@@ -2446,20 +2523,20 @@ fn market_console(smp: &Smp, economy: &Economy, item: Option<&str>, now: i64) ->
         } else {
             "fixed"
         };
-        let mut out = vec![Out::Reply(format!(
+        let mut out = vec![smp_style::header(format!(
             "Market: open ({count} items traded, {mode} prices)."
         ))];
         if smp.market.config.dynamic.enabled {
             let m = movers(smp, now);
             if !m.is_empty() {
-                out.push(Out::Reply(format!(
+                out.push(smp_style::info(format!(
                     "24 h movers: {}",
                     m.into_iter().map(|(s, _)| s).collect::<Vec<_>>().join(", ")
                 )));
             }
         }
-        out.push(Out::Reply(
-            "Inspect an item with /market <item> or /worth <item>.".into(),
+        out.push(smp_style::info(
+            "Inspect an item with /market <item> or /worth <item>.",
         ));
         return out;
     };
@@ -2468,7 +2545,7 @@ fn market_console(smp: &Smp, economy: &Economy, item: Option<&str>, now: i64) ->
     let p = smp.market.price(&id);
     let name = smp_market::item_name(&id);
     if base.buy <= 0 && base.sell <= 0 {
-        return vec![Out::Reply(format!("The market doesn't trade {name}."))];
+        return vec![smp_style::info(format!("The market doesn't trade {name}."))];
     }
     let ways = match (base.buy > 0, base.sell > 0) {
         (true, true) => "to buy or sell",
@@ -2491,19 +2568,19 @@ fn market_console(smp: &Smp, economy: &Economy, item: Option<&str>, now: i64) ->
         };
         let base_price = base.buy.max(base.sell);
         vec![
-            Out::Reply(format!(
+            smp_style::header(format!(
                 "{name}: {price_str} (mid {}, base {}).",
                 smp_market::each_money(economy, smp.market.each(&id)),
                 economy.money(base_price)
             )),
-            Out::Reply(format!(
+            smp_style::info(format!(
                 "Moves: {}; traded in 24 h: {}.",
                 smp.market.changes_line(&id, now),
                 smp.market.volume(&id, now, 24)
             )),
         ]
     } else {
-        vec![Out::Reply(format!(
+        vec![smp_style::header(format!(
             "{name}: {} each, {ways}.",
             smp_market::each_money(economy, smp.market.each(&id))
         ))]
@@ -2649,6 +2726,10 @@ fn perform_console_in(
                 Err(_) => eco_off(),
             }
         }
+        ["eco" | "money"] | ["eco" | "money", "help"] => match &mut smp.economy {
+            Ok(e) => e.command(&me, &on, "eco help").unwrap_or_default(),
+            Err(_) => eco_off(),
+        },
         ["eco" | "money", "stats"] => match &mut smp.economy {
             Ok(e) => smp
                 .report
@@ -2690,7 +2771,18 @@ fn perform_console_in(
             }
             None => vec![Out::Error("Usage: /worth <item>".into())],
         },
-        ["market", "help"] => orders::help("market", smp.market.config.orders.enabled),
+        ["market" | "shop", "help"] => orders::help("market", smp.market.config.orders.enabled),
+        ["sell", "help"] => smp_style::help(
+            "Sell Box",
+            &[
+                (
+                    "/sell",
+                    "Open the sell box and drop in plain items to sell.",
+                ),
+                ("/worth [item]", "Check an item's current sell price."),
+            ],
+            Some("Items are priced and paid when you click Confirm or close the box."),
+        ),
         ["order" | "orders", "help"] | ["order"] if smp.market.config.orders.enabled => {
             orders::help("order", true)
         }
@@ -2704,7 +2796,7 @@ fn perform_console_in(
             Ok(e) => market_console(smp, e, item_arg.as_deref(), now),
             Err(_) => eco_off(),
         },
-        ["ledger"] | ["ledger", "minted"] => {
+        ["ledger"] | ["ledger", "minted" | "help"] => {
             let mut line = literals.join(" ");
             if let Some(player) = arg_str(inv, "player") {
                 line.push(' ');
@@ -2733,7 +2825,7 @@ fn perform_console_in(
             )
             .unwrap_or_default()
         }
-        ["smpadmin"] | ["smpadmin", "claims" | "homes" | "teamhomes"] => {
+        ["smpadmin"] | ["smpadmin", "help" | "claims" | "homes" | "teamhomes"] => {
             let mut line = literals.join(" ");
             for arg in ["player", "team"] {
                 if let Some(value) = arg_str(inv, arg) {
@@ -2894,8 +2986,17 @@ fn perform_console_in(
 fn show_admin(game: &mut Game<'_>, lines: Vec<smp_admin::Line>) {
     use mod_api::text::{TextClick, TextHover};
     for l in lines {
+        if let Some(spans) = l.rich
+            && l.go.is_none()
+            && !l.error
+        {
+            game.native_feedback(render_rich(spans));
+            continue;
+        }
         let color = if l.error {
             text::RED
+        } else if let Some(c) = l.color {
+            c
         } else if l.go.is_some() {
             text::GREEN
         } else {
@@ -3183,34 +3284,28 @@ fn menu_items(g: &Game<'_>, smp: &Smp, uuid: u128) -> Vec<Option<ItemStack>> {
         .map(|cell| match cell {
             Cell::Empty => None,
             Cell::Stack(s) => Some(s),
-            Cell::Divider => Some(g.button("minecraft:gray_stained_glass_pane", " ", "gray")),
+            Cell::Divider => Some(g.button(smp_style::icons::FILLER, " ", "gray")),
             Cell::Money(true, n) => Some(g.button(
-                "minecraft:gold_ingot",
+                smp_style::icons::MONEY,
                 &format!("Your money: {} (/trade money <amount>)", money(n)),
                 "gold",
             )),
             Cell::Money(false, n) => Some(g.button(
-                "minecraft:gold_ingot",
+                smp_style::icons::MONEY,
                 &format!("Their money: {}", money(n)),
                 "gold",
             )),
-            Cell::Confirm(false) => Some(g.button(
-                "minecraft:lime_stained_glass_pane",
-                "Confirm the trade",
-                "green",
-            )),
+            Cell::Confirm(false) => {
+                Some(g.button(smp_style::icons::CONFIRM, "Confirm the trade", "green"))
+            }
             Cell::Confirm(true) => Some(g.button(
-                "minecraft:lime_concrete",
+                smp_style::icons::CONFIRM,
                 "Confirmed (click to take it back)",
                 "green",
             )),
-            Cell::Cancel => Some(g.button(
-                "minecraft:red_stained_glass_pane",
-                "Cancel the trade",
-                "red",
-            )),
+            Cell::Cancel => Some(g.button(smp_style::icons::CLOSE, "Cancel the trade", "red")),
             Cell::Other(name, true) => Some(g.button(
-                "minecraft:lime_concrete",
+                smp_style::icons::CONFIRM,
                 &format!("{name} confirmed"),
                 "green",
             )),
@@ -4074,7 +4169,7 @@ fn shop_items(g: &Game<'_>, smp: &Smp, uuid: u128) -> Vec<Option<ItemStack>> {
             use smp_shop::Cell as C;
             Some(match cell {
                 C::Empty => return None,
-                C::Filler => g.button("minecraft:gray_stained_glass_pane", " ", "gray"),
+                C::Filler => g.button(smp_style::icons::FILLER, " ", "gray"),
                 C::Category(icon, name, n) => {
                     g.button(&icon, &format!("{name} ({n} items)"), "yellow")
                 }
@@ -4099,13 +4194,13 @@ fn shop_items(g: &Game<'_>, smp: &Smp, uuid: u128) -> Vec<Option<ItemStack>> {
                         "white",
                     )
                 }
-                C::Back => g.button("minecraft:arrow", "Back", "white"),
-                C::Prev => g.button("minecraft:arrow", "Previous page", "white"),
-                C::Next => g.button("minecraft:arrow", "Next page", "white"),
+                C::Back => g.button(smp_style::icons::NAV, "Back", "white"),
+                C::Prev => g.button(smp_style::icons::NAV, "Previous page", "white"),
+                C::Next => g.button(smp_style::icons::NAV, "Next page", "white"),
                 C::Balance => {
                     let b = economy.map_or(0, |e| e.balance(uuid));
                     g.button(
-                        "minecraft:gold_ingot",
+                        smp_style::icons::MONEY,
                         &format!("Balance: {}", money(b)),
                         "gold",
                     )
@@ -4115,8 +4210,8 @@ fn shop_items(g: &Game<'_>, smp: &Smp, uuid: u128) -> Vec<Option<ItemStack>> {
                     "Sell everything the market buys",
                     "green",
                 ),
-                C::Help => g.button("minecraft:book", smp_shop::HELP_TEXT, "white"),
-                C::Close => g.button("minecraft:barrier", "Close", "red"),
+                C::Help => g.button(smp_style::icons::HELP, smp_shop::HELP_TEXT, "white"),
+                C::Close => g.button(smp_style::icons::CLOSE, "Close", "red"),
             })
         })
         .collect()
@@ -4207,7 +4302,7 @@ fn shop_clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32, shift
                 .sell_guarded(economy, &me, &mut bag, &["all"], now, played),
         };
         // The menu shows the balance.
-        out.retain(|o| !matches!(o, Out::Reply(s) if s.starts_with("Balance: ")));
+        out.retain(|o| !o.plain().starts_with("Balance: "));
     }
     let items = shop_items(game, smp, uuid);
     game.native_set_menu_items(uuid, items);
@@ -4354,17 +4449,13 @@ fn market_items(g: &Game<'_>, smp: &mut Smp, uuid: u128, now: i64) -> Vec<Option
                         Some((_, smp_market_menu::Page::Item(..)))
                     );
                     g.button(
-                        "minecraft:chest",
-                        if detail {
-                            "View Orders"
-                        } else {
-                            "Orders / Mail"
-                        },
+                        smp_style::icons::PORTAL,
+                        if detail { "View Orders" } else { "Orders" },
                         "aqua",
                     )
                 }
                 C::Empty => return None,
-                C::Filler => g.button("minecraft:gray_stained_glass_pane", " ", "gray"),
+                C::Filler => g.button(smp_style::icons::FILLER, " ", "gray"),
                 C::Category(icon, title, n) => g.with_lore(
                     g.button(&icon, &title, "yellow"),
                     &[(format!("{n} items"), "gray")],
@@ -4398,7 +4489,7 @@ fn market_items(g: &Game<'_>, smp: &mut Smp, uuid: u128, now: i64) -> Vec<Option
                     // payout sell (the rest are handed back straight away).
                     let (gets, done) = smp.market.value(&id, n, false);
                     let mut b = g.button(
-                        "minecraft:red_concrete",
+                        smp_style::icons::REJECT,
                         &format!("Sell {done} for {}", money(gets)),
                         "red",
                     );
@@ -4457,18 +4548,18 @@ fn market_items(g: &Game<'_>, smp: &mut Smp, uuid: u128, now: i64) -> Vec<Option
                     }
                     g.with_lore(g.button("minecraft:spyglass", "Search", "aqua"), &lines)
                 }
-                C::Back => g.button("minecraft:arrow", "Back", "white"),
-                C::Prev => g.button("minecraft:arrow", "Previous page", "white"),
-                C::Next => g.button("minecraft:arrow", "Next page", "white"),
+                C::Back => g.button(smp_style::icons::NAV, "Back", "white"),
+                C::Prev => g.button(smp_style::icons::NAV, "Previous page", "white"),
+                C::Next => g.button(smp_style::icons::NAV, "Next page", "white"),
                 C::Balance => {
                     let b = economy.map_or(0, |e| e.balance(uuid));
                     g.button(
-                        "minecraft:gold_ingot",
+                        smp_style::icons::MONEY,
                         &format!("Balance: {}", money(b)),
                         "gold",
                     )
                 }
-                C::Close => g.button("minecraft:barrier", "Close", "red"),
+                C::Close => g.button(smp_style::icons::CLOSE, "Close", "red"),
             })
         })
         .collect();
@@ -4713,7 +4804,7 @@ fn market_clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32) {
                 }
                 _ => Vec::new(),
             };
-            out.retain(|o| !matches!(o, Out::Reply(s) if s.starts_with("Balance: ")));
+            out.retain(|o| !o.plain().starts_with("Balance: "));
         }
     }
     let items = market_items(game, smp, uuid, now);
@@ -4929,7 +5020,7 @@ fn give_chart(
     }
     let picture = chart_picture(smp, id, chart, now);
     game.native_send_map(uuid, map_id, &picture);
-    vec![Out::Reply(format!(
+    vec![smp_style::ok(format!(
         "Here is {name}'s chart. Hold it or put it in an item frame."
     ))]
 }
@@ -4965,6 +5056,7 @@ fn market_minute(game: &mut Game<'_>, smp: &mut Smp, players: &[NativeServerPlay
     }
     smp.region.market_chart_epoch = smp.region.market_chart_epoch.wrapping_add(1).max(1);
     smp.region.market_chart_now = now;
+    smp.region.chart_refreshes.clear();
     let chart_epoch = smp.region.market_chart_epoch;
     // Charts carried by local players (single-threaded servers / players on global host);
     // far players' carried charts refresh in their owning region's `level_tick_post`.
@@ -4973,6 +5065,7 @@ fn market_minute(game: &mut Game<'_>, smp: &mut Smp, players: &[NativeServerPlay
             std::collections::HashMap::new();
         for p in players {
             if !game.is_local_player(p.uuid) {
+                smp.region.chart_refreshes.insert(p.uuid);
                 continue;
             }
             smp.region.player_chart_epoch.insert(p.uuid, chart_epoch);
@@ -5156,7 +5249,7 @@ fn ah_items(g: &Game<'_>, smp: &mut Smp, uuid: u128, admin: bool) -> Vec<Option<
             use smp_auction::Cell as C;
             Some(match cell {
                 C::Empty => return None,
-                C::Filler => g.button("minecraft:gray_stained_glass_pane", " ", "gray"),
+                C::Filler => g.button(smp_style::icons::FILLER, " ", "gray"),
                 C::CategoryFilter(icon, names, current) => {
                     let lines: Vec<(String, &str)> = names
                         .iter()
@@ -5237,22 +5330,22 @@ fn ah_items(g: &Game<'_>, smp: &mut Smp, uuid: u128, admin: bool) -> Vec<Option<
                 C::Confirm(id) => {
                     let l = a.listing(id)?;
                     g.button(
-                        "minecraft:lime_concrete",
+                        smp_style::icons::CONFIRM,
                         &a.confirm_label(l, &money),
                         "green",
                     )
                 }
-                C::Cancel => g.button("minecraft:red_stained_glass_pane", "Back", "red"),
-                C::Back => g.button("minecraft:arrow", "Back", "white"),
-                C::Prev => g.button("minecraft:arrow", "Previous page", "white"),
-                C::Next => g.button("minecraft:arrow", "Next page", "white"),
+                C::Cancel => g.button(smp_style::icons::CLOSE, "Back", "red"),
+                C::Back => g.button(smp_style::icons::NAV, "Back", "white"),
+                C::Prev => g.button(smp_style::icons::NAV, "Previous page", "white"),
+                C::Next => g.button(smp_style::icons::NAV, "Next page", "white"),
                 C::Mine(n) => g.button(
-                    "minecraft:chest",
+                    smp_style::icons::MINE,
                     &format!("Your listings ({n}): click one to take it back"),
                     "aqua",
                 ),
                 C::Mail(n) => g.button(
-                    "minecraft:barrel",
+                    smp_style::icons::CLAIM,
                     &format!("Your mail ({n} parcels)"),
                     "aqua",
                 ),
@@ -5260,7 +5353,7 @@ fn ah_items(g: &Game<'_>, smp: &mut Smp, uuid: u128, admin: bool) -> Vec<Option<
                 C::Balance => {
                     let b = economy.map_or(0, |e| e.balance(uuid));
                     g.button(
-                        "minecraft:gold_ingot",
+                        smp_style::icons::MONEY,
                         &format!("Balance: {}", money(b)),
                         "gold",
                     )
@@ -5268,9 +5361,12 @@ fn ah_items(g: &Game<'_>, smp: &mut Smp, uuid: u128, admin: bool) -> Vec<Option<
                 C::Help => {
                     let lines: Vec<(String, &str)> =
                         a.help_lines().into_iter().map(|l| (l, "gray")).collect();
-                    g.with_lore(g.button("minecraft:book", "Auction house", "white"), &lines)
+                    g.with_lore(
+                        g.button(smp_style::icons::HELP, "Auction house", "white"),
+                        &lines,
+                    )
                 }
-                C::Close => g.button("minecraft:barrier", "Close", "red"),
+                C::Close => g.button(smp_style::icons::CLOSE, "Close", "red"),
             })
         })
         .collect()
@@ -5356,6 +5452,26 @@ fn ah_clicked(game: &mut Game<'_>, smp: &mut Smp, uuid: u128, slot: i32, right: 
     tell(game, uuid, out);
 }
 
+pub(crate) fn render_rich(spans: Vec<smp_style::Span>) -> Text {
+    use mod_api::text::{TextClick, TextHover};
+    let mut root = Text::literal("");
+    for span in spans {
+        let mut child = Text::literal(span.text).with_color(span.color);
+        if span.bold {
+            child = child.bold();
+        }
+        if let Some((click, hover)) = span.click {
+            child.style.click = Some(match click {
+                smp_style::SpanClick::Run(cmd) => TextClick::RunCommand(cmd),
+                smp_style::SpanClick::Suggest(cmd) => TextClick::SuggestCommand(cmd),
+            });
+            child.style.hover = Some(TextHover::Text(Box::new(Text::literal(hover))));
+        }
+        root.children.push(child);
+    }
+    root
+}
+
 /// What a menu click answers, to the player who clicked (no command's
 /// feedback there).
 fn tell(game: &mut Game<'_>, uuid: u128, out: Vec<Out>) {
@@ -5363,6 +5479,9 @@ fn tell(game: &mut Game<'_>, uuid: u128, out: Vec<Out>) {
         match o {
             Out::Styled(s, color) => {
                 game.native_tell(uuid, Text::literal(s).with_color(color));
+            }
+            Out::Rich(spans) => {
+                game.native_tell(uuid, render_rich(spans));
             }
             Out::Reply(s) => {
                 game.native_tell(uuid, Text::literal(s).with_color(text::GREEN));
@@ -5380,6 +5499,7 @@ fn show_console(game: &mut Game<'_>, out: Vec<Out>) {
         match o {
             Out::Reply(s) => game.native_feedback(Text::literal(s)),
             Out::Styled(s, color) => game.native_feedback(Text::literal(s).with_color(color)),
+            Out::Rich(spans) => game.native_feedback(render_rich(spans)),
             Out::Error(s) => game.native_feedback(Text::literal(s).with_color(text::RED)),
             Out::Tell(uuid, s) => {
                 game.native_tell(uuid, Text::literal(s).with_color(text::GOLD));
@@ -5436,6 +5556,12 @@ fn show(game: &mut Game<'_>, out: Vec<Out>) {
                     game.native_tell(uuid, Text::literal(s).with_color(text::RED));
                 }
                 None => game.native_feedback(Text::literal(s).with_color(text::RED)),
+            },
+            Out::Rich(spans) => match reply_to {
+                Some(uuid) => {
+                    game.native_tell(uuid, render_rich(spans));
+                }
+                None => game.native_feedback(render_rich(spans)),
             },
             Out::Tell(uuid, s) => {
                 game.native_tell(uuid, Text::literal(s).with_color(text::GOLD));
@@ -5766,6 +5892,9 @@ pub(crate) fn tick(game: &mut Game<'_>) {
             .market_refreshes
             .retain(|u| online_set.contains(u));
         smp.region.sell_refreshes.retain(|u| online_set.contains(u));
+        smp.region
+            .chart_refreshes
+            .retain(|u| online_set.contains(u));
         smp.region
             .casino_menus
             .retain(|u, _| online_set.contains(u));
@@ -6814,7 +6943,7 @@ mod console_tests {
             ),
         );
         assert!(ran);
-        assert!(lines[0].contains("diamond"), "{lines:?}");
+        assert_eq!(lines[0], "Diamond", "{lines:?}");
 
         let (ran, lines) = run(&mut host, &world, &console, &inv(&["worth"], vec![]));
         assert!(ran);
@@ -6903,5 +7032,27 @@ mod console_tests {
 
         closed();
         let _ = std::fs::remove_dir_all(&world);
+    }
+
+    #[test]
+    fn region_queue_clears_busy_once_chart_refreshes_drain() {
+        let mut queue = RegionQueue {
+            market_chart_epoch: 3,
+            market_chart_now: 60_000,
+            ..Default::default()
+        };
+        assert!(
+            !queue.has_pending_work(false),
+            "nonzero market_chart_epoch alone must not keep region work permanently busy"
+        );
+
+        queue.chart_refreshes.insert(42);
+        assert!(queue.has_pending_work(false));
+
+        queue.chart_refreshes.remove(&42);
+        assert!(
+            !queue.has_pending_work(false),
+            "queue returns to idle once queued far players are drained"
+        );
     }
 }

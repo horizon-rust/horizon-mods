@@ -34,8 +34,9 @@ This list is complete. Anything not on it does not block.
    - the mod is presented as a cheat or hack, or is built to get past an anticheat or hide/block server opt-out;
    - a server-opt-in feature (X-ray/ESP, aimbot/aim assist, survival movement or reach cheats, combat automation,
      or item duplication/protocol exploits) stays on where a server has not allowed it;
-   - a utility changes gameplay or input by default on a server whose host hasn't enabled it, or its page
-     lacks the multiplayer warning required by tier 3. Fix a missing warning under step 2.
+   - a tier 3 feature that changes gameplay or input starts enabled and can also work without host opt-in.
+     Check each feature separately, including modes a player can enable manually on other servers.
+   - a tier 3 utility lacks the required multiplayer warning. Fix a missing warning under step 2.
    How a mod handles server opt-in or opt-out is not standardised yet, so don't block over how it is built.
 6. Hashes that don't match the files, or files that aren't staged (and that you can't stage yourself, step 2).
 7. Broken packaging, or a native mod without its author's [exact-SDK build proof](README.md).

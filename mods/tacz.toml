@@ -2,7 +2,7 @@ id = "tacz"
 kind = "native-mod"
 name = "Timeless and Classics Zero (Horizon Port — Alpha)"
 summary = "Unofficial Alpha native Horizon port of Timeless and Classics Zero (TaCZ 1.2.0): firearms, attachments, PiP optics, and runtime gunpacks."
-description = """Unofficial native Rust port of [Timeless and Classics Zero (TaCZ 1.2.0)](https://github.com/MCModderAnchor/TACZ) by **MCModderAnchor** (`GPL-3.0`) for [Horizon](https://github.com/horizon-rust/horizon). Ported by **sivorytks** with AI assistance from **Claude (Anthropic)** and **Gemini (Google)**. Not affiliated with or endorsed by the original TaCZ team.
+description = """Unofficial native Rust port of [Timeless and Classics Zero (TaCZ 1.2.0)](https://github.com/MCModderAnchor/TACZ) by **MCModderAnchor** (source code: `GPL-3.0`; artwork/assets: [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/)) for [Horizon](https://github.com/horizon-rust/horizon). Ported by **sivorytks** with AI assistance from **Claude (Anthropic)** and **Gemini (Google)**. Not affiliated with or endorsed by the original TaCZ team.
 
 > **Alpha & Maintenance Status:** This is an early **Alpha** release (`v0.1.0-alpha`) with known bugs, visual quirks, and incomplete parity with Java TaCZ 1.2.0. Active feature development is discontinued; reported bugs in Issues will still be fixed when possible, and community forks under `GPL-3.0-only` are welcome.
 
@@ -17,13 +17,14 @@ description = """Unofficial native Rust port of [Timeless and Classics Zero (TaC
 - Pinned to **Horizon Nightly `2026-12-13`** (`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`, mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`, game `26.3`).
 
 ## License & Attribution
-- Upstream: [MCModderAnchor/TACZ](https://github.com/MCModderAnchor/TACZ) (`GPL-3.0`)
-- Port: [sivorytks/tacz-horizon](https://github.com/sivorytks/tacz-horizon) (`GPL-3.0-only`)
+- **Upstream Code:** [MCModderAnchor/TACZ](https://github.com/MCModderAnchor/TACZ) — GNU General Public License v3.0 (`GPL-3.0`)
+- **Upstream Artwork & Base Assets:** [MCModderAnchor/TACZ](https://github.com/MCModderAnchor/TACZ) — [Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International (CC BY-NC-ND 4.0)](https://creativecommons.org/licenses/by-nc-nd/4.0/) (bundled base mod textures, UI/crosshair sprites, sounds, and icon are redistributed unmodified for non-commercial use; full attribution in `NOTICE`)
+- **Port Source:** [sivorytks/tacz-horizon](https://github.com/sivorytks/tacz-horizon) — `GPL-3.0-only` (package combined SPDX: `GPL-3.0-only AND CC-BY-NC-ND-4.0`)
 """
 authors = ["sivorytks", "Claude", "Gemini"]
 owners = ["sivorytks"]
 owner_ids = [212354936]
-license = "GPL-3.0-only"
+license = "GPL-3.0-only AND CC-BY-NC-ND-4.0"
 source = "https://github.com/sivorytks/tacz-horizon"
 icon = "icons/tacz.png"
 categories = ["equipment", "game-mechanics"]
@@ -42,5 +43,5 @@ version = "0.1.0"
 published = "2026-12-21"
 game = "26.3"
 file = "tacz.hmod"
-sha256 = "b7801ea43eda302bdb999ee6b7429677a70623637a8a7449e67766b1d6fa9b16"
-changelog = "Initial Alpha release (v0.1.0-alpha) for Horizon Nightly 2026-12-13 (7ec3f5b) with built-in automatic tacz_default_gun installer."
+sha256 = "dacef748144c46d96584341c95a6f70d6cb1303faafbb10324e4f57ea2e0cf5d"
+changelog = "Initial Alpha release (v0.1.0-alpha) for Horizon Nightly 2026-12-13 (7ec3f5b) with built-in automatic tacz_default_gun installer and NOTICE for upstream GPL-3.0 code / CC BY-NC-ND 4.0 assets."

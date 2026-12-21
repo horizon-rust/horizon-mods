@@ -86,6 +86,22 @@ class Latest(unittest.TestCase):
 
 
 class Report(unittest.TestCase):
+    def test_owner_recovery_groups_only_definite_wasm_failures_and_pins_the_sdk(self):
+        def row(kind="mod", status="does-not-fit", owners=("Alex",)):
+            return {"kind": kind, "owners": owners, "status": status, "version": "1", "items": []}
+
+        results = {"map": row(), "hud": row(owners=("Alex", "Bo")), "native": row("native-mod"),
+                   "old": row(status="no-uses"), "timeout": row(status="error"), "working": row(status="fits"),
+                   "pack": row(status="content"), "exact": row(status="made-for")}
+        text = fit_report.report(results, BUILD).split("## Wasm rebuilds by owner")[1]
+        self.assertIn("| `Alex` | `hud`, `map` |", text)
+        self.assertIn("| `Bo` | `hud` |", text)
+        self.assertIn("build=" + BUILD, text)
+        for mod in results.keys() - {"map", "hud"}:
+            self.assertNotIn(f"`{mod}`", text)
+        self.assertEqual(fit_report.recovery({"map": row(status="fits")}, BUILD), [])
+
+
     def test_counts_mods_by_outcome_and_ranks_changes_by_mods_not_mentions(self):
         results = {
             "a": {"version": "1", "kind": "native-mod", "status": "does-not-fit",

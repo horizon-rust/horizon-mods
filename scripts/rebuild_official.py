@@ -66,13 +66,23 @@ def rebuild(checkout, tool, mod, report, out):
             if (manifest["id"] != mod or manifest["version"] != version or "wasm" not in manifest
                     or json.loads(archive.read("uses.json"))["made_for"] != build):
                 raise ValueError(f"wrong package or SDK for {mod}")
-        dest = out / mod
-        dest.mkdir(parents=True)
+        export_candidate(work, package, mod, version, out)
+
+
+def export_candidate(work, package, mod, version, out):
+    # The upload runs even after a failure. Stage beside its root so it can
+    # only see a complete directory, including when a later build fails.
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        dest = pathlib.Path(tmp) / mod
+        dest.mkdir()
         for name in ("Cargo.toml", "Cargo.lock", "horizon-mod.toml"):
             shutil.copyfile(work / name, dest / name)
         file = f"{mod}-{version}.hmod"
         shutil.copyfile(package, dest / file)
-        (dest / "SHA256SUMS").write_text(f"{hashlib.sha256(package.read_bytes()).hexdigest()}  {file}\n")
+        digest = hashlib.sha256((dest / file).read_bytes()).hexdigest()
+        (dest / "SHA256SUMS").write_text(f"{digest}  {file}\n")
+        dest.rename(out / mod)
 
 
 if __name__ == "__main__":

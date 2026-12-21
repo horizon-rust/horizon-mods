@@ -15,6 +15,22 @@ class Rebuild(unittest.TestCase):
                            "keystrokes": {"status": "error"}, "coords_hud": {"status": "made-for"}}}
         self.assertEqual(rebuild.candidates(report), ["zoom"])
 
+    def test_failed_export_leaves_only_complete_candidates_for_upload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            out = root / "candidates"
+            for name in ("Cargo.toml", "Cargo.lock", "horizon-mod.toml"):
+                (root / name).write_text(name)
+            package = root / "zoom.hmod"
+            package.write_bytes(b"abc")
+            rebuild.export_candidate(root, package, "zoom", "3.1.10", out)
+            with self.assertRaises(FileNotFoundError):
+                rebuild.export_candidate(root, root / "missing.hmod", "keystrokes", "1.0.0", out)
+            self.assertEqual(list(out.iterdir()), [out / "zoom"])
+            self.assertEqual((out / "zoom/zoom-3.1.10.hmod").read_bytes(), b"abc")
+            self.assertEqual((out / "zoom/SHA256SUMS").read_text(),
+                             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  zoom-3.1.10.hmod\n")
+
     def test_prepares_a_new_patch_in_a_clean_copy_and_preserves_the_published_version(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

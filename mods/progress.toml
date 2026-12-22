@@ -27,7 +27,7 @@ owner_ids = [94702486]
 license = "MIT"
 source = "https://github.com/roman25565/progress-horizon"
 icon = "icons/progress.png"
-categories = ["multiplayer"]
+categories = ["utility", "social"]
 tags = ["progress", "server", "survival", "modpack", "create"]
 
 [[versions]]

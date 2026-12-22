@@ -2250,19 +2250,44 @@ fn reconcile_homes(smp: &mut Smp) {
     if !smp.switches.on(Part::Claims) || !claims.config.enabled || !claims.take_homes_dirty() {
         return;
     }
+    // The permission change reaches the disk first: a stop in between must
+    // not bring back the trust without the home.
+    for error in smp_store::flush_dir(&smp.dir) {
+        log::error!("[smp] {error}");
+    }
+    if let Err(error) = claims.save_now().and_then(|()| teams.save_now()) {
+        log::error!("[smp] homes kept until the change is saved: {error}");
+        claims.mark_homes_dirty();
+        return;
+    }
     let suspended = (!smp.team_trust_on).then(|| teams.trust_pairs());
     let keep = |who, at: &Place| {
         claims.allows_home(who, at)
             || suspended.as_ref().is_some_and(|pairs| {
                 claims
-                    .owner(&at.dimension, at.x.floor() as i32, at.z.floor() as i32)
+                    .owner(
+                        &at.dimension,
+                        at.landing().x.floor() as i32,
+                        at.landing().z.floor() as i32,
+                    )
                     .is_some_and(|owner| pairs.contains(&(owner, who)))
             })
     };
+    let own = match &mut smp.places {
+        Ok(places) => places.retain_homes(keep),
+        Err(_) => Vec::new(),
+    };
+    let team = teams.retain_homes(keep);
     if let Ok(places) = &mut smp.places {
-        places.retain_homes(keep);
+        let removed = own.into_iter().map(|h| (h, "Your home"));
+        let removed = removed.chain(team.into_iter().map(|h| (h, "Your team home")));
+        for ((who, name), what) in removed {
+            places.notify(
+                who,
+                format!("{what} \"{name}\" was removed: that claim no longer lets you keep a home there."),
+            );
+        }
     }
-    teams.retain_homes(keep);
 }
 
 fn home_refusal(smp: &Smp, players: &[NativeServerPlayer], who: u128, line: &str) -> Option<Out> {
@@ -7198,6 +7223,10 @@ pub(crate) fn tick(game: &mut Game<'_>) {
         && (n.is_multiple_of(20) || warming)
     {
         let _span = crate::spans::guard("smp_places");
+        for who in &players {
+            let lines = p.take_notices(who.uuid);
+            out.extend(lines.into_iter().map(|l| Out::Tell(who.uuid, l)));
+        }
         let (o, go) = if places_on {
             p.check_home_trips(
                 |who, at| {

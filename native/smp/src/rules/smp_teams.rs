@@ -229,14 +229,23 @@ impl Teams {
         })
     }
 
-    pub fn retain_homes(&mut self, allowed: impl Fn(u128, &Place) -> bool) {
+    /// Drops the homes `allowed` refuses; returns each one's setter and name.
+    pub fn retain_homes(&mut self, allowed: impl Fn(u128, &Place) -> bool) -> Vec<(u128, String)> {
+        let mut removed = Vec::new();
         for team in self.data.teams.values_mut() {
-            let before = team.homes.len();
-            team.homes.retain(|_, home| {
-                smp_store::parse_uuid(&home.by).is_none_or(|by| allowed(by, &home.place))
+            team.homes.retain(|name, home| {
+                let Some(by) = smp_store::parse_uuid(&home.by) else {
+                    return true;
+                };
+                let keep = allowed(by, &home.place);
+                if !keep {
+                    removed.push((by, name.clone()));
+                }
+                keep
             });
-            self.changed |= before != team.homes.len();
         }
+        self.changed |= !removed.is_empty();
+        removed
     }
 
     pub fn still_team_home(&self, who: u128, serial: u64, name: &str, at: &Place) -> bool {
@@ -252,6 +261,15 @@ impl Teams {
     pub fn save(&mut self) -> Result<(), String> {
         if self.changed {
             smp_store::save_json(&self.path, &self.data)?;
+            self.changed = false;
+        }
+        Ok(())
+    }
+
+    /// [`Self::save`], on disk when it returns.
+    pub fn save_now(&mut self) -> Result<(), String> {
+        if self.changed {
+            smp_store::write_json(&self.path, &self.data)?;
             self.changed = false;
         }
         Ok(())

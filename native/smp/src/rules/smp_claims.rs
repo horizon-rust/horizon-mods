@@ -314,11 +314,20 @@ impl Claims {
 
     /// Persistent homes require actual trust, independent of temporary staff privileges.
     pub fn allows_home(&self, who: u128, at: &Place) -> bool {
-        let (cx, cz) = chunk_of(at);
+        let (cx, cz) = chunk_of(&at.landing());
         !self.config.enabled
             || self.chunk_owner(&at.dimension, cx, cz).is_none_or(|owner| {
                 owner == who || self.trusts(owner, who) || self.allows(owner, Toggle::Homes)
             })
+    }
+
+    /// [`Self::save`], on disk when it returns.
+    pub fn save_now(&mut self) -> Result<(), String> {
+        if self.changed {
+            smp_store::write_json(&self.path, &self.data)?;
+            self.changed = false;
+        }
+        Ok(())
     }
 
     pub fn mark_homes_dirty(&mut self) {

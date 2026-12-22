@@ -341,6 +341,7 @@ in the lists never opens land to visitors.
   in all your claims, including homes saved before you claimed the land. Losing the last source of trust removes them
   too. Team homes follow the player who set them. Each traveller also needs access. These permanent destinations
   require ownership or trust even for staff with a temporary claim override.
+  A player whose home is removed is told which one and why, at their next login if they are offline.
 - *The world may come in* (off by default: kept out): fluids flowing in from outside (and dispensed water or lava),
   fire spreading in, lava lighting it and dispensed fire, explosions breaking the claim's blocks (its animals and
   frames stay spared), projectiles from outside hitting its blocks (a shot at an animal, frame or vehicle follows that

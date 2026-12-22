@@ -1878,6 +1878,63 @@ fn restricted_claim_refuses_both_home_commands_and_cancels_warmups() {
 }
 
 #[test]
+fn a_home_goes_only_once_the_change_that_bans_it_is_saved() {
+    use mod_api::__private::{ModPhase, PhaseOwner};
+    mod_api::__private::initialize().unwrap();
+    let _phase = PhaseOwner::scope(ModPhase::World);
+    let _serial = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = audit_path().with_extension("home-order");
+    let chunks = json!({"chunks":{"minecraft:overworld 0 0":uuid_string(MOTCH)}});
+    smp_store::write_json(&dir.join("claims.json"), &chunks).unwrap();
+    let mut smp = fixture();
+    smp.claims = Claims::open(&dir, Default::default());
+    smp.teams = Teams::open(&dir, Default::default());
+    smp.places = Places::open(&dir, Default::default());
+    let edge = Place {
+        dimension: "minecraft:overworld".into(),
+        // `tp` rounds this onto the claim.
+        x: -0.0004,
+        y: 64.0,
+        z: 4.0,
+    };
+    let claims = smp.claims.as_mut().unwrap();
+    assert!(claims.allows_home(DUCKY, &edge));
+    assert!(!claims.flip(MOTCH, Toggle::Homes));
+    assert!(!claims.allows_home(DUCKY, &edge));
+    let mut host = MenuHost::new(&smp);
+    let _restore = RestoreState {
+        previous: STATE.lock().unwrap_or_else(|e| e.into_inner()).replace(smp),
+        busy: BUSY.load(Ordering::Acquire),
+    };
+    with_smp(|s| {
+        let claims = s.claims.as_mut().unwrap();
+        claims.flip(MOTCH, Toggle::Homes);
+    });
+    host.run("sethome");
+    let homes = || with_smp(|s| s.places.as_ref().unwrap().homes_of(DUCKY).len());
+    assert_eq!(homes(), 1);
+    // Nothing can be written over a directory.
+    std::fs::remove_file(dir.join("claims.json")).unwrap();
+    std::fs::create_dir(dir.join("claims.json")).unwrap();
+    with_smp(|s| {
+        s.claims.as_mut().unwrap().flip(MOTCH, Toggle::Homes);
+        reconcile_homes(s);
+    });
+    assert_eq!(homes(), 1);
+    std::fs::remove_dir(dir.join("claims.json")).unwrap();
+    with_smp(reconcile_homes);
+    assert_eq!(homes(), 0);
+    with_smp(|s| {
+        let p = s.places.as_mut().unwrap();
+        let told = p.take_notices(DUCKY);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("home \"home\" was removed"), "{told:?}");
+        assert!(p.take_notices(DUCKY).is_empty());
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_saved_high_demand_sort_stays_readable_by_older_builds() {
     let dir = audit_path().with_extension("demand-prefs");
     std::fs::create_dir_all(&dir).unwrap();

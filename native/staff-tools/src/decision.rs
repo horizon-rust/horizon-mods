@@ -91,7 +91,7 @@ fn record(data: &mut XrayState, uuid: u128, name: &str, example: Example, vein: 
             data.compared_side.insert((dim, p));
         }
     }
-    let player = data.players.entry(store::uuid_string(uuid)).or_default();
+    let player = data.player_mut(store::uuid_string(uuid));
     if player.name != name {
         name.clone_into(&mut player.name);
     }

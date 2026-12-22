@@ -52,6 +52,19 @@ struct Mod;
 
 const PLAYER: &str = "minecraft:player";
 
+/// Saves what is unsaved and drops the state, waiting `save::CLOSE_WAIT` for the writer.
+fn close() {
+    state::with(|s| {
+        if s.xray_dirty {
+            s.save_xray();
+        }
+    });
+    let Some(mut old) = state::replace(None) else {
+        return;
+    };
+    save::close_all(&mut old.xray_saver, None::<&mut save::Saver<()>>);
+}
+
 fn cancel(canceled: bool) -> Flow {
     if canceled {
         Flow::Cancel
@@ -300,13 +313,7 @@ impl Hooks for Mod {
             event.phase,
             mod_api::WorldPhase::WorldCloseFinal | mod_api::WorldPhase::WorldCloseFailed
         ) {
-            // Dropping the state waits for the writer.
-            state::with(|s| {
-                if s.xray_dirty {
-                    s.save_xray();
-                }
-            });
-            state::set(None);
+            close();
         }
     }
 
@@ -422,8 +429,10 @@ impl Hooks for Mod {
             let second = s.ticks % 20 == 0;
             if second {
                 s.second_epoch = s.second_epoch.wrapping_add(1);
+                // A save waiting for a thread that didn't start.
+                s.xray_saver.revive();
             }
-            if s.ticks % 600 == 0 && (s.xray_saver.take_failed() || s.xray_dirty) {
+            if s.ticks % 600 == 0 && s.xray_dirty {
                 s.save_xray();
             }
             (
@@ -1449,6 +1458,76 @@ mod tests {
             Mod.player_command(host, &mut ran) == Flow::Continue,
             Mod.container_click(host, &mut clicked) == Flow::Continue,
         ]
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closing_gives_stalled_writes_a_few_seconds_and_holds_no_lock() {
+        use std::io::Read;
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+        let _serial = state::test_serial();
+        let dir = store::scratch("close-stalled");
+        // Opening a pipe for writing waits for a reader.
+        let pipes = [dir.join(".xray.json.tmp")];
+        let mut state = State::open(&dir, None, Default::default(), Default::default());
+        for pipe in &pipes {
+            assert!(
+                std::process::Command::new("mkfifo")
+                    .arg(pipe)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        state.xray_dirty = true;
+        state::set(Some(state));
+        let (done, closed) = mpsc::channel();
+        let started = Instant::now();
+        let closing = std::thread::spawn(move || {
+            close();
+            let _ = done.send(());
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        let (answered, asked) = mpsc::channel();
+        std::thread::spawn(move || {
+            state::with(|_| ());
+            let _ = answered.send(());
+        });
+        let free = asked.recv_timeout(Duration::from_secs(1)).is_ok();
+        let in_time = closed.recv_timeout(Duration::from_secs(5)).is_ok();
+        let waited = started.elapsed();
+        // Let the writers go.
+        for pipe in &pipes {
+            if let Ok(mut reader) = std::fs::File::options().read(true).write(true).open(pipe) {
+                let _ = std::fs::remove_file(pipe);
+                std::thread::sleep(Duration::from_millis(100));
+                let mut rest = [0u8; 4096];
+                let _ = reader.read(&mut rest);
+            }
+        }
+        closing.join().unwrap();
+        assert!(free, "the state stayed locked");
+        assert!(in_time && waited < Duration::from_secs(5), "{waited:?}");
+    }
+
+    #[test]
+    fn closing_the_world_saves_the_mining_records_still_unsaved() {
+        let _serial = state::test_serial();
+        let dir = store::scratch("xray-close");
+        state::set(Some(State::open(
+            &dir,
+            None,
+            Default::default(),
+            Default::default(),
+        )));
+        state::with(|s| {
+            s.xray.players.entry(store::uuid_string(1)).or_default();
+            s.xray_dirty = true;
+        });
+        close();
+        let written: crate::xray::XrayState = store::read_json(&dir.join("xray.json")).unwrap();
+        assert_eq!(written.players.len(), 1);
     }
 
     #[test]

@@ -350,7 +350,7 @@ fn observe_find(
         return None;
     }
     let name = s.online_names.get(&uuid)?;
-    let record = s.xray.players.entry(store::uuid_string(uuid)).or_default();
+    let record = s.xray.player_mut(store::uuid_string(uuid));
     if record.name != *name {
         record.name.clone_from(name);
     }
@@ -441,7 +441,7 @@ pub fn changed(
             angle: geometry::bearing_error(route.dig.pose, pos),
         };
         state::with(|s| {
-            if let Some(record) = s.xray.players.get_mut(&store::uuid_string(uuid)) {
+            if let Some(record) = s.xray.get_player_mut(&store::uuid_string(uuid)) {
                 record.decisions.approach(approach);
                 s.xray_dirty = true;
             }
@@ -466,7 +466,7 @@ pub fn changed(
             return;
         };
         track.used_through = Some(s.ticks);
-        if let Some(record) = s.xray.players.get_mut(&store::uuid_string(uuid)) {
+        if let Some(record) = s.xray.get_player_mut(&store::uuid_string(uuid)) {
             record.aim.add_hit(hit);
             s.xray_dirty = true;
         }

@@ -5,6 +5,7 @@
 //! online staff on `server_tick`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +17,8 @@ const MAX_VEIN_BLOCKS: usize = 16;
 const MAX_TRACKED_COORDS: usize = 10_000;
 /// Player records kept. Records staff have a reason to look at are kept beyond it.
 pub const MAX_PLAYERS: usize = 2_000;
+/// Records over `MAX_PLAYERS` before a save trims again, so few saves pay for it.
+pub const TRIM_SLACK: usize = 200;
 
 const ORTHO_DIRS: [[i32; 3]; 6] = [
     [1, 0, 0],
@@ -331,7 +334,8 @@ impl PlayerRecord {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct XrayState {
-    pub players: HashMap<String, PlayerRecord>,
+    /// Shared with the snapshot being written, so that taking one copies no record.
+    pub players: HashMap<String, Arc<PlayerRecord>>,
     pub placed_targets: BoundedCoords,
     pub counted_targets: BoundedCoords,
     pub aim_placed: BoundedCoords,
@@ -459,11 +463,20 @@ pub struct RockBreak<'a> {
 
 impl XrayState {
     pub fn record(&self, uuid: u128) -> Option<&PlayerRecord> {
-        self.players.get(&store::uuid_string(uuid))
+        self.players.get(&store::uuid_string(uuid)).map(|r| &**r)
+    }
+
+    /// The record under `key`, made if missing.
+    pub fn player_mut(&mut self, key: String) -> &mut PlayerRecord {
+        Arc::make_mut(self.players.entry(key).or_default())
+    }
+
+    pub fn get_player_mut(&mut self, key: &str) -> Option<&mut PlayerRecord> {
+        self.players.get_mut(key).map(Arc::make_mut)
     }
 
     pub fn set_name(&mut self, uuid: u128, name: &str) {
-        if let Some(rec) = self.players.get_mut(&store::uuid_string(uuid)) {
+        if let Some(rec) = self.get_player_mut(&store::uuid_string(uuid)) {
             rec.name = name.to_owned();
         }
     }
@@ -477,14 +490,16 @@ impl XrayState {
         let Some(excess) = self.players.len().checked_sub(max).filter(|&n| n > 0) else {
             return;
         };
-        let mut old: Vec<(i64, String)> = self
-            .players
-            .iter()
+        let mut oldest: Vec<_> = self.players.iter().collect();
+        oldest.sort_unstable_by_key(|(id, record)| (record.seen, *id));
+        // `keep` looks through a record, so only the oldest are asked about.
+        let dropped: Vec<String> = oldest
+            .into_iter()
             .filter(|(id, record)| !keep(id, record))
-            .map(|(id, record)| (record.seen, id.clone()))
+            .take(excess)
+            .map(|(id, _)| id.clone())
             .collect();
-        old.sort_unstable();
-        for (_, id) in old.into_iter().take(excess) {
+        for id in dropped {
             self.players.remove(&id);
         }
     }
@@ -520,7 +535,7 @@ impl XrayState {
         } = rock;
         let (d_rock, d_vein) = dim.scores();
         let key = store::uuid_string(player);
-        let rec = self.players.entry(key).or_default();
+        let rec = Arc::make_mut(self.players.entry(key).or_default());
         rec.seen = now_ms;
         let score = rec.dim_mut(dim);
         score.cusum = (score.cusum + d_rock).max(0.0);
@@ -613,7 +628,7 @@ impl XrayState {
             .players
             .iter()
             .filter(|(_, rec)| rec.peak_cusum() > 0.0)
-            .map(|(u, r)| (u.as_str(), r))
+            .map(|(u, r)| (u.as_str(), &**r))
             .collect();
         rows.sort_by(|a, b| {
             b.1.peak_cusum()
@@ -647,7 +662,7 @@ mod tests {
     fn records_over_the_bound_drop_oldest_first_and_spare_the_kept() {
         let mut s = XrayState::default();
         for seen in 1..=5 {
-            let record = s.players.entry(seen.to_string()).or_default();
+            let record = s.player_mut(seen.to_string());
             record.seen = seen;
         }
         s.trim(3, |id, _| id == "1");

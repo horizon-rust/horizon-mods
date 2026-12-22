@@ -149,8 +149,9 @@ and says so.
 In `horizon-mod-data/staff_tools/`: `staff.log` and `reports.log` (a JSON object a line), `vanish.json`,
 `frozen.json`, `last_positions.json`, `toggles.json` (social spy and staff chat), `staffmode/`, `deaths/`, and (only when `[socialspy] log_whispers = true`) `whispers.log` (structured JSONL of `/msg`, `/tell`, `/w` with timestamp, UTC time, sender, recipient and message — no player IPs — kept owner-only `0600` on Unix and rotated at 8 MiB to `whispers.log.1`).
 
-`xray.json` keeps the 2,000 players seen mining most recently, plus any older record that is frozen, has
-raised an alert or is listed for review. A separate thread writes it, and the server closing waits for the last write.
+`xray.json` keeps the 2,000 players seen mining most recently (up to 2,200 between trims), plus any older record that is frozen, has
+raised an alert or is listed for review. A separate thread writes it, and the server closing waits about 3 seconds for the last write. A file that can't be
+read at startup is kept under a `xray.json.unreadable-*` name, never written over.
 
 **A damaged `frozen.json` or `vanish.json`** is never replaced by an empty file and nobody is freed or revealed by
 it: the mod moves it to `frozen.json.broken` (`.broken.2`, ... if that exists; a damaged copy is never overwritten),

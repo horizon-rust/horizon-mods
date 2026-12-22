@@ -153,7 +153,7 @@ fn wall_mined_after_tracking_counts_but_a_new_wall_does_not() {
 fn old_reports_load_and_review_expires_with_bounded_evidence() {
     let mut data: xray::XrayState =
         serde_json::from_str(r#"{"players":{"a":{"name":"Alex"}}}"#).unwrap();
-    let report = &mut data.players.get_mut("a").unwrap().aim;
+    let report = &mut data.get_player_mut("a").unwrap().aim;
     assert!(report.empty());
     for time in 0..1000 {
         report.record(Ore::Coal);

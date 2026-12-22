@@ -249,17 +249,6 @@ fn offered(plan: Option<&OfferPlan>) -> Vec<(&str, u32, i64)> {
     })
 }
 
-/// Whether an item that both plans offer has a new price.
-fn repriced(old: &OfferPlan, new: Option<&OfferPlan>) -> bool {
-    new.is_some_and(|new| {
-        old.entries.iter().any(|o| {
-            new.entries
-                .iter()
-                .any(|n| n.item == o.item && n.unit_price != o.unit_price)
-        })
-    })
-}
-
 fn offer_plan(
     game: &impl SellHost,
     smp: &Smp,
@@ -556,13 +545,13 @@ pub(super) fn render_open(
     }
     let b = smp.sell_boxes.get_mut(&uuid)?;
     let edited = std::mem::take(&mut b.edited);
-    if b.offers.as_ref().is_some_and(|old| {
-        if edited {
-            repriced(old, offers.as_ref())
-        } else {
-            offered(Some(old)) != offered(offers.as_ref())
-        }
-    }) {
+    // The player's own change to the box is no surprise: what moved before it
+    // was noted by the look taken then.
+    if !edited
+        && b.offers
+            .as_ref()
+            .is_some_and(|old| offered(Some(old)) != offered(offers.as_ref()))
+    {
         b.offers_changed = true;
     }
     b.offers = offers;
@@ -715,6 +704,9 @@ pub(super) fn clicked(game: &mut impl SellHost, smp: &mut Smp, uuid: u128, slot:
         game.close_menu(uuid);
         return;
     }
+    // Note what changed by itself while the box is still as it was shown:
+    // afterwards it can't be told apart from what this click changes.
+    render_open(game, smp, uuid);
     let mut out = Vec::new();
     let mut moved = false;
     match native_menu_inventory_slot(SIZE, slot) {
@@ -793,7 +785,6 @@ pub(super) fn clicked(game: &mut impl SellHost, smp: &mut Smp, uuid: u128, slot:
     }
     if moved && let Some(b) = smp.sell_boxes.get_mut(&uuid) {
         b.quoted = None;
-        // The player changed the box: only a new price is a surprise now.
         b.edited = true;
     }
     if let Some(items) = render_open(game, smp, uuid) {
@@ -2079,6 +2070,30 @@ mod tests {
                 assert_eq!(asks(&smp, me.uuid)[0].2, shown - 11);
                 std::fs::remove_dir_all(dir).ok();
             }
+        }
+
+        #[test]
+        fn a_deposit_does_not_hide_that_another_item_is_now_offered() {
+            let (mut host, mut smp, me, dir) = diamonds_on_offer("offers-swapped");
+            smp.market.config.orders.max_orders_per_player = 1;
+            host.give_slot(me.uuid, 1, "minecraft:emerald", 8);
+            clicked(&mut host, &mut smp, me.uuid, (SIZE + 28) as i32);
+            let offered = |smp: &Smp| {
+                let plan = smp.sell_boxes[&me.uuid].offers.as_ref().unwrap();
+                plan.entries[0].item.clone()
+            };
+            assert_eq!(offered(&smp), "minecraft:diamond");
+            // Diamonds are no longer worth listing: emeralds take the one free order.
+            let instant = smp.market.value("minecraft:diamond", 1, false).0;
+            undercut(&host, &mut smp, instant + 1);
+            host.give_slot(me.uuid, 2, "minecraft:flint", 1);
+            clicked(&mut host, &mut smp, me.uuid, (SIZE + 29) as i32);
+            assert_eq!(offered(&smp), "minecraft:emerald");
+            click_offers(&mut host, &mut smp, me.uuid, 60_000);
+            assert!(asks(&smp, me.uuid).is_empty());
+            click_offers(&mut host, &mut smp, me.uuid, 62_000);
+            assert_eq!(asks(&smp, me.uuid)[0].0, "minecraft:emerald");
+            std::fs::remove_dir_all(dir).ok();
         }
 
         #[test]

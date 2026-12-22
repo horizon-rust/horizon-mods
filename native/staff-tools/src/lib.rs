@@ -353,6 +353,17 @@ impl Hooks for Mod {
                 state::with(|s| s.restock_due.extend(keep));
             }
         }
+        let protected = state::with(|s| s.vanish.as_ref().map(|v| v.protected_players()).ok())
+            .flatten()
+            .unwrap_or_default();
+        for uuid in protected {
+            let Some(player) = host.player(uuid) else {
+                continue;
+            };
+            if state::is_local_player(host, player) && player.level(host) == Some(level) {
+                observer::settle_fall(host, player);
+            }
+        }
         // Per-second region-local housekeeping: lost-power flight/mode cleanup, staff-mode
         // restore retries, and vanish fire/air protection run in each player's owning region.
         let Some((epoch, second_seeded, pending_uuids, sample_tick)) = state::with(|s| {
@@ -688,7 +699,7 @@ impl Hooks for Mod {
         invsee_glue::left(host, uuid);
         if state::with(|s| s.in_mode.contains(&uuid)) == Some(true) {
             let actor = Actor::player(host, uuid);
-            modes::leave(host, &actor, uuid, false);
+            modes::leave(host, &actor, uuid, false, true);
         }
         let position = host.player(uuid).and_then(|p| {
             let [x, y, z] = p.entity().position(host)?;
@@ -1405,6 +1416,26 @@ impl Hooks for Mod {
                     .is_some_and(|&u| damage_protected(s, u))
             }) == Some(true),
         )
+    }
+
+    /// The one fall after the kit's flight ends does no damage.
+    fn living_fall(
+        &self,
+        _context: &dyn mod_api::LoopContext,
+        event: &mut mod_api::LivingFallEvent<'_>,
+    ) -> Flow {
+        let Ok(entity) = i32::try_from(event.entity) else {
+            return Flow::Continue;
+        };
+        let protected = state::with(|s| {
+            let uuid = *s.entities.get(&entity)?;
+            Some(s.vanish.as_mut().ok()?.unprotect(uuid))
+        })
+        .flatten();
+        if protected == Some(true) {
+            event.multiplier = 0.0;
+        }
+        Flow::Continue
     }
 
     /// Mobs don't target vanished staff or staff in staff mode.

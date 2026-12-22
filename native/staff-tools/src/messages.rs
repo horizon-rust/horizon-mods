@@ -48,15 +48,8 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("vanish-staff-off", "&7[Staff] {player} is visible again."),
     ("observer-hint", "&bVanished &7· Spectator"),
     ("vanish-hint", "&bVanished"),
-    (
-        "observer-unsafe",
-        "&eFly to open space above solid ground and try again.",
-    ),
+    ("land-first", "&eLand first."),
     ("observer-failed", "&cCouldn't switch modes. Try again."),
-    (
-        "observer-spectator",
-        "&7Use your game mode controls to leave spectator mode.",
-    ),
     ("vanish-list", "&7Vanished: &f{players}"),
     ("vanish-none", "&7Nobody is vanished."),
     (

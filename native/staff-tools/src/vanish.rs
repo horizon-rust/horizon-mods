@@ -15,6 +15,19 @@ struct Data {
     vanished: BTreeMap<String, String>,
     /// Written before entering spectator, including on the first join after an upgrade.
     original: BTreeMap<String, Original>,
+    /// Newer than the 0.1.10 file, which reads past them.
+    kit: BTreeMap<String, Kit>,
+    /// Who takes no damage from their next fall, until when (ms).
+    fall: BTreeMap<String, i64>,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Kit {
+    /// Their own game mode, which switching to observe doesn't change.
+    mode: Option<i32>,
+    /// Where staff mode began.
+    entry: Option<(String, [f64; 3])>,
 }
 
 pub struct Vanish {
@@ -107,15 +120,72 @@ impl Vanish {
 
     pub fn finish_return(&mut self, uuid: u128) {
         self.confirm(uuid);
-        if self
-            .data
-            .original
-            .remove(&store::uuid_string(uuid))
-            .is_some()
+        let key = store::uuid_string(uuid);
+        let kit = self.data.kit.remove(&key).is_some();
+        if (self.data.original.remove(&key).is_some() || kit)
             && let Err(error) = self.write()
         {
             eprintln!("[staff-tools] clearing saved mode: {error}");
         }
+    }
+
+    pub fn own_mode(&self, uuid: u128) -> Option<i32> {
+        self.data.kit.get(&store::uuid_string(uuid))?.mode
+    }
+
+    pub fn entry(&self, uuid: u128) -> Option<(String, [f64; 3])> {
+        self.data.kit.get(&store::uuid_string(uuid))?.entry.clone()
+    }
+
+    fn edit_kit(&mut self, uuid: u128, edit: impl FnOnce(&mut Kit)) {
+        let kit = self.data.kit.entry(store::uuid_string(uuid)).or_default();
+        let before = kit.clone();
+        edit(kit);
+        if *kit != before
+            && let Err(error) = self.write()
+        {
+            eprintln!("[staff-tools] saving the return: {error}");
+        }
+    }
+
+    pub fn note_mode(&mut self, uuid: u128, mode: i32) {
+        self.edit_kit(uuid, |kit| kit.mode = Some(mode));
+    }
+
+    pub fn note_entry(&mut self, uuid: u128, entry: Option<(String, [f64; 3])>) {
+        self.edit_kit(uuid, |kit| kit.entry = entry);
+    }
+
+    pub fn until(&self, uuid: u128) -> Option<i64> {
+        self.data.fall.get(&store::uuid_string(uuid)).copied()
+    }
+
+    pub fn protected(&self, uuid: u128) -> bool {
+        self.until(uuid).is_some()
+    }
+
+    pub fn protected_players(&self) -> Vec<u128> {
+        self.data
+            .fall
+            .keys()
+            .filter_map(|u| store::parse_uuid(u))
+            .collect()
+    }
+
+    pub fn protect(&mut self, uuid: u128, until: i64) {
+        self.data.fall.insert(store::uuid_string(uuid), until);
+        if let Err(error) = self.write() {
+            eprintln!("[staff-tools] saving fall protection: {error}");
+        }
+    }
+
+    /// Whether they had it; it ends now.
+    pub fn unprotect(&mut self, uuid: u128) -> bool {
+        let had = self.data.fall.remove(&store::uuid_string(uuid)).is_some();
+        if had && let Err(error) = self.write() {
+            eprintln!("[staff-tools] ending fall protection: {error}");
+        }
+        had
     }
 
     /// Commit the visibility and return mode in the same atomic write.

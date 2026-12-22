@@ -123,9 +123,9 @@ frozen can still be let go. `/freeze list` shows who is frozen.
 Manual game mode changes with `/gamemode` or F3+F4 persist through rejoining and leaving vanish.
 While vanished, spectator mode lets you observe unseen (Observer). Other game modes keep your tools available (Interact).
 
-Run `/vanish` again to appear and restore your flight settings. If you're inside a
-block or high above the ground, it looks for a safe spot nearby. If none is available, fly closer to open ground
-and try again.
+Run `/vanish` again to appear and restore your flight settings. Flight ends where you are, and your next fall
+does no damage: until you stand, swim or climb, or for 60 seconds. Inside blocks or over the void you're told to
+land first.
 
 If `vanish.json` can't be written, a mode change stays in memory and is written again every second. A restart can
 still beat that, so at the first join afterwards you never get back a more powerful game mode than the one the
@@ -138,8 +138,9 @@ In staff mode you have night vision (full brightness, without particles or an ic
 protected in both modes. Building, attacks, item pickup and inventory moves
 stay disabled. Right-click a chest to inspect its contents silently. Doors, buttons and levers work in Interact.
 
-`/staffmode` again gives your inventory back. If that would end your flight in mid-air, you're moved to a safe spot
-nearby first; with none in reach you keep flying until there is one. So does leaving the server. After a crash it comes back at your next
+`/staffmode` again gives your inventory back and ends the kit's flight and spectator the same way. So does leaving
+the server. Losing the permission does too; if you're then inside blocks or over the void, or you disconnect there,
+you're put back where you entered staff mode (else at the world spawn). A game mode someone else set stays. After a crash the inventory comes back at your next
 join. If the server's own save of you turns out to be from before you entered, that save is kept as it is (it
 matches the world, which rolled back too) and the mod's copy is set aside as
 `staffmode/<uuid>.<time>.bak`. Items something else gave you while in staff mode stay yours.

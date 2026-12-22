@@ -297,18 +297,20 @@ fn enter(host: &mut dyn ServerHost, actor: &Actor, uuid: u128) {
     }
     let original =
         crate::observer::saved(uuid).or_else(|| crate::observer::Original::capture(host, uuid));
+    let entry = host.player(uuid).and_then(|p| {
+        let at = p.entity().position(host)?;
+        Some((p.dimension(host)?.to_string(), at))
+    });
     state::with(|s| {
         s.in_mode.insert(uuid);
         if let Some(original) = original {
             s.before_kit.insert(uuid, original);
         }
-        // A landing still owed is now owed when this kit ends, not while it flies.
-        if !s.vanished(uuid)
-            && let Ok(vanish) = &mut s.vanish
-        {
-            vanish.finish_return(uuid);
+        if let Ok(vanish) = &mut s.vanish {
+            vanish.note_entry(uuid, entry);
         }
     });
+    crate::observer::note_mode(host, uuid);
     if vanish {
         actions::set_vanish(host, actor, uuid, &actor.name, true);
     }
@@ -320,8 +322,8 @@ fn enter(host: &mut dyn ServerHost, actor: &Actor, uuid: u128) {
 /// Puts the real inventory back. On an error they stay in staff mode.
 ///
 /// `appear` is for `/staffmode`: it also ends the vanish staff mode began. Leaving the server
-/// doesn't, or the others would see them just as they go.
-pub fn leave(host: &mut dyn ServerHost, actor: &Actor, uuid: u128, appear: bool) {
+/// doesn't, or the others would see them just as they go. `forced`: they didn't ask.
+pub fn leave(host: &mut dyn ServerHost, actor: &Actor, uuid: u128, appear: bool, forced: bool) {
     let Some(modes) = state::with(|s| {
         s.in_mode.remove(&uuid);
         s.modes.clone()
@@ -336,15 +338,15 @@ pub fn leave(host: &mut dyn ServerHost, actor: &Actor, uuid: u128, appear: bool)
                 set_night_vision(host, player, false);
             }
             let original = state::with(|s| s.before_kit.remove(&uuid)).flatten();
-            // The observer return checks for a safe landing while kit flight is still active.
-            let restored = appear
-                && saved.vanished
-                && actions::set_vanish(host, actor, uuid, &actor.name, false);
-            if !restored
-                && let Some(original) =
-                    original.or_else(|| crate::observer::Original::without_kit(host, uuid))
-            {
-                original.end_kit_flight(host, uuid);
+            let appear = appear && saved.vanished;
+            // A vanish that lasts keeps its own flight.
+            if appear || state::with(|s| s.vanished(uuid)) != Some(true) {
+                if let Err(error) = crate::observer::end(host, uuid, original, forced, true) {
+                    eprintln!("[staff-tools] {}: kit flight stays: {error}", actor.name);
+                }
+                if appear {
+                    actions::set_vanish(host, actor, uuid, &actor.name, false);
+                }
             }
             actor.answer(host, "mode-off", &[]);
             let _ = record(actor, "staffmode-off", None, "");
@@ -362,7 +364,10 @@ pub fn toggle(host: &mut dyn ServerHost, actor: &Actor) {
         return actor.answer(host, "needs-player", &[]);
     };
     if state::with(|s| s.in_mode.contains(&uuid)) == Some(true) {
-        leave(host, actor, uuid, true);
+        if crate::observer::must_land(host, uuid) {
+            return actor.answer(host, "land-first", &[]);
+        }
+        leave(host, actor, uuid, true, false);
     } else {
         enter(host, actor, uuid);
     }
@@ -400,10 +405,10 @@ pub fn restore(host: &mut dyn ServerHost, uuid: u128) {
             if let Some(player) = host.player(uuid) {
                 set_night_vision(host, player, false);
             }
-            if let Some(original) = crate::observer::saved(uuid)
-                .or_else(|| crate::observer::Original::without_kit(host, uuid))
+            if state::with(|s| s.vanished(uuid)) != Some(true)
+                && let Err(error) = crate::observer::end(host, uuid, None, true, true)
             {
-                original.end_kit_flight(host, uuid);
+                eprintln!("[staff-tools] {}: kit flight stays: {error}", actor.name);
             }
             tell(host, uuid, message("mode-restored", &[]));
             let _ = record(&actor, "staffmode-restore", None, "after a restart");
@@ -697,6 +702,9 @@ mod tests {
         hidden: bool,
         operator: bool,
         blocked: bool,
+        /// False over the void.
+        floor: bool,
+        on_ground: bool,
         chunk_loaded: bool,
         local: bool,
         fail_write: bool,
@@ -716,6 +724,8 @@ mod tests {
                 hidden: false,
                 operator: true,
                 blocked: false,
+                floor: true,
+                on_ground: true,
                 chunk_loaded: true,
                 local,
                 fail_write: false,
@@ -842,6 +852,9 @@ mod tests {
         fn entity_position(&self, _: EntityRef) -> Option<[f64; 3]> {
             Some(self.position)
         }
+        fn entity_on_ground(&self, _: EntityRef) -> Option<bool> {
+            Some(self.on_ground)
+        }
     }
     impl mod_api::prelude::EntitiesBackendMut for RestoreHost {
         fn entity_clear_fire(&mut self, _: EntityRef) -> bool {
@@ -854,7 +867,17 @@ mod tests {
     }
     impl mod_api::prelude::LevelsBackend for RestoreHost {
         fn level_has_collisions(&self, _: LevelRef, bounds: [f64; 6]) -> Option<bool> {
-            Some(self.blocked || bounds[1] < 64.0)
+            Some(self.blocked || (self.floor && bounds[1] < 64.0))
+        }
+        fn level_height(&self, _: LevelRef) -> Option<(i32, i32)> {
+            Some((-64, 384))
+        }
+        fn level_respawn_data(&self, _: LevelRef) -> Option<mod_api::RespawnData> {
+            Some(mod_api::RespawnData {
+                pos: [100, 70, 100],
+                yaw: 0.0,
+                pitch: 0.0,
+            })
         }
         fn level_is_loaded(&self, _: LevelRef, _: [i32; 3]) -> bool {
             self.local && self.chunk_loaded
@@ -1019,7 +1042,7 @@ mod tests {
         assert_eq!(host.position[1], 92.5);
         assert_eq!(host.slots[0], Some(diamond));
         actions::vanish_command(&mut host, &actor, false);
-        assert_eq!(host.position[1], 64.0);
+        assert_eq!(host.position[1], 92.5);
         assert_eq!(host.abilities, original);
         assert!(!host.hidden);
         state::set(None);
@@ -1217,7 +1240,7 @@ mod tests {
     }
 
     #[test]
-    fn losing_vanish_reveals_a_trapped_observer_and_retries_the_landing_after_restart() {
+    fn losing_vanish_in_blocks_sends_the_observer_to_the_world_spawn_at_once() {
         use mod_api::GameMode::{Adventure, Spectator};
         let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
         let _serial = state::test_serial();
@@ -1246,16 +1269,9 @@ mod tests {
         actions::drop_lost_powers(&mut host, 42);
         assert!(!host.hidden && !crate::held(42));
         assert_eq!(state::with(|s| s.vanished(42)), Some(false));
-        assert_eq!(host.mode, Spectator);
-
-        load();
-        assert_eq!(state::with(|s| s.vanished(42)), Some(false));
-        host.blocked = false;
-        actions::drop_lost_powers(&mut host, 42);
-        assert_eq!(host.position, [0.5, 64.0, 0.5]);
         assert_eq!(host.mode, Adventure);
+        assert_eq!(host.position, [100.5, 70.0, 100.5]);
         assert_eq!(host.abilities, original);
-        assert!(!host.hidden);
         state::set(None);
     }
 
@@ -1294,11 +1310,13 @@ mod tests {
         actions::vanish_command(&mut host, &actor, false);
         assert!(host.hidden);
         assert_eq!(host.mode, Spectator);
+        // No retry: only the next login looks again.
         host.blocked = false;
-        host.position[1] = 62.0;
+        crate::observer::maintain(&mut host, player);
+        assert_eq!(host.mode, Spectator);
+        state::with(|s| s.returning_on_join.insert(42));
         crate::observer::maintain(&mut host, player);
         assert!(host.hidden);
-        assert_eq!(host.position, [0.5, 64.0, 0.5]);
         assert_eq!(host.mode, Adventure);
         assert!(host.abilities.flying && host.abilities.may_fly);
         assert!(host.player_ref().set_game_mode(&mut host, Spectator));
@@ -1343,79 +1361,166 @@ mod tests {
         assert!(!host.hidden);
         assert_eq!(host.abilities, original);
 
-        // Closing the kit while flying in Interact must land before revoking flight.
-        let leave_in_flight = |host: &mut RestoreHost, height| {
+        // Closing the kit while flying in Interact takes the flight back where they are.
+        let leave_in_flight = |host: &mut RestoreHost| {
             toggle(host, &actor);
             host.abilities.flying = true;
-            host.position[1] = height;
+            host.position[1] = 76.0;
             toggle(host, &actor);
         };
-        leave_in_flight(&mut host, 76.0);
-        assert_eq!(host.position[1], 64.0);
+        leave_in_flight(&mut host);
+        assert_eq!(host.position[1], 76.0);
         assert_eq!(host.mode, Adventure);
         assert!(!host.hidden);
         assert_eq!(host.abilities, original);
 
-        leave_in_flight(&mut host, 130.0);
-        assert!(host.hidden && host.abilities.flying);
-        assert_eq!(host.mode, Adventure);
-
-        // This time the kit inherits a vanish and must keep it after landing.
+        // A vanish the kit inherits stays, with its flight.
         host.position[1] = 64.0;
-        leave_in_flight(&mut host, 76.0);
+        actions::vanish_command(&mut host, &actor, false);
+        leave_in_flight(&mut host);
         assert!(host.hidden && host.abilities.flying);
         assert_eq!(host.mode, Adventure);
         actions::vanish_command(&mut host, &actor, false);
-        assert_eq!(host.position[1], 64.0);
         assert_eq!(host.abilities, original);
         state::set(None);
     }
 
+    fn load(dir: &std::path::Path) {
+        state::set(Some(state::State::open(
+            dir,
+            None,
+            Default::default(),
+            Default::default(),
+        )))
+    }
+
+    /// Whether the next fall is free, and using it up.
+    fn cushion() -> bool {
+        state::with(|s| s.vanish.as_mut().unwrap().unprotect(42)).unwrap()
+    }
+
+    /// In staff mode but visible, flying at height `y`.
+    fn flying_visibly(host: &mut RestoreHost, y: f64) -> Actor {
+        let actor = Actor::player(host, 42);
+        toggle(host, &actor);
+        actions::vanish_command(host, &actor, false);
+        assert!(!host.hidden && host.abilities.may_fly);
+        host.abilities.flying = true;
+        host.position[1] = y;
+        host.on_ground = false;
+        actor
+    }
+
     #[test]
-    fn a_visible_staff_member_keeps_kit_flight_until_there_is_somewhere_to_land() {
+    fn leaving_staff_mode_in_the_air_ends_flight_at_once_and_cushions_one_fall() {
         let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
         let _serial = state::test_serial();
-        for revoked in [false, true] {
-            let dir = store::scratch("kit-landing");
-            let load = || {
-                state::set(Some(state::State::open(
-                    &dir,
-                    None,
-                    Default::default(),
-                    Default::default(),
-                )))
-            };
-            load();
+        let dir = store::scratch("kit-air");
+        load(&dir);
+        let mut host = RestoreHost::new(42, true);
+        let original = host.abilities;
+        let actor = flying_visibly(&mut host, 200.0);
+        toggle(&mut host, &actor);
+        assert_eq!(host.abilities, original);
+        assert_eq!(host.position[1], 200.0);
+        // Still owed after a restart, and only once.
+        load(&dir);
+        assert!(cushion());
+        assert!(!cushion());
+        // Switching on and off again while falling earns nothing.
+        toggle(&mut host, &actor);
+        toggle(&mut host, &actor);
+        assert!(!cushion());
+        state::set(None);
+    }
+
+    #[test]
+    fn a_return_after_the_host_cleared_flight_still_cushions_the_fall() {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let _serial = state::test_serial();
+        let dir = store::scratch("kit-crash");
+        load(&dir);
+        let mut host = RestoreHost::new(42, true);
+        flying_visibly(&mut host, 200.0);
+        // A crash: the rejoined player has the kit, no flight and no ground.
+        load(&dir);
+        let mut rejoined = RestoreHost::new(42, true);
+        rejoined.slots = host.slots.clone();
+        rejoined.position[1] = 200.0;
+        rejoined.on_ground = false;
+        restore(&mut rejoined, 42);
+        assert!(!rejoined.abilities.may_fly);
+        assert_eq!(rejoined.position[1], 200.0);
+        assert!(cushion());
+        state::set(None);
+    }
+
+    #[test]
+    fn lost_permission_ends_the_kit_and_moves_nobody_but_those_with_nothing_below() {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let _serial = state::test_serial();
+        for floor in [true, false] {
+            load(&store::scratch("kit-revoked"));
             let mut host = RestoreHost::new(42, true);
-            let original = host.abilities;
-            let actor = Actor::player(&host, 42);
-            toggle(&mut host, &actor);
-            actions::vanish_command(&mut host, &actor, false);
-            assert!(!host.hidden && host.abilities.may_fly);
-
-            host.abilities.flying = true;
-            host.position[1] = 62.0;
-            host.blocked = true;
-            if revoked {
-                host.operator = false;
-                actions::drop_lost_powers(&mut host, 42);
-            } else {
-                toggle(&mut host, &actor);
-            }
-            assert!(state::with(|s| !s.in_mode.contains(&42)).unwrap());
-            assert!(host.abilities.may_fly && host.abilities.flying);
-            assert_eq!(host.position[1], 62.0);
-
-            // The landing is still owed after a restart.
-            load();
+            flying_visibly(&mut host, 200.0);
+            host.floor = floor;
+            host.operator = false;
             actions::drop_lost_powers(&mut host, 42);
-            assert!(host.abilities.flying, "revoked: {revoked}");
-            host.blocked = false;
-            actions::drop_lost_powers(&mut host, 42);
-            assert_eq!(host.position, [0.5, 64.0, 0.5]);
-            assert_eq!(host.abilities, original);
+            assert!(!host.abilities.may_fly && !host.abilities.flying);
+            // Over the void: back to where staff mode began.
+            let height = if floor { 200.0 } else { 64.0 };
+            assert_eq!(host.position, [0.5, height, 0.5]);
+            assert!(cushion());
             state::set(None);
         }
+    }
+
+    #[test]
+    fn a_game_mode_set_by_someone_else_during_the_kit_stays() {
+        use mod_api::GameMode::{Creative, Survival};
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let _serial = state::test_serial();
+        load(&store::scratch("kit-lowered"));
+        let mut host = RestoreHost::new(42, true);
+        assert!(host.player_ref().set_game_mode(&mut host, Creative));
+        let actor = Actor::player(&host, 42);
+        toggle(&mut host, &actor);
+        // Another mod, so no command event.
+        assert!(host.player_ref().set_game_mode(&mut host, Survival));
+        host.operator = false;
+        actions::drop_lost_powers(&mut host, 42);
+        assert_eq!(host.mode, Survival);
+        assert!(!host.abilities.may_fly);
+        state::set(None);
+    }
+
+    #[test]
+    fn leaving_over_the_void_is_refused_until_they_land() {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let _serial = state::test_serial();
+        load(&store::scratch("kit-void"));
+        let mut host = RestoreHost::new(42, true);
+        let actor = flying_visibly(&mut host, 200.0);
+        host.floor = false;
+        toggle(&mut host, &actor);
+        assert!(state::with(|s| s.in_mode.contains(&42)).unwrap());
+        assert!(host.abilities.flying);
+        host.floor = true;
+        // An observer chosen with F3+F4 is refused inside blocks too.
+        assert!(
+            host.player_ref()
+                .set_game_mode(&mut host, mod_api::GameMode::Spectator)
+        );
+        crate::observer::manual_change(&mut host, 42);
+        host.blocked = true;
+        toggle(&mut host, &actor);
+        assert!(state::with(|s| s.in_mode.contains(&42)).unwrap());
+        host.blocked = false;
+        host.position[1] = 64.0;
+        toggle(&mut host, &actor);
+        assert_eq!(host.mode, mod_api::GameMode::Adventure);
+        assert!(!host.abilities.may_fly);
+        state::set(None);
     }
 
     #[test]

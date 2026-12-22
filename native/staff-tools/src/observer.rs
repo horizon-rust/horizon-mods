@@ -3,8 +3,10 @@
 use mod_api::{GameMode, LevelRef, PlayerRef, ServerHost};
 use serde::{Deserialize, Serialize};
 
-use crate::state;
-use crate::{actions, modes};
+use crate::{actions, modes, state, store};
+
+/// How long fall protection lasts for someone who never lands.
+const FALL_MS: i64 = 60_000;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Original {
@@ -26,54 +28,6 @@ impl Original {
         })
     }
 
-    pub fn restore_flight(self, host: &mut dyn ServerHost, player: PlayerRef) -> bool {
-        let Some(mut abilities) = player.abilities(host) else {
-            return false;
-        };
-        abilities.may_fly = self.may_fly;
-        abilities.flying = self.flying;
-        abilities.fly_speed = self.fly_speed;
-        player.set_abilities(host, abilities)
-    }
-
-    /// What `uuid`'s own game mode gives, for when the flight from before the kit isn't known.
-    pub fn without_kit(host: &dyn ServerHost, uuid: u128) -> Option<Self> {
-        let current = Self::capture(host, uuid)?;
-        let may_fly = [GameMode::Creative, GameMode::Spectator]
-            .map(GameMode::id)
-            .contains(&current.mode);
-        Some(Self {
-            may_fly,
-            flying: may_fly && current.flying,
-            ..current
-        })
-    }
-
-    /// Takes the kit's flight back once the player can stand. With nowhere safe they keep
-    /// it, and `drop_lost_powers` tries again each second, also after a restart.
-    pub fn end_kit_flight(self, host: &mut dyn ServerHost, uuid: u128) {
-        let Some(player) = host.player(uuid) else {
-            return;
-        };
-        if player.game_mode(host) == Some(GameMode::Spectator) {
-            return;
-        }
-        if state::with(|s| s.vanished(uuid)) == Some(true) {
-            return;
-        }
-        let landed = restore_mode(host, player, self).is_ok();
-        state::with(|s| {
-            let Ok(vanish) = &mut s.vanish else {
-                return;
-            };
-            if landed {
-                vanish.finish_return(uuid);
-            } else if let Err(error) = vanish.remember_mode(uuid, self) {
-                eprintln!("[staff-tools] saving return flight: {error}");
-            }
-        });
-    }
-
     #[cfg(test)]
     pub fn survival() -> Self {
         Self {
@@ -93,6 +47,20 @@ fn power(mode: i32) -> u8 {
         Some(GameMode::Creative) => 3,
         _ => 0,
     }
+}
+
+/// Their own mode as it is now; switching to observe doesn't change it.
+pub fn note_mode(host: &dyn ServerHost, uuid: u128) {
+    let Some(now) = Original::capture(host, uuid) else {
+        return;
+    };
+    state::with(|s| {
+        if let Ok(vanish) = &mut s.vanish
+            && (now.mode != GameMode::Spectator.id() || vanish.own_mode(uuid).is_none())
+        {
+            vanish.note_mode(uuid, now.mode);
+        }
+    });
 }
 
 /// Lowers a saved return mode stronger than the player's mode to the player's own.
@@ -157,6 +125,9 @@ fn ensure_original(host: &dyn ServerHost, uuid: u128) -> Option<Original> {
 /// A successful /gamemode or F3+F4 selection replaces the return mode. Capture the
 /// new mode's abilities before granting temporary flight for vanish or the staff kit.
 pub fn manual_change(host: &mut dyn ServerHost, uuid: u128) {
+    if state::with(|s| s.in_mode.contains(&uuid) || s.vanished(uuid)) == Some(true) {
+        note_mode(host, uuid);
+    }
     let Some(original) = Original::capture(host, uuid) else {
         return;
     };
@@ -173,7 +144,7 @@ pub fn manual_change(host: &mut dyn ServerHost, uuid: u128) {
             {
                 eprintln!("[staff-tools] saving manual game mode: {error}");
             }
-        } else if let Ok(vanish) = &mut s.vanish {
+        } else if !kit && let Ok(vanish) = &mut s.vanish {
             vanish.finish_return(uuid);
         }
         (vanished, kit)
@@ -217,8 +188,18 @@ pub fn maintain(host: &mut dyn ServerHost, player: PlayerRef) {
             if !level.is_loaded(host, at.map(|v| v.floor() as i32)) {
                 return;
             }
-            if return_to_normal(host, uuid, original).is_err() {
-                return;
+            // In blocks they stay an observer.
+            if !inside_blocks(host, level, at)
+                && let Some(mode) = GameMode::from_id(original.mode)
+            {
+                player.set_game_mode(host, mode);
+                if let Some(mut abilities) = player.abilities(host) {
+                    abilities.may_fly = true;
+                    abilities.flying = true;
+                    abilities.fly_speed = original.fly_speed;
+                    player.set_abilities(host, abilities);
+                }
+                state::with(|s| s.reset_observer(uuid));
             }
         }
         state::with(|s| s.returning_on_join.remove(&uuid));
@@ -249,154 +230,173 @@ pub fn show_hint(host: &mut dyn ServerHost, player: PlayerRef) {
     }
 }
 
-fn clear(host: &dyn ServerHost, level: LevelRef, [x, y, z]: [f64; 3], flying: bool) -> bool {
-    let body = [x - 0.3, y, z - 0.3, x + 0.3, y + 1.8, z + 0.3];
-    if level.has_collisions(host, body) != Some(false) {
-        return false;
-    }
-    // Missing chunks count as air to collision queries. Check the actual body cells too,
-    // including the ones across a block boundary, to exclude fluids, fire and unloaded space.
-    for bx in body[0].floor() as i32..=body[3].floor() as i32 {
-        for bz in body[2].floor() as i32..=body[5].floor() as i32 {
-            for by in body[1].floor() as i32..=body[4].floor() as i32 {
-                let pos = [bx, by, bz];
-                if !level.is_loaded(host, pos)
-                    || level
-                        .block_state(host, pos)
-                        .and_then(|b| host.block_state_string(b))
-                        .map(|name| crate::xray::is_air(crate::xray::block_id(&name)))
-                        != Some(true)
-                {
-                    return false;
-                }
-            }
-        }
-    }
-    if flying {
-        return true;
-    }
-    let below = [
-        x.floor() as i32,
-        (y - 0.05).floor() as i32,
-        z.floor() as i32,
+/// Whether the body of a player standing at `at` would be in blocks.
+fn inside_blocks(host: &dyn ServerHost, level: LevelRef, [x, y, z]: [f64; 3]) -> bool {
+    let body = [
+        x - 0.299,
+        y + 0.001,
+        z - 0.299,
+        x + 0.299,
+        y + 1.799,
+        z + 0.299,
     ];
-    let Some(floor) = level.block_state(host, below) else {
-        return false;
-    };
-    let Some(name) = host.block_state_string(floor) else {
-        return false;
-    };
-    !matches!(
-        crate::xray::block_id(&name),
-        "minecraft:magma_block"
-            | "minecraft:cactus"
-            | "minecraft:campfire"
-            | "minecraft:soul_campfire"
-            | "minecraft:powder_snow"
-    ) && level.has_collisions(host, [x - 0.1, y - 0.05, z - 0.1, x + 0.1, y, z + 0.1]) == Some(true)
+    level.has_collisions(host, body) == Some(true)
 }
 
-/// Prefer the exact spot. Search close to the observer, with extra reach downward for flight.
-fn landing([x, y, z]: [f64; 3], mut fits: impl FnMut([f64; 3]) -> bool) -> Option<[f64; 3]> {
-    if fits([x, y, z]) {
-        return Some([x, y, z]);
+/// In blocks, or over the void: no place to give up flight.
+fn stranded(host: &dyn ServerHost, player: PlayerRef) -> bool {
+    let (Some(level), Some(at)) = (player.level(host), player.entity().position(host)) else {
+        return false;
+    };
+    if !level.is_loaded(host, at.map(|v| v.floor() as i32)) {
+        return false;
     }
-    let center = [x.floor() + 0.5, y.floor(), z.floor() + 0.5];
-    for r in 0i32..=4 {
-        for dx in -r..=r {
-            for dz in -r..=r {
-                for dy in -r..=r {
-                    if dx.abs() + dy.abs() + dz.abs() != r {
-                        continue;
-                    }
-                    let at = [
-                        center[0] + f64::from(dx),
-                        center[1] + f64::from(dy),
-                        center[2] + f64::from(dz),
-                    ];
-                    if fits(at) {
-                        return Some(at);
-                    }
-                }
-            }
-        }
-    }
-    (5..=32)
-        .map(|d| [center[0], center[1] - f64::from(d), center[2]])
-        .find(|&at| fits(at))
+    let [x, y, z] = at;
+    let bottom = level.height(host).map_or(-64.0, |(min, _)| f64::from(min));
+    let below = [x - 0.3, bottom, z - 0.3, x + 0.3, y, z + 0.3];
+    inside_blocks(host, level, at) || level.has_collisions(host, below) != Some(true)
 }
 
-fn return_to_normal(
+/// Whether the player has to land before they may give up flight or Observer.
+pub fn must_land(host: &dyn ServerHost, uuid: u128) -> bool {
+    let (Some(player), Some(now)) = (host.player(uuid), Original::capture(host, uuid)) else {
+        return false;
+    };
+    let original =
+        saved(uuid).or_else(|| state::with(|s| s.before_kit.get(&uuid).copied()).flatten());
+    let takes = if now.mode == GameMode::Spectator.id() {
+        // F3+F4 in the kit records the observer, so their own mode decides there.
+        let (own, kit) = state::with(|s| {
+            let own = s.vanish.as_ref().ok().and_then(|v| v.own_mode(uuid));
+            (own, s.in_mode.contains(&uuid))
+        })
+        .unwrap_or_default();
+        own != Some(now.mode) && (kit || original.is_some_and(|o| o.mode != now.mode))
+    } else {
+        now.flying
+            && now.mode != GameMode::Creative.id()
+            && !original.is_some_and(|o| o.flying && o.mode == now.mode)
+    };
+    takes && stranded(host, player)
+}
+
+/// Back to where staff mode began, else to the world spawn.
+fn send_back(host: &mut dyn ServerHost, player: PlayerRef) {
+    let uuid = player.uuid();
+    let entry = state::with(|s| s.vanish.as_ref().ok()?.entry(uuid)).flatten();
+    let entry = entry.or_else(|| {
+        let spawn = player.level(host)?.respawn_data(host)?;
+        let [x, y, z] = spawn.pos.map(f64::from);
+        Some(("minecraft:overworld".to_owned(), [x + 0.5, y, z + 0.5]))
+    });
+    let Some((dimension, at)) = entry else {
+        return;
+    };
+    let here = player.dimension(host).map(|d| d.to_string());
+    let moved = if here.as_deref() == Some(dimension.as_str()) {
+        player.entity().teleport_to(host, at, None)
+    } else {
+        let [x, y, z] = at;
+        let id = crate::store::uuid_string(uuid);
+        host.commands()
+            .run_command(&format!("execute in {dimension} run tp {id} {x} {y} {z}"))
+    };
+    if !moved {
+        eprintln!("[staff-tools] a player couldn't be sent back to {dimension} {at:?}");
+    }
+}
+
+/// Ends the flight and Observer that vanish or the kit gave, at once. `before` is what they had
+/// before the kit. `forced`: not their choice (lost permission, disconnect, crash), so they are
+/// moved out of blocks and off the void. `kit`: a staff mode or permission exit, which also ends
+/// a spectator mode chosen on the way.
+pub fn end(
     host: &mut dyn ServerHost,
     uuid: u128,
-    mut original: Original,
+    before: Option<Original>,
+    forced: bool,
+    kit: bool,
 ) -> Result<(), &'static str> {
-    if original.mode == GameMode::Spectator.id() {
-        return Err("observer-spectator");
-    }
     let player = host.player(uuid).ok_or("observer-failed")?;
-    if player.game_mode(host) == Some(GameMode::Spectator) {
-        // Check for a clear body, but keep the exact altitude when there is open air.
-        original.flying = true;
-        original.may_fly = true;
-        restore_mode(host, player, original)?;
+    confirm(host, uuid);
+    let now = Original::capture(host, uuid).ok_or("observer-failed")?;
+    let original = saved(uuid).or(before);
+    let own = state::with(|s| s.vanish.as_ref().ok()?.own_mode(uuid)).flatten();
+    let spectator = GameMode::Spectator.id();
+    // Any other mode is someone's choice since, and stays.
+    let chosen = original.is_some_and(|o| o.mode == spectator);
+    let mode = if now.mode == spectator && (kit || (original.is_some() && !chosen)) {
+        own.or(original.map(|o| o.mode).filter(|&m| m != spectator))
+            .unwrap_or(GameMode::Survival.id())
+    } else {
+        now.mode
+    };
+    let by_mode = mode == spectator || mode == GameMode::Creative.id();
+    let same = original.filter(|o| o.mode == mode);
+    let may_fly = by_mode || same.is_some_and(|o| o.may_fly);
+    let flying = may_fly && (same.is_some_and(|o| o.flying) || (by_mode && now.flying));
+    if forced && mode != spectator && stranded(host, player) {
+        send_back(host, player);
     }
-    state::with(|s| s.reset_observer(uuid));
+    if mode != now.mode {
+        host.close_menu(uuid);
+        player.set_game_mode(host, GameMode::from_id(mode).ok_or("observer-failed")?);
+        if player.game_mode(host).map(GameMode::id) != Some(mode) {
+            return Err("observer-failed");
+        }
+    }
+    let mut abilities = player.abilities(host).ok_or("observer-failed")?;
+    abilities.may_fly = may_fly;
+    abilities.flying = flying;
+    abilities.fly_speed = original.map_or(now.fly_speed, |o| o.fly_speed);
+    if !player.set_abilities(host, abilities) {
+        return Err("observer-failed");
+    }
+    // Only flight really taken earns it, so switching in mid-fall gets nothing.
+    let took = now.flying || now.mode == spectator;
+    let airborne = forced && player.entity().on_ground(host) == Some(false);
+    state::with(|s| {
+        let done = !s.vanished(uuid) && !s.in_mode.contains(&uuid);
+        let Ok(vanish) = &mut s.vanish else {
+            return;
+        };
+        if !flying && !by_mode && (took || (airborne && !vanish.protected(uuid))) {
+            vanish.protect(uuid, store::now_ms() + FALL_MS);
+        }
+        if done {
+            vanish.finish_return(uuid);
+        }
+    });
     Ok(())
 }
 
+/// Unvanishing. In staff mode the kit's flight stays.
 pub fn restore(host: &mut dyn ServerHost, uuid: u128) -> Result<(), &'static str> {
-    let player = host.player(uuid).ok_or("observer-failed")?;
     confirm(host, uuid);
-    let Some(original) = saved(uuid) else {
-        // A legacy entry may have no saved mode yet.
+    // A legacy entry may have no saved mode yet.
+    if saved(uuid).is_none() {
         return Ok(());
-    };
-    restore_mode(host, player, original)?;
+    }
+    end(host, uuid, None, false, false)?;
     if state::with(|s| s.in_mode.contains(&uuid)) == Some(true) {
         modes::set_flight(host, uuid, true);
     }
     Ok(())
 }
 
-fn restore_mode(
-    host: &mut dyn ServerHost,
-    player: PlayerRef,
-    original: Original,
-) -> Result<(), &'static str> {
-    let mode = GameMode::from_id(original.mode).ok_or("observer-failed")?;
-    let losing_flight = !original.flying && player.abilities(host).is_some_and(|a| a.flying);
-    if mode != GameMode::Spectator
-        && (player.game_mode(host) == Some(GameMode::Spectator) || losing_flight)
-    {
-        let level = player.level(host).ok_or("observer-unsafe")?;
-        let at = player.entity().position(host).ok_or("observer-unsafe")?;
-        let safe =
-            landing(at, |pos| clear(host, level, pos, original.flying)).ok_or("observer-unsafe")?;
-        if safe != at && !player.entity().teleport_to(host, safe, None) {
-            return Err("observer-unsafe");
+/// Ends fall protection once they stand, swim or climb, or when it runs out.
+pub fn settle_fall(host: &mut dyn ServerHost, player: PlayerRef) {
+    let entity = player.entity();
+    let landed = entity.on_ground(host) == Some(true)
+        || entity.is_in_water(host) == Some(true)
+        || host.living(entity).and_then(|l| l.is_climbing(host)) == Some(true);
+    state::with(|s| {
+        let Ok(vanish) = &mut s.vanish else {
+            return;
+        };
+        let uuid = player.uuid();
+        if landed || vanish.until(uuid).is_some_and(|t| t <= store::now_ms()) {
+            vanish.unprotect(uuid);
         }
-    }
-    if player.game_mode(host) != Some(mode) {
-        host.close_menu(player.uuid());
-        player.set_game_mode(host, mode);
-    }
-    if player.game_mode(host) != Some(mode) || !original.restore_flight(host, player) {
-        return Err("observer-failed");
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn leave_a_wall_at_the_nearest_safe_position_or_stay_an_observer() {
-        let wall = [-0.8, 63.8, 1.9];
-        let safe = [-0.5, 64.0, 1.5];
-        assert_eq!(landing(wall, |p| p == safe || p[1] == 60.0), Some(safe));
-        assert_eq!(landing(wall, |_| false), None);
-        assert_eq!(landing(wall, |_| true), Some(wall));
-    }
+    });
 }

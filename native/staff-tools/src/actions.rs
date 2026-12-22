@@ -62,6 +62,7 @@ pub fn set_vanish(
             actor.answer(host, "observer-failed", &[]);
             return false;
         };
+        observer::note_mode(host, uuid);
         Some(original)
     } else {
         if let Err(key) = observer::restore(host, uuid) {
@@ -117,6 +118,9 @@ pub fn vanish_command(host: &mut dyn ServerHost, actor: &Actor, list: bool) {
         return actor.answer(host, "needs-player", &[]);
     };
     let vanished = state::with(|s| s.vanished(uuid)).unwrap_or(false);
+    if vanished && observer::must_land(host, uuid) {
+        return actor.answer(host, "land-first", &[]);
+    }
     set_vanish(host, actor, uuid, &actor.name, !vanished);
 }
 
@@ -128,6 +132,9 @@ pub fn drop_lost_powers(host: &mut dyn ServerHost, uuid: u128) {
     else {
         return;
     };
+    if vanished || in_mode {
+        observer::note_mode(host, uuid);
+    }
     if in_mode && perm::denied(host, uuid, perm::MODE) {
         let actor = Actor::player(host, uuid);
         println!(
@@ -136,7 +143,7 @@ pub fn drop_lost_powers(host: &mut dyn ServerHost, uuid: u128) {
             perm::MODE
         );
         observer::lower(host, uuid);
-        crate::modes::leave(host, &actor, uuid, true);
+        crate::modes::leave(host, &actor, uuid, true, true);
     }
     let vanished = vanished && state::with(|s| s.vanished(uuid)) == Some(true);
     if vanished && perm::denied(host, uuid, perm::VANISH) {
@@ -157,12 +164,15 @@ pub fn drop_lost_powers(host: &mut dyn ServerHost, uuid: u128) {
     } else if vanished {
         return;
     }
-    // Visible players can still need a safe landing after permission loss. Losing the
-    // permission never raises their mode.
+    // A return still saved is settled at once: a revoked vanish, or one owed by an older version.
     observer::lower(host, uuid);
-    if observer::saved(uuid).is_some() && observer::restore(host, uuid).is_ok() {
+    if observer::saved(uuid).is_some() {
+        let in_mode = state::with(|s| s.in_mode.contains(&uuid)) == Some(true);
+        if observer::end(host, uuid, None, true, true).is_ok() && in_mode {
+            crate::modes::set_flight(host, uuid, true);
+        }
         state::with(|s| {
-            if let Ok(vanish) = &mut s.vanish {
+            if !in_mode && let Ok(vanish) = &mut s.vanish {
                 vanish.finish_return(uuid);
             }
         });

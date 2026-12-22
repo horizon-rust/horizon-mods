@@ -21,7 +21,7 @@ While voice chat is enabled, the microphone remains open for the live level mete
 
 Voice traffic uses client-server UDP only, with no peer-to-peer connections. The server selects the voice host and port, with a fallback to the game server's address. The local configuration contains audio/interface preferences, device names, per-player/source UUID volume overrides, and per-server protocol versions. It does not contain audio, group passwords, or voice encryption secrets.
 
-This is a native source package: Horizon Launcher builds it against the pinned SDK. Native code is not sandboxed and runs with the player's permissions.
+This is a native source package: Horizon Launcher builds it against the pinned SDK. The package stays portable across Horizon Nightlies while the mod API items it uses stay unchanged. Native code is not sandboxed and runs with the player's permissions.
 
 Not affiliated with Max Henkel or the Simple Voice Chat project.
 """
@@ -30,6 +30,7 @@ owners = ["JKearnsl"]
 owner_ids = [76239707]
 license = "MIT"
 source = "https://github.com/JKearnsl/voice-chat"
+key = "RWTft2SHrHvrqYEqt2z/44GMCaGauUzacLX8ngZwjsfnELWyrGRyGQiZ"
 icon = "icons/voice_chat.png"
 categories = ["utility", "social"]
 tags = ["voice", "voicechat", "simple-voice-chat", "proximity-chat", "groups", "opus", "multiplayer", "client-side"]
@@ -42,12 +43,18 @@ screenshots = [
 ]
 
 [[versions]]
-version = "1.1.0"
-published = "2026-12-20"
+version = "1.1.1"
+published = "2026-12-22"
 game = "26.3"
 file = "voice_chat.hmod"
-sha256 = "faa002e71284a554199baf420dcc2317ee025c2effc50b6f81c6fde3c9ce8ed3"
-changelog = "Adds RNNoise noise suppression, speech-based voice activation, automatic gain control, device tests, per-player and category volumes, separate-track recording, group invites, dedicated hotkeys and reworked menus. Targets Horizon Nightly 2026-12-20 (c666da0)."
+sha256 = "6d29e68a202fe13dfcb5ff563c1d11a2a2b0c2318cdceb6f1245daf417b7eaaa"
+signature = """
+untrusted comment: Voice Chat 1.1.1 package
+RUTft2SHrHvrqXyOjtDb70CVPirmVfXSX+p7YixiSY8t1p66S/zBjyQJtcqIzycAfTa4zukCUnIONJ8T0sY7SfF5W0t4hZi1JA4=
+trusted comment: timestamp:1797948276	file:voice_chat.hmod	hashed
+A6Y4+Wnq26Qa7YLjh24FTq1IrjRmst8GCbA6kUSCmuT+90H1yWD8JfZdQeEhTOKbghOUFR9msS/WGum2ZufRDQ==
+"""
+changelog = "Replaced the remaining native mixins with Horizon SDK hooks so the package stays portable across Horizon Nightlies, added minisign signatures, and fixed package-check warnings. Targets Horizon Nightly 2026-12-20 (c666da0)."
 
 [[versions]]
 version = "1.0.3"
@@ -55,4 +62,10 @@ published = "2026-11-20"
 game = "26.3"
 file = "voice_chat.hmod"
 sha256 = "09bf106420f68795d0932ec6e58a7914097d53fbdb3ee5d564d1fdc2f5b4d301"
+signature = """
+untrusted comment: Voice Chat 1.0.3 package
+RUTft2SHrHvrqUFxmCtm25KjDC/Yreh9C6aZM+Suv4OVcsP24AivkSC9YS6WYYKC/i+t+AarX+gJSJYOJGJzSHrgrBlIQd3r3wk=
+trusted comment: timestamp:1797949968	file:voice_chat.hmod	hashed
+xeamhVG4MKbX50ujYZIErfggQKODNbFRDSqU+78sRcmraowPiPj81TqXN54JygMonRIju/BLduT7NsYbYerHDg==
+"""
 changelog = "Targets Horizon Nightly 0a875da. Includes the audio lifecycle and documentation fixes from 1.0.2."

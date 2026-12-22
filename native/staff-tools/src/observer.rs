@@ -248,12 +248,16 @@ fn stranded(host: &dyn ServerHost, player: PlayerRef) -> bool {
     let (Some(level), Some(at)) = (player.level(host), player.entity().position(host)) else {
         return false;
     };
-    if !level.is_loaded(host, at.map(|v| v.floor() as i32)) {
-        return false;
-    }
     let [x, y, z] = at;
-    let bottom = level.height(host).map_or(-64.0, |(min, _)| f64::from(min));
-    let below = [x - 0.3, bottom, z - 0.3, x + 0.3, y, z + 0.3];
+    let (min, height) = level.height(host).unwrap_or((-64, 384));
+    let (bottom, top) = (f64::from(min), f64::from(min + height));
+    // Positions outside build height always read as unloaded: ask within it.
+    let block = at.map(|v| v.floor() as i32);
+    let within = [block[0], block[1].clamp(min, min + height - 1), block[2]];
+    if y < bottom || !level.is_loaded(host, within) {
+        return true;
+    }
+    let below = [x - 0.3, bottom, z - 0.3, x + 0.3, y.min(top), z + 0.3];
     inside_blocks(host, level, at) || level.has_collisions(host, below) != Some(true)
 }
 
@@ -280,29 +284,51 @@ pub fn must_land(host: &dyn ServerHost, uuid: u128) -> bool {
     takes && stranded(host, player)
 }
 
+/// Where staff mode began counts for that session only.
+pub fn forget_entry(uuid: u128) {
+    state::with(|s| {
+        if let Ok(vanish) = &mut s.vanish
+            && vanish.entry(uuid).is_some()
+        {
+            vanish.note_entry(uuid, None);
+        }
+    });
+}
+
 /// Back to where staff mode began, else to the world spawn.
 fn send_back(host: &mut dyn ServerHost, player: PlayerRef) {
     let uuid = player.uuid();
     let entry = state::with(|s| s.vanish.as_ref().ok()?.entry(uuid)).flatten();
-    let entry = entry.or_else(|| {
-        let spawn = player.level(host)?.respawn_data(host)?;
-        let [x, y, z] = spawn.pos.map(f64::from);
-        Some(("minecraft:overworld".to_owned(), [x + 0.5, y, z + 0.5]))
+    // Built over since, as far as a loaded chunk can tell.
+    let entry = entry.filter(|(dimension, at)| {
+        !host
+            .level(dimension)
+            .is_some_and(|level| inside_blocks(host, level, *at))
     });
-    let Some((dimension, at)) = entry else {
+    if entry.is_some_and(|(dimension, at)| teleport(host, player, &dimension, at)) {
         return;
-    };
+    }
+    let spawn = player
+        .level(host)
+        .and_then(|level| level.respawn_data(host));
+    let sent = spawn.is_some_and(|spawn| {
+        let [x, y, z] = spawn.pos.map(f64::from);
+        teleport(host, player, "minecraft:overworld", [x + 0.5, y, z + 0.5])
+    });
+    if !sent {
+        eprintln!("[staff-tools] a player couldn't be sent back");
+    }
+}
+
+fn teleport(host: &mut dyn ServerHost, player: PlayerRef, dimension: &str, at: [f64; 3]) -> bool {
     let here = player.dimension(host).map(|d| d.to_string());
-    let moved = if here.as_deref() == Some(dimension.as_str()) {
+    if here.as_deref() == Some(dimension) {
         player.entity().teleport_to(host, at, None)
     } else {
         let [x, y, z] = at;
-        let id = crate::store::uuid_string(uuid);
+        let id = crate::store::uuid_string(player.uuid());
         host.commands()
             .run_command(&format!("execute in {dimension} run tp {id} {x} {y} {z}"))
-    };
-    if !moved {
-        eprintln!("[staff-tools] a player couldn't be sent back to {dimension} {at:?}");
     }
 }
 

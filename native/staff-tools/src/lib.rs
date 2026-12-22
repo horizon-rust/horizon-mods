@@ -81,12 +81,22 @@ fn cancel(canceled: bool) -> Flow {
 
 /// Observers and frozen players have their hands off the world. The staff kit stays locked.
 fn held(uuid: u128) -> bool {
-    state::with(|s| s.frozen(uuid) || s.in_mode.contains(&uuid) || s.observing(uuid)) == Some(true)
+    state::with(|s| {
+        s.frozen(uuid)
+            || s.in_mode.contains(&uuid)
+            || s.restores.contains(&uuid)
+            || s.observing(uuid)
+    }) == Some(true)
 }
 
 /// Frozen, in staff mode, or vanished: never pick up dropped items or XP orbs.
 fn no_pickup(uuid: u128) -> bool {
-    state::with(|s| s.frozen(uuid) || s.in_mode.contains(&uuid) || s.vanished(uuid)) == Some(true)
+    state::with(|s| {
+        s.frozen(uuid)
+            || s.in_mode.contains(&uuid)
+            || s.restores.contains(&uuid)
+            || s.vanished(uuid)
+    }) == Some(true)
 }
 
 /// Staff in staff mode, vanished staff, and (when configured) frozen players take no damage.
@@ -1082,9 +1092,10 @@ impl Hooks for Mod {
         };
         let uuid = event.click.player;
         player_activity::record(host, uuid, ActivityEvent::Action(player_activity::USE));
-        let Some((frozen, in_mode, vanished)) =
-            state::with(|s| (s.frozen(uuid), s.in_mode.contains(&uuid), s.vanished(uuid)))
-        else {
+        let Some((frozen, in_mode, vanished)) = state::with(|s| {
+            let hands_off = s.frozen(uuid) || s.restores.contains(&uuid);
+            (hands_off, s.in_mode.contains(&uuid), s.vanished(uuid))
+        }) else {
             return Flow::Continue;
         };
         if !(frozen || in_mode || vanished) {
@@ -1243,9 +1254,11 @@ impl Hooks for Mod {
         host: &mut dyn ServerHost,
         event: &mut mod_api::CreativeSlotEvent<'_>,
     ) -> Flow {
-        let (locked, staff) =
-            state::with(|s| (s.frozen(event.player), s.in_mode.contains(&event.player)))
-                .unwrap_or_default();
+        let (locked, staff) = state::with(|s| {
+            let locked = s.frozen(event.player) || s.restores.contains(&event.player);
+            (locked, s.in_mode.contains(&event.player))
+        })
+        .unwrap_or_default();
         cancel(locked || staff && !modes::clears_non_kit_item(host, event))
     }
 
@@ -1365,7 +1378,8 @@ impl Hooks for Mod {
         event: &mut mod_api::LivingDropsEvent<'_>,
     ) -> Flow {
         if let Some(uuid) = event.player
-            && state::with(|s| s.in_mode.contains(&uuid)) == Some(true)
+            && state::with(|s| s.in_mode.contains(&uuid) || s.restores.contains(&uuid))
+                == Some(true)
         {
             event.drops.retain(|d| !modes::is_kit(&d.stack));
             modes::died(uuid);

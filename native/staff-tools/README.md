@@ -157,7 +157,7 @@ read at startup is kept under a `xray.json.unreadable-*` name, never written ove
 it: the mod moves it to `frozen.json.broken` (`.broken.2`, ... if that exists; a damaged copy is never overwritten),
 writes a new file with every UUID it could still read from the damaged one (named `?` until they act again), and
 prints a `[staff-tools] !!` line to the server log. Check the two files and fix the new one by hand if the
-salvage is wrong. A file that can't be read at all (permissions) turns the feature off and is left alone.
+salvage is wrong. A file that can't be read at all (permissions) turns the feature off and is left alone. While a `frozen.json.broken*` copy is there, no mining records are dropped: remove it once checked.
 
 **Log size.** `staff.log` and `reports.log` move to `staff.log.1` and `reports.log.1` (replacing the older one) at
 8 MiB, so each is at most about 16 MiB with its rotated file. `/staff log` reads the newest 2 MiB and `/reports`

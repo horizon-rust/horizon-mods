@@ -103,6 +103,8 @@ pub struct State {
     pub aim: crate::aim::Monitor,
     pub xray: XrayState,
     pub xray_dirty: bool,
+    /// More records than this and the next save trims them.
+    xray_trim_over: usize,
     pub xray_saver: Saver<XrayState>,
     pub xray_alerts: Vec<crate::xray::Alert>,
     pub online_names: HashMap<u128, String>,
@@ -175,6 +177,7 @@ impl State {
             aim: Default::default(),
             xray,
             xray_dirty: false,
+            xray_trim_over: crate::xray::MAX_PLAYERS,
             xray_saver: xray_saver(xray_path, unmoved),
             xray_alerts: Vec::new(),
             online_names: HashMap::new(),
@@ -185,7 +188,7 @@ impl State {
             player_second: HashMap::new(),
         };
         // An old file is cut down here, off the tick.
-        state.trim_xray(0);
+        state.trim_xray();
         state
     }
 
@@ -197,13 +200,13 @@ impl State {
         self.vanish.as_ref().is_ok_and(|v| v.is(uuid))
     }
 
-    /// Cuts the records down to `MAX_PLAYERS` once there are over `slack` more than that.
-    fn trim_xray(&mut self, slack: usize) {
-        if self.xray.players.len() <= crate::xray::MAX_PLAYERS + slack {
+    /// Cuts the records down to `MAX_PLAYERS` once there are over `xray_trim_over`.
+    fn trim_xray(&mut self) {
+        if self.xray.players.len() <= self.xray_trim_over {
             return;
         }
-        // Without `frozen.json` there is no telling whose records are needed.
-        let Ok(freeze) = &self.freeze else {
+        // Without all of `frozen.json` there is no telling whose records are needed.
+        let Some(freeze) = self.freeze.as_ref().ok().filter(|f| f.complete) else {
             return;
         };
         let (threshold, now) = (self.config.xray.alert_threshold, store::now_ms());
@@ -213,12 +216,15 @@ impl State {
                 || record.nether.last_alert_ms > 0
                 || !crate::command::review_reasons(record, threshold, now).is_empty()
         });
+        // Counted from what had to stay, so many kept records don't mean a trim at every save.
+        self.xray_trim_over =
+            self.xray.players.len().max(crate::xray::MAX_PLAYERS) + crate::xray::TRIM_SLACK;
     }
 
     /// Hands a copy of the records to the writer: hooks call this under the state lock,
     /// so nothing here may wait for the disk.
     pub fn save_xray(&mut self) {
-        self.trim_xray(crate::xray::TRIM_SLACK);
+        self.trim_xray();
         self.xray_saver.save(self.xray.clone());
         self.xray_dirty = false;
     }
@@ -519,6 +525,40 @@ mod tests {
         state.save_xray();
         drop(state);
         assert_eq!(records(&dir), players);
+    }
+
+    #[test]
+    fn a_damaged_frozen_file_trims_nobody_until_its_copy_is_gone() {
+        let dir = store::scratch("xray-frozen-damaged");
+        let players = crate::xray::MAX_PLAYERS + 100;
+        drop({
+            let mut state = mined(&dir, players);
+            state.xray_trim_over = usize::MAX;
+            state.save_xray();
+            state
+        });
+        // Cut off before the frozen player's UUID.
+        std::fs::write(dir.join("frozen.json"), "{\"0000").unwrap();
+        // The start that salvages it, and the next one, which reads what was salvaged.
+        for start in 1..=2 {
+            let state = State::open(&dir, None, Default::default(), Default::default());
+            assert_eq!(state.xray.players.len(), players, "start {start}");
+        }
+        std::fs::remove_file(dir.join("frozen.json.broken")).unwrap();
+        let state = State::open(&dir, None, Default::default(), Default::default());
+        assert_eq!(state.xray.players.len(), crate::xray::MAX_PLAYERS);
+    }
+
+    #[test]
+    fn records_that_must_stay_do_not_cause_a_trim_at_every_save() {
+        use crate::xray::{MAX_PLAYERS, TRIM_SLACK};
+        let mut state = mined(&store::scratch("xray-all-kept"), MAX_PLAYERS + 1);
+        for record in state.xray.players.values_mut() {
+            std::sync::Arc::make_mut(record).overworld.last_alert_ms = 1;
+        }
+        state.save_xray();
+        assert_eq!(state.xray.players.len(), MAX_PLAYERS + 1);
+        assert_eq!(state.xray_trim_over, MAX_PLAYERS + 1 + TRIM_SLACK);
     }
 
     #[test]

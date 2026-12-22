@@ -18,6 +18,8 @@ description = """
 
 **What it does and doesn't do.** LOI opens no network connection of its own, starts no program and touches no file outside the game folder. It writes only `config/loi/` (bookmarks, window position, your notes) and its settings in `horizon-mods/.horizon-mod-data/loi/`. Between a server and a client that both have it, one game payload, `loi:can_give`, tells each player whether they may give themselves items. It works on the client alone; on a server it also adds the world's data pack recipes.
 
+**Multiplayer.** On a server, everything LOI changes goes through the game's own requests, which the server checks: the + asks the server to fill the grid, as Minecraft's recipe book does, and give mode sends `/give`. Some servers don't allow client mods or recipe viewers: check a server's rules before you play there with it.
+
 Native source mod: install it, then build it from the launcher's Mods page and confirm the native-code warning. Each version is pinned to one Horizon Nightly, named in its changelog.
 
 Inspired by [JEI](https://github.com/mezz/JustEnoughItems); a clean Rust implementation that shares no code or assets with it. MIT licence."""

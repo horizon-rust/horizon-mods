@@ -3,10 +3,11 @@
 use mod_api::{GameMode, LevelRef, PlayerRef, ServerHost};
 use serde::{Deserialize, Serialize};
 
-use crate::{actions, modes, state, store};
+use crate::{actions, modes, perm, state};
 
 /// How long fall protection lasts for someone who never lands.
 const FALL_MS: i64 = 60_000;
+const TICK_MS: i64 = 50;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Original {
@@ -248,6 +249,10 @@ fn stranded(host: &dyn ServerHost, player: PlayerRef) -> bool {
     let (Some(level), Some(at)) = (player.level(host), player.entity().position(host)) else {
         return false;
     };
+    stranded_at(host, level, at)
+}
+
+fn stranded_at(host: &dyn ServerHost, level: LevelRef, at: [f64; 3]) -> bool {
     let [x, y, z] = at;
     let (min, height) = level.height(host).unwrap_or((-64, 384));
     let (bottom, top) = (f64::from(min), f64::from(min + height));
@@ -299,11 +304,10 @@ pub fn forget_entry(uuid: u128) {
 fn send_back(host: &mut dyn ServerHost, player: PlayerRef) {
     let uuid = player.uuid();
     let entry = state::with(|s| s.vanish.as_ref().ok()?.entry(uuid)).flatten();
-    // Built over since, as far as a loaded chunk can tell.
+    // Built over, dug out or not loaded to tell: the spawn is the safe one.
     let entry = entry.filter(|(dimension, at)| {
-        !host
-            .level(dimension)
-            .is_some_and(|level| inside_blocks(host, level, *at))
+        host.level(dimension)
+            .is_some_and(|level| !stranded_at(host, level, *at))
     });
     if entry.is_some_and(|(dimension, at)| teleport(host, player, &dimension, at)) {
         return;
@@ -329,6 +333,24 @@ fn teleport(host: &mut dyn ServerHost, player: PlayerRef, dimension: &str, at: [
         let id = crate::store::uuid_string(player.uuid());
         host.commands()
             .run_command(&format!("execute in {dimension} run tp {id} {x} {y} {z}"))
+    }
+}
+
+/// After a crash someone may join in Spectator with the kit saved and the rank gone. That ends
+/// at once, whether or not the inventory can go back.
+pub fn leave_spectator(host: &mut dyn ServerHost, uuid: u128) {
+    let Some(modes) = state::with(|s| (!s.vanished(uuid)).then(|| s.modes.clone())).flatten()
+    else {
+        return;
+    };
+    let spectator =
+        Original::capture(host, uuid).is_some_and(|now| now.mode == GameMode::Spectator.id());
+    if spectator
+        && modes.holds(uuid)
+        && perm::denied(host, uuid, perm::MODE)
+        && let Err(error) = end(host, uuid, None, true, true)
+    {
+        eprintln!("[staff-tools] a player stays in Spectator: {error}");
     }
 }
 
@@ -387,7 +409,7 @@ pub fn end(
             return;
         };
         if !flying && !by_mode && (took || (airborne && !vanish.protected(uuid))) {
-            vanish.protect(uuid, store::now_ms() + FALL_MS);
+            vanish.protect(uuid, FALL_MS);
         }
         if done {
             vanish.finish_return(uuid);
@@ -410,7 +432,8 @@ pub fn restore(host: &mut dyn ServerHost, uuid: u128) -> Result<(), &'static str
     Ok(())
 }
 
-/// Ends fall protection once they stand, swim or climb, or when it runs out.
+/// Ends fall protection once they stand, swim or climb, or when it runs out. Called once a tick
+/// while they are online.
 pub fn settle_fall(host: &mut dyn ServerHost, player: PlayerRef) {
     let entity = player.entity();
     let landed = entity.on_ground(host) == Some(true)
@@ -421,7 +444,7 @@ pub fn settle_fall(host: &mut dyn ServerHost, player: PlayerRef) {
             return;
         };
         let uuid = player.uuid();
-        if landed || vanish.until(uuid).is_some_and(|t| t <= store::now_ms()) {
+        if vanish.age(uuid, TICK_MS) || landed {
             vanish.unprotect(uuid);
         }
     });

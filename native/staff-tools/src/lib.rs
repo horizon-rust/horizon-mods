@@ -675,6 +675,7 @@ impl Hooks for Mod {
         }
         observer::confirm(host, uuid);
         actions::drop_lost_powers(host, uuid);
+        observer::leave_spectator(host, uuid);
         modes::restore(host, uuid);
         if vanished && state::with(|s| s.vanished(uuid)) == Some(true) {
             observer::maintain(host, player);
@@ -746,6 +747,9 @@ impl Hooks for Mod {
     ) {
         let uuid = event.player;
         state::with(|s| {
+            if let Ok(vanish) = &mut s.vanish {
+                vanish.retry();
+            }
             s.aim.forget(uuid);
             s.entities.retain(|_, u| *u != uuid);
             s.activity.remove(&uuid);

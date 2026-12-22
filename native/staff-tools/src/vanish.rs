@@ -156,12 +156,18 @@ impl Vanish {
         self.edit_kit(uuid, |kit| kit.entry = entry);
     }
 
-    pub fn until(&self, uuid: u128) -> Option<i64> {
-        self.data.fall.get(&store::uuid_string(uuid)).copied()
+    pub fn protected(&self, uuid: u128) -> bool {
+        self.data.fall.contains_key(&store::uuid_string(uuid))
     }
 
-    pub fn protected(&self, uuid: u128) -> bool {
-        self.until(uuid).is_some()
+    /// Takes `ms` of play off the protection; whether it has run out. Saved with the next write.
+    pub fn age(&mut self, uuid: u128, ms: i64) -> bool {
+        let Some(left) = self.data.fall.get_mut(&store::uuid_string(uuid)) else {
+            return false;
+        };
+        *left -= ms;
+        self.unsaved = true;
+        *left <= 0
     }
 
     pub fn protected_players(&self) -> Vec<u128> {
@@ -172,8 +178,8 @@ impl Vanish {
             .collect()
     }
 
-    pub fn protect(&mut self, uuid: u128, until: i64) {
-        self.data.fall.insert(store::uuid_string(uuid), until);
+    pub fn protect(&mut self, uuid: u128, ms: i64) {
+        self.data.fall.insert(store::uuid_string(uuid), ms);
         if let Err(error) = self.write() {
             eprintln!("[staff-tools] saving fall protection: {error}");
         }

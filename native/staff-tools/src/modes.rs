@@ -724,6 +724,8 @@ mod tests {
         blocked: bool,
         /// False over the void.
         floor: bool,
+        /// Where the floor is gone, as a range of x.
+        hole: Option<[f64; 2]>,
         on_ground: bool,
         chunk_loaded: bool,
         local: bool,
@@ -748,6 +750,7 @@ mod tests {
                 operator: true,
                 blocked: false,
                 floor: true,
+                hole: None,
                 on_ground: true,
                 chunk_loaded: true,
                 local,
@@ -885,6 +888,9 @@ mod tests {
         fn entity_on_ground(&self, _: EntityRef) -> Option<bool> {
             Some(self.on_ground)
         }
+        fn entity_is_in_water(&self, _: EntityRef) -> Option<bool> {
+            Some(false)
+        }
     }
     impl mod_api::prelude::EntitiesBackendMut for RestoreHost {
         fn entity_clear_fire(&mut self, _: EntityRef) -> bool {
@@ -903,7 +909,10 @@ mod tests {
             let built = self.built_over.is_some_and(|[x, y, _]| {
                 (bounds[0] - (x - 0.299)).abs() < 0.01 && (bounds[1] - y).abs() < 0.01
             });
-            Some(built || self.blocked || (self.floor && bounds[1] < 64.0))
+            let dug = self
+                .hole
+                .is_some_and(|[from, to]| (from..to).contains(&bounds[0]));
+            Some(built || self.blocked || (self.floor && !dug && bounds[1] < 64.0))
         }
         fn level_height(&self, _: LevelRef) -> Option<(i32, i32)> {
             Some((-64, 384))
@@ -967,6 +976,9 @@ mod tests {
     impl LivingBackend for RestoreHost {
         fn living_health(&self, _: mod_api::LivingRef) -> Option<f32> {
             Some(20.0)
+        }
+        fn living_is_climbing(&self, _: mod_api::LivingRef) -> Option<bool> {
+            Some(false)
         }
         fn living_effect(&self, _: mod_api::LivingRef, _: EffectKey) -> Option<ActiveEffect> {
             self.effect.clone()
@@ -1500,13 +1512,20 @@ mod tests {
             load(&store::scratch("kit-revoked"));
             let mut host = RestoreHost::new(42, true);
             flying_visibly(&mut host, 200.0);
-            host.floor = floor;
+            if !floor {
+                host.hole = Some([10.0, 100.0]);
+                host.position[0] = 30.5;
+            }
             host.operator = false;
             actions::drop_lost_powers(&mut host, 42);
             assert!(!host.abilities.may_fly && !host.abilities.flying);
             // Over the void: back to where staff mode began.
-            let height = if floor { 200.0 } else { 64.0 };
-            assert_eq!(host.position, [0.5, height, 0.5]);
+            let expected = if floor {
+                [0.5, 200.0, 0.5]
+            } else {
+                [0.5, 64.0, 0.5]
+            };
+            assert_eq!(host.position, expected);
             assert!(cushion());
             state::set(None);
         }
@@ -1575,7 +1594,7 @@ mod tests {
                 host.unreachable = Some([0.5, 64.0, 0.5]);
             }
             host.position = [30.5, 90.0, 0.5];
-            host.floor = false;
+            host.hole = Some([10.0, 100.0]);
             host.operator = false;
             actions::drop_lost_powers(&mut host, 42);
             assert_eq!(host.position, [100.5, 70.0, 100.5], "built over: {built}");
@@ -1599,10 +1618,83 @@ mod tests {
         assert!(player.set_game_mode(&mut host, mod_api::GameMode::Spectator));
         crate::observer::maintain(&mut host, player);
         host.position = [30.5, 90.0, 0.5];
-        host.floor = false;
+        host.hole = Some([10.0, 100.0]);
         host.operator = false;
         actions::drop_lost_powers(&mut host, 42);
         assert_eq!(host.position, [100.5, 70.0, 100.5]);
+        state::set(None);
+    }
+
+    #[test]
+    fn a_return_to_a_place_dug_out_since_goes_to_the_world_spawn() {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let _serial = state::test_serial();
+        load(&store::scratch("kit-dug"));
+        let mut host = RestoreHost::new(42, true);
+        flying_visibly(&mut host, 200.0);
+        host.hole = Some([-1.0, 40.0]);
+        host.position[0] = 30.5;
+        host.operator = false;
+        actions::drop_lost_powers(&mut host, 42);
+        assert_eq!(host.position, [100.5, 70.0, 100.5]);
+        state::set(None);
+    }
+
+    #[test]
+    fn fall_protection_runs_out_only_over_time_online() {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let _serial = state::test_serial();
+        let dir = store::scratch("kit-offline");
+        load(&dir);
+        let mut host = RestoreHost::new(42, true);
+        let actor = flying_visibly(&mut host, 200.0);
+        toggle(&mut host, &actor);
+        let tick = |host: &mut RestoreHost, ticks| {
+            for _ in 0..ticks {
+                let player = host.player_ref();
+                crate::observer::settle_fall(host, player);
+            }
+        };
+        let owed = || state::with(|s| s.vanish.as_ref().unwrap().protected(42)).unwrap();
+        // Half a minute online, then away: what is left waits for them.
+        tick(&mut host, 600);
+        state::with(|s| s.vanish.as_mut().unwrap().retry());
+        load(&dir);
+        tick(&mut host, 599);
+        assert!(owed());
+        tick(&mut host, 1);
+        assert!(!owed());
+        state::set(None);
+    }
+
+    #[test]
+    fn a_crash_in_spectator_without_the_rank_leaves_it_even_if_the_backup_is_unreadable() {
+        use mod_api::GameMode::{Adventure, Spectator};
+        use mod_api::Hooks;
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let _serial = state::test_serial();
+        let dir = store::scratch("kit-crash-spectator");
+        load(&dir);
+        let mut host = RestoreHost::new(42, true);
+        let actor = flying_visibly(&mut host, 200.0);
+        assert!(host.player_ref().set_game_mode(&mut host, Spectator));
+        crate::observer::manual_change(&mut host, actor.uuid.unwrap());
+        let backup = dir
+            .join("staffmode")
+            .join(format!("{}.json", store::uuid_string(42)));
+        std::fs::write(&backup, "not json").unwrap();
+        load(&dir);
+        let mut rejoined = RestoreHost::new(42, true);
+        rejoined.mode = Spectator;
+        rejoined.operator = false;
+        crate::Mod.player_logged_in(
+            &mut rejoined,
+            &mut mod_api::PlayerLoggedInEvent {
+                player: 42,
+                name: "Staffer",
+            },
+        );
+        assert_eq!(rejoined.mode, Adventure);
         state::set(None);
     }
 

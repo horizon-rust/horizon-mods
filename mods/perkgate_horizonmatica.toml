@@ -11,7 +11,7 @@ Creative players and single player are not gated. It reads the perk list the ser
 - **Network:** none of its own; it only reads what `serverkeys` received from the server.
 - **Files:** none.
 
-MIT licensed.
+MIT licensed. The Ukrainian and Russian language files translate [Horizonmatica](https://github.com/keksi2k/horizonmatica)'s own texts (MIT, Copyright (c) 2026 keksi2k).
 """
 authors = ["roman25565"]
 owners = ["roman25565"]

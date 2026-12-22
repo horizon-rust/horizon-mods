@@ -173,6 +173,8 @@ impl IPayloadHandler for FromPlayer {
 fn tick(host: &mut dyn ServerHost) {
     let requests = std::mem::take(&mut state().requests);
     let Some(server) = relay_for_tick(host, !requests.is_empty()) else {
+        // Clients ask once: keep their requests for when the port opens.
+        state().requests.extend(requests);
         return;
     };
     let mut participants = server.participants();

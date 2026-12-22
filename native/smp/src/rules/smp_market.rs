@@ -695,6 +695,31 @@ impl Market {
         }
     }
 
+    /// What one `id` sells for when that is under a coin, as "0.54c": it only pays out in a stack.
+    pub fn sell_fraction(&self, id: &str) -> Option<String> {
+        let (total, n) = self.value(id, 64, false);
+        if !self.can_npc_sell(id) || total <= 0 || self.value(id, 1, false).0 > 0 {
+            return None;
+        }
+        let linked = self.config.recipe_sell && self.recipe_links.contains_key(id);
+        let each = if linked || !self.config.dynamic.enabled {
+            total as f64 / f64::from(n)
+        } else {
+            let b = self.base(id);
+            let mid = base_mid(b.buy, b.sell);
+            let (dynamic, step) = (&self.config.dynamic, self.unit_move(id));
+            self.book
+                .fill_curve_f64(dynamic, id, mid, step, 1.0, false)
+                .0
+        };
+        let hundredths = (each * 100.0 + 1e-6).floor();
+        Some(if hundredths < 1.0 {
+            "<0.01c".into()
+        } else {
+            format!("{:.2}c", hundredths / 100.0)
+        })
+    }
+
     /// Whether the NPC market will buy `id` (has a non-zero base or
     /// recipe-linked sell side).
     pub fn can_npc_sell(&self, id: &str) -> bool {
@@ -2024,6 +2049,23 @@ mod tests {
             held: None,
             room,
         }
+    }
+
+    #[test]
+    fn a_sale_under_a_coin_is_quoted_as_a_fraction() {
+        let mut m = Market::new(Default::default(), &[]);
+        m.config.dynamic.spread_percent = 35.0;
+        let dirt = "minecraft:dirt";
+        m.config
+            .items
+            .insert(dirt.into(), Price { buy: 1, sell: 1 });
+        assert_eq!(m.value(dirt, 1, false).0, 0);
+        let each = m.sell_fraction(dirt).unwrap();
+        assert!(each.starts_with("0."), "{each}");
+        m.config
+            .items
+            .insert(dirt.into(), Price { buy: 100, sell: 50 });
+        assert_eq!(m.sell_fraction(dirt), None);
     }
 
     #[test]

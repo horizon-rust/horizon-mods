@@ -1935,6 +1935,47 @@ fn a_home_goes_only_once_the_change_that_bans_it_is_saved() {
 }
 
 #[test]
+fn claims_hold_while_another_region_uses_the_smp() {
+    use mod_api::__private::{ModPhase, PhaseOwner};
+    mod_api::__private::initialize().unwrap();
+    let _phase = PhaseOwner::scope(ModPhase::World);
+    let _serial = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    const OW: &str = "minecraft:overworld";
+    let dir = audit_path().with_extension("busy-claims");
+    let chunks = json!({"chunks":{"minecraft:overworld 0 0":uuid_string(DUCKY)}});
+    smp_store::save_json(&dir.join("claims.json"), &chunks).unwrap();
+    let mut smp = fixture();
+    smp.claims = Claims::open(&dir, Default::default());
+    let mut host = MenuHost::new(&smp);
+    let _restore = RestoreState {
+        previous: STATE.lock().unwrap_or_else(|e| e.into_inner()).replace(smp),
+        busy: BUSY.load(Ordering::Acquire),
+    };
+    let mut frame_kept = |pos| {
+        let mut kept = false;
+        crate::claims_glue::hanging_break(&mut Game::new(&mut host), None, pos, &mut kept);
+        kept
+    };
+    // Held as a region ticking the SMP holds it.
+    let busy = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(!world_allows(OW, [20, 64, 4], &[[4, 64, 4]], None));
+    crate::claims_glue::blast(OW, [4.5, 64.0, 8.5]);
+    // The server's tick goes on, and another region has a blast of its own.
+    TICKS.fetch_add(1, Ordering::Relaxed);
+    std::thread::spawn(|| crate::claims_glue::blast(OW, [-3.0, 64.0, 4.0]))
+        .join()
+        .unwrap();
+    assert!(frame_kept([4, 65, 4]));
+    assert!(!frame_kept([20, 65, 8]), "free land");
+    drop(busy);
+    // A change is seen from the moment its holder lets go.
+    with_smp(|s| s.claims = Claims::open(&dir.join("none"), Default::default()));
+    assert!(world_allows(OW, [20, 64, 4], &[[4, 64, 4]], None));
+    assert!(!frame_kept([4, 65, 4]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn only_a_left_click_lists_the_sell_offers() {
     use mod_api::__private::{ModPhase, PhaseOwner};
     mod_api::__private::initialize().unwrap();

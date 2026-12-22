@@ -242,7 +242,8 @@ fn sell_unavailable(
     {
         "You can’t fill your own Buy Order"
     } else if m.can_npc_sell(id) && m.value(id, 64, false).0 > 0 {
-        "Less than 1c each"
+        let each = m.sell_fraction(id).unwrap_or_else(|| "Less than 1c".into());
+        return vec![(format!("{each} each"), "gray")];
     } else {
         "No buyers"
     };

@@ -964,8 +964,8 @@ impl Market {
             let value = if best > 0 {
                 let money = economy.map_or_else(|| Economy::number(best), |e| e.money(best));
                 format!("{money} each{suffix}")
-            } else if !buy && self.can_npc_sell(item) {
-                "under a coin each (stacks pool)".into()
+            } else if !buy && let Some(each) = self.sell_fraction(item) {
+                format!("{each} each")
             } else {
                 "unavailable".into()
             };

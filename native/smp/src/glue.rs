@@ -43,7 +43,7 @@ use mod_api::ItemStack;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
-    sync::Mutex,
+    sync::{Arc, Mutex, RwLock},
 };
 
 /// The mod's id, name and version.
@@ -273,7 +273,72 @@ mod teams;
 #[path = "trading.rs"]
 mod trading;
 
-static STATE: Mutex<Option<Smp>> = Mutex::new(None);
+static STATE: StateLock = StateLock(Mutex::new(None));
+
+/// The SMP's state. Its guard publishes the claims in `LAND` when it goes.
+struct StateLock(Mutex<Option<Smp>>);
+pub(crate) struct StateGuard(std::sync::MutexGuard<'static, Option<Smp>>);
+
+impl StateLock {
+    fn lock(&'static self) -> std::sync::LockResult<StateGuard> {
+        self.0
+            .lock()
+            .map(StateGuard)
+            .map_err(|e| std::sync::PoisonError::new(StateGuard(e.into_inner())))
+    }
+}
+
+impl std::ops::Deref for StateGuard {
+    type Target = Option<Smp>;
+    fn deref(&self) -> &Option<Smp> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for StateGuard {
+    fn deref_mut(&mut self) -> &mut Option<Smp> {
+        &mut self.0
+    }
+}
+
+impl Drop for StateGuard {
+    fn drop(&mut self) {
+        let now = match self.0.as_ref().filter(|s| s.switches.on(Part::Claims)) {
+            None => SharedLand::Off,
+            Some(smp) => match &smp.claims {
+                Ok(claims) => SharedLand::Open(claims.land().clone()),
+                Err(_) => SharedLand::Unreadable,
+            },
+        };
+        let same = match (&*LAND.read().unwrap_or_else(|e| e.into_inner()), &now) {
+            (SharedLand::Off, SharedLand::Off)
+            | (SharedLand::Unreadable, SharedLand::Unreadable) => true,
+            (SharedLand::Open(a), SharedLand::Open(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        if !same {
+            *LAND.write().unwrap_or_else(|e| e.into_inner()) = now;
+        }
+    }
+}
+
+/// The claims as the last holder of `STATE` left them. The world's hooks run on several region threads at
+/// once and read this one: one that found `STATE` busy could only guess, and took claimed land for free.
+static LAND: RwLock<SharedLand> = RwLock::new(SharedLand::Off);
+
+#[derive(Clone)]
+enum SharedLand {
+    /// Before the SMP opened, or with claims off.
+    Off,
+    /// `claims.json` can't be read.
+    Unreadable,
+    Open(Arc<smp_claims::Land>),
+}
+
+fn shared_land() -> SharedLand {
+    LAND.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// The players who left (`player_left`): an open `/sell` menu of theirs is
 /// settled at the next tick.
 static LEFT: Mutex<Vec<u128>> = Mutex::new(Vec::new());
@@ -495,7 +560,7 @@ fn open(dir: PathBuf, host: &dyn mod_api::Host) -> Smp {
 
 /// The SMP's state, opened for the world in `dir` on first use (the files
 /// of another world it held are written first).
-fn state(dir: PathBuf, host: &dyn mod_api::Host) -> std::sync::MutexGuard<'static, Option<Smp>> {
+fn state(dir: PathBuf, host: &dyn mod_api::Host) -> StateGuard {
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
     if state.as_ref().is_none_or(|s| s.dir != dir) {
         if let Some(old) = state.as_mut() {
@@ -3771,42 +3836,30 @@ pub(crate) fn world_allows(
     to: &[[i32; 3]],
     via: Option<Toggle>,
 ) -> bool {
-    let Ok(state) = STATE.try_lock() else {
-        return true;
-    };
-    match state
-        .as_ref()
-        .filter(|s| s.switches.on(Part::Claims))
-        .map(|s| &s.claims)
-    {
-        Some(Ok(c)) => to
+    match shared_land() {
+        SharedLand::Open(land) => to
             .iter()
-            .all(|&t| c.spread_allowed(dimension, from, t, via)),
+            .all(|&t| land.spread_allowed(dimension, from, t, via)),
         _ => true,
     }
 }
 
 /// Unknown claim state must never grant permission to destroy protected blocks.
 pub(crate) fn explosion(dimension: &str, tnt_owner: Option<u128>, blocks: &mut Vec<[i32; 3]>) {
-    let Ok(state) = STATE.try_lock() else {
-        blocks.clear();
-        return;
-    };
-    if let Some(smp) = state.as_ref().filter(|s| s.switches.on(Part::Claims)) {
-        match &smp.claims {
-            Ok(c) => c.spare(dimension, tnt_owner, blocks),
-            Err(_) => blocks.clear(),
-        }
+    match shared_land() {
+        SharedLand::Open(land) => land.spare(dimension, tnt_owner, blocks),
+        SharedLand::Unreadable => blocks.clear(),
+        SharedLand::Off => {}
     }
 }
 
-/// `f` on the open claims, when claims are on: None while the SMP's state
-/// is busy (a hook inside the SMP's own call), before it opened, or with
-/// claims off (`smp_claims_glue`).
-pub(crate) fn with_claims<R>(f: impl FnOnce(&Claims) -> R) -> Option<R> {
-    let state = STATE.try_lock().ok()?;
-    let smp = state.as_ref().filter(|s| s.switches.on(Part::Claims))?;
-    smp.claims.as_ref().ok().map(f)
+/// `f` on the open claims, when claims are on: None before the SMP opened
+/// or with claims off (`smp_claims_glue`).
+pub(crate) fn with_claims<R>(f: impl FnOnce(&smp_claims::Land) -> R) -> Option<R> {
+    match shared_land() {
+        SharedLand::Open(land) => Some(f(&land)),
+        _ => None,
+    }
 }
 
 /// Whether the SMP runs in this world.
@@ -5208,21 +5261,22 @@ fn market_items(
                     title.push(Span::new(" ★", "gold"));
                 }
                 let mut lines = Vec::new();
-                let mut quote = |label: &str, value: i64, color| {
-                    if value > 0 {
+                let each = |value| (value > 0).then(|| format!("{}c", Economy::number(value)));
+                let mut quote = |label: &str, value: Option<String>, color| {
+                    if let Some(value) = value {
                         lines.push(vec![
                             Span::new(format!("{label} "), "gray"),
-                            Span::new(format!("{}c", Economy::number(value)), color),
+                            Span::new(value, color),
                         ]);
                     }
                 };
                 if matches!(cell, C::Item(_)) && prefs.filter.player_trades() {
                     let book = &active[id.as_str()];
                     if prefs.filter != Filter::Buying {
-                        quote("Players selling", book.asks.best, "red");
+                        quote("Players selling", each(book.asks.best), "red");
                     }
                     if prefs.filter != Filter::Selling {
-                        quote("Players buying", book.bids.best, "green");
+                        quote("Players buying", each(book.bids.best), "green");
                     }
                 } else {
                     let live = prices
@@ -5230,8 +5284,9 @@ fn market_items(
                         .get(&id)
                         .copied()
                         .unwrap_or_else(|| live_prices(smp, who, &id));
-                    quote("Buy", live.buy, "red");
-                    quote("Sell", live.sell, "green");
+                    quote("Buy", each(live.buy), "red");
+                    let sell = each(live.sell).or_else(|| smp.market.sell_fraction(&id));
+                    quote("Sell", sell, "green");
                 }
                 if lines.is_empty() {
                     lines.push(vec![Span::new("No instant trades", "gray")]);

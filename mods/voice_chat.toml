@@ -54,7 +54,7 @@ RUTft2SHrHvrqXyOjtDb70CVPirmVfXSX+p7YixiSY8t1p66S/zBjyQJtcqIzycAfTa4zukCUnIONJ8T
 trusted comment: timestamp:1797948276	file:voice_chat.hmod	hashed
 A6Y4+Wnq26Qa7YLjh24FTq1IrjRmst8GCbA6kUSCmuT+90H1yWD8JfZdQeEhTOKbghOUFR9msS/WGum2ZufRDQ==
 """
-changelog = "Replaced the remaining native mixins with Horizon SDK hooks so the package stays portable across Horizon Nightlies, added minisign signatures, and fixed package-check warnings. Targets Horizon Nightly 2026-12-20 (c666da0)."
+changelog = "Adds RNNoise noise suppression, speech-based voice activation, automatic gain control, device tests, per-player and category volumes, separate-track recording, group invites, dedicated hotkeys and reworked menus. Replaces the remaining native mixins with Horizon SDK hooks so the package stays portable across Horizon Nightlies, adds minisign signatures, and fixes package-check warnings. Targets Horizon Nightly 2026-12-20 (c666da0)."
 
 [[versions]]
 version = "1.0.3"

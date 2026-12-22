@@ -11,9 +11,11 @@
 #![deny(unconditional_recursion)]
 
 mod actions;
+mod aim;
 mod command;
 mod config;
 mod deaths;
+mod decision;
 mod freeze;
 mod invrestore;
 mod invsee;
@@ -28,7 +30,10 @@ mod modes;
 mod nbt_codec;
 mod observer;
 mod perm;
+mod player_activity;
+use player_activity::Event as ActivityEvent;
 mod reports;
+mod save;
 mod staffmode;
 mod state;
 mod store;
@@ -49,6 +54,22 @@ use crate::state::{Actor, Queued, State, message, tell};
 struct Mod;
 
 const PLAYER: &str = "minecraft:player";
+
+/// Saves what is unsaved and drops the state, waiting `save::CLOSE_WAIT` for the writer.
+fn close() {
+    state::with(|s| {
+        if let Ok(vanish) = &mut s.vanish {
+            vanish.retry();
+        }
+        if s.xray_dirty {
+            s.save_xray();
+        }
+    });
+    let Some(mut old) = state::replace(None) else {
+        return;
+    };
+    save::close_all(&mut old.xray_saver, None::<&mut save::Saver<()>>);
+}
 
 fn cancel(canceled: bool) -> Flow {
     if canceled {
@@ -197,41 +218,24 @@ impl Hooks for Mod {
             return;
         };
         let pos = [event.pos.x, event.pos.y, event.pos.z];
-        if pos[1] > dim.y_max() {
-            return;
-        }
-        let Some((enabled, thresholds, old_str, new_str)) = state::with(|s| {
-            let mut resolve = |st: mod_api::BlockState| -> Option<std::sync::Arc<str>> {
-                if let Some(cached) = s.block_states.get(&st) {
-                    return Some(cached.clone());
-                }
-                let text: std::sync::Arc<str> = level.state_string(st)?.into();
-                s.block_states.insert(st, text.clone());
-                Some(text)
-            };
-            let old = resolve(event.old)?;
-            let new = resolve(event.new)?;
-            let cfg = &s.config.xray;
-            Some((
-                cfg.enabled,
-                crate::xray::Thresholds {
-                    alert_threshold: cfg.alert_threshold,
-                    repeat_step: cfg.repeat_step,
-                    cooldown_ms: cfg.cooldown_seconds.saturating_mul(1000),
-                },
-                old,
-                new,
-            ))
-        })
-        .flatten() else {
+        let Some(cfg) = state::with(|s| s.config.xray.clone()) else {
             return;
         };
-        if !enabled {
+        if !cfg.enabled || (!cfg.aim_enabled && !cfg.decisions_enabled && pos[1] > dim.y_max()) {
             return;
         }
-        let old_id = crate::xray::block_id(&old_str);
-        let new_id = crate::xray::block_id(&new_str);
+        let (Some(old_id), Some(new_id)) =
+            (level.state_block(event.old), level.state_block(event.new))
+        else {
+            return;
+        };
         if old_id == new_id {
+            return;
+        }
+        if cfg.aim_enabled || cfg.decisions_enabled {
+            aim::changed(level, uuid, dim, pos, old_id, new_id, &cfg);
+        }
+        if pos[1] > dim.y_max() {
             return;
         }
         // Player placed a target ore (Silk Touch / build) -> ignore it for future scoring.
@@ -267,10 +271,28 @@ impl Hooks for Mod {
             return;
         }
         if crate::xray::is_underground_rock(dim, old_id) {
+            let thresholds = crate::xray::Thresholds {
+                alert_threshold: cfg.alert_threshold,
+                repeat_step: cfg.repeat_step,
+                cooldown_ms: cfg.cooldown_seconds.saturating_mul(1000),
+            };
             let veins = crate::xray::discover_adjacent_veins(dim, pos, &mut read_block);
-            let now = crate::store::now_ms();
+            let sealed_faces = cfg.buried_review_enabled.then(|| {
+                crate::xray::pattern::sealed_faces(pos, |p| {
+                    level
+                        .block_state(p)
+                        .and_then(|state| level.state_block(state))
+                        .is_none_or(crate::xray::is_solid_opaque_terrain)
+                })
+            });
+            let rock = crate::xray::RockBreak {
+                position: pos,
+                at: crate::store::now_ms(),
+                veins: &veins,
+                sealed_faces,
+            };
             state::with(|s| {
-                let alert = s.xray.rock_break(uuid, dim, pos, now, &veins, thresholds);
+                let alert = s.xray.rock_break(uuid, dim, rock, thresholds);
                 if let Some(name) = s.online_names.get(&uuid).cloned() {
                     s.xray.set_name(uuid, &name);
                 }
@@ -297,12 +319,7 @@ impl Hooks for Mod {
             event.phase,
             mod_api::WorldPhase::WorldCloseFinal | mod_api::WorldPhase::WorldCloseFailed
         ) {
-            state::with(|s| {
-                if let Ok(vanish) = &mut s.vanish {
-                    vanish.retry();
-                }
-            });
-            state::set(None);
+            close();
         }
     }
 
@@ -338,20 +355,29 @@ impl Hooks for Mod {
         }
         // Per-second region-local housekeeping: lost-power flight/mode cleanup, staff-mode
         // restore retries, and vanish fire/air protection run in each player's owning region.
-        let Some((epoch, second_seeded, pending_uuids)) = state::with(|s| {
+        let Some((epoch, second_seeded, pending_uuids, sample_tick)) = state::with(|s| {
             let pending = if s.second_seeded {
                 s.second_pending.iter().copied().collect::<Vec<_>>()
             } else {
                 Vec::new()
             };
-            (s.second_epoch, s.second_seeded, pending)
+            let sample = s.ticks > 0
+                && s.config.xray.enabled
+                && (s.config.xray.aim_enabled || s.config.xray.decisions_enabled)
+                && s.ticks.is_multiple_of(aim::geometry::INTERVAL);
+            (
+                s.second_epoch,
+                s.second_seeded,
+                pending,
+                sample.then_some(s.ticks),
+            )
         }) else {
             return;
         };
-        if second_seeded && pending_uuids.is_empty() {
+        if second_seeded && pending_uuids.is_empty() && sample_tick.is_none() {
             return;
         }
-        let local_players: Vec<mod_api::PlayerRef> = if second_seeded {
+        let local_players: Vec<mod_api::PlayerRef> = if second_seeded && sample_tick.is_none() {
             pending_uuids
                 .into_iter()
                 .filter_map(|uuid| host.player(uuid))
@@ -365,6 +391,9 @@ impl Hooks for Mod {
                 .collect()
         };
         for player in local_players {
+            if let Some(tick) = sample_tick {
+                aim::sample(host, player, tick);
+            }
             let uuid = player.uuid();
             let todo = state::with(|s| {
                 s.second_pending.remove(&uuid);
@@ -379,6 +408,7 @@ impl Hooks for Mod {
                 continue;
             };
             actions::drop_lost_powers(host, uuid);
+            player_activity::sample(host, player, epoch);
             if needs_restore {
                 modes::restore(host, uuid);
             }
@@ -410,6 +440,8 @@ impl Hooks for Mod {
                 if let Ok(vanish) = &mut s.vanish {
                     vanish.retry();
                 }
+                // A save waiting for a thread that didn't start.
+                s.xray_saver.revive();
             }
             if s.ticks % 600 == 0 && s.xray_dirty {
                 s.save_xray();
@@ -504,6 +536,9 @@ impl Hooks for Mod {
         if !second {
             return;
         }
+        if ticks.is_multiple_of(1200) {
+            player_activity::flush();
+        }
         invrestore::expire_pending(host);
         // Single-threaded fallback for restores local to the global host (far players stay queued
         // for their owning region's `level_tick_post`), plus prune offline restores.
@@ -553,6 +588,7 @@ impl Hooks for Mod {
                                 entity.set_air_supply(host, max);
                             }
                         }
+                        player_activity::sample(host, player, epoch);
                     }
                 } else {
                     far_pending.push(uuid);
@@ -599,7 +635,9 @@ impl Hooks for Mod {
         };
         let entity = player.entity().id() as i32;
         let Some((vanished, frozen)) = state::with(|s| {
+            s.aim.forget(uuid);
             s.entities.retain(|_, u| *u != uuid);
+            s.activity.remove(&uuid);
             s.entities.insert(entity, uuid);
             s.online_names.insert(uuid, name.to_owned());
             s.reset_observer(uuid);
@@ -687,7 +725,9 @@ impl Hooks for Mod {
     ) {
         let uuid = event.player;
         state::with(|s| {
+            s.aim.forget(uuid);
             s.entities.retain(|_, u| *u != uuid);
+            s.activity.remove(&uuid);
             s.online_names.remove(&uuid);
             s.in_mode.remove(&uuid);
             s.reset_observer(uuid);
@@ -707,6 +747,7 @@ impl Hooks for Mod {
     }
 
     fn player_died(&self, host: &mut dyn ServerHost, event: &mut mod_api::PlayerDiedEvent<'_>) {
+        state::with(|s| s.aim.forget(event.player));
         invrestore::capture_death(host, event.player, event.cause);
     }
 
@@ -719,7 +760,9 @@ impl Hooks for Mod {
         if let Some(player) = host.player(uuid) {
             let entity = player.entity().id() as i32;
             state::with(|s| {
+                s.aim.forget(uuid);
                 s.entities.retain(|_, u| *u != uuid);
+                s.activity.remove(&uuid);
                 s.entities.insert(entity, uuid);
             });
         }
@@ -743,6 +786,10 @@ impl Hooks for Mod {
         actions::anchor(host, uuid);
     }
 
+    fn player_input(&self, host: &mut dyn ServerHost, event: &mut mod_api::PlayerInputEvent<'_>) {
+        player_activity::record(host, event.player, ActivityEvent::Input(event.flags));
+    }
+
     /// A frozen player's commands, and social spy. Early, so no mod acts on a command a freeze
     /// refuses; social spy therefore shows what was typed, even if a later mod refuses it.
     #[listener(priority = 1000)]
@@ -752,6 +799,7 @@ impl Hooks for Mod {
         event: &mut mod_api::PlayerCommandEvent<'_>,
     ) -> Flow {
         let (uuid, name, line) = (event.player, event.name, event.command);
+        player_activity::record(host, uuid, ActivityEvent::Social);
         let whisper = actions::private_message(line);
         let (anyone_vanished, log_whispers) = state::with(|s| {
             (
@@ -895,6 +943,7 @@ impl Hooks for Mod {
         event: &mut mod_api::ServerChatEvent<'_>,
     ) -> Flow {
         let uuid = event.player;
+        player_activity::record(host, uuid, ActivityEvent::Social);
         let on = state::with(|s| s.toggles.staffchat.contains(&store::uuid_string(uuid)));
         if on != Some(true) {
             return Flow::Continue;
@@ -955,6 +1004,7 @@ impl Hooks for Mod {
     ) {
         let uuid = event.player;
         state::with(|s| {
+            s.aim.forget(uuid);
             if !s.frozen(uuid) {
                 return;
             }
@@ -997,6 +1047,9 @@ impl Hooks for Mod {
         host: &mut dyn ServerHost,
         _event: &mut mod_api::BreakBlockEvent<'_>,
     ) -> Flow {
+        if let Some(uuid) = acting(host) {
+            player_activity::record(host, uuid, ActivityEvent::Action(player_activity::BREAK));
+        }
         acting_held(host)
     }
 
@@ -1017,6 +1070,7 @@ impl Hooks for Mod {
             return Flow::Continue;
         };
         let uuid = event.click.player;
+        player_activity::record(host, uuid, ActivityEvent::Action(player_activity::USE));
         let Some((frozen, in_mode, vanished)) =
             state::with(|s| (s.frozen(uuid), s.in_mode.contains(&uuid), s.vanished(uuid)))
         else {
@@ -1062,6 +1116,7 @@ impl Hooks for Mod {
             return Flow::Continue;
         };
         let uuid = event.click.player;
+        player_activity::record(host, uuid, ActivityEvent::Action(player_activity::USE));
         if !held(uuid) {
             return Flow::Continue;
         }
@@ -1082,7 +1137,11 @@ impl Hooks for Mod {
         let HostSide::Server(host) = host else {
             return None;
         };
-        let uuid = acting(host).filter(|&u| held(u))?;
+        let uuid = acting(host)?;
+        player_activity::record(host, uuid, ActivityEvent::Action(player_activity::USE));
+        if !held(uuid) {
+            return None;
+        }
         if state::with(|s| s.in_mode.contains(&uuid)) == Some(true)
             && event.hand == Hand::Main
             && let Some(tool) = event.stack.and_then(modes::tool_of)
@@ -1116,6 +1175,9 @@ impl Hooks for Mod {
         host: &mut dyn ServerHost,
         _event: &mut mod_api::AttackEntityEvent<'_>,
     ) -> Flow {
+        if let Some(uuid) = acting(host) {
+            player_activity::record(host, uuid, ActivityEvent::Action(player_activity::ATTACK));
+        }
         acting_held(host)
     }
 
@@ -1154,9 +1216,14 @@ impl Hooks for Mod {
     /// Nothing moves in their inventory or a container's. A mod's menu (`/invsee`) isn't asked.
     fn container_click(
         &self,
-        _host: &mut dyn ServerHost,
+        host: &mut dyn ServerHost,
         event: &mut mod_api::ContainerClickEvent<'_>,
     ) -> Flow {
+        player_activity::record(
+            host,
+            event.player,
+            ActivityEvent::Action(player_activity::INVENTORY),
+        );
         cancel(held(event.player))
     }
 
@@ -1452,6 +1519,76 @@ mod tests {
             Mod.player_command(host, &mut ran) == Flow::Continue,
             Mod.container_click(host, &mut clicked) == Flow::Continue,
         ]
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closing_gives_stalled_writes_a_few_seconds_and_holds_no_lock() {
+        use std::io::Read;
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+        let _serial = state::test_serial();
+        let dir = store::scratch("close-stalled");
+        // Opening a pipe for writing waits for a reader.
+        let pipes = [dir.join(".xray.json.tmp")];
+        let mut state = State::open(&dir, None, Default::default(), Default::default());
+        for pipe in &pipes {
+            assert!(
+                std::process::Command::new("mkfifo")
+                    .arg(pipe)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        state.xray_dirty = true;
+        state::set(Some(state));
+        let (done, closed) = mpsc::channel();
+        let started = Instant::now();
+        let closing = std::thread::spawn(move || {
+            close();
+            let _ = done.send(());
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        let (answered, asked) = mpsc::channel();
+        std::thread::spawn(move || {
+            state::with(|_| ());
+            let _ = answered.send(());
+        });
+        let free = asked.recv_timeout(Duration::from_secs(1)).is_ok();
+        let in_time = closed.recv_timeout(Duration::from_secs(5)).is_ok();
+        let waited = started.elapsed();
+        // Let the writers go.
+        for pipe in &pipes {
+            if let Ok(mut reader) = std::fs::File::options().read(true).write(true).open(pipe) {
+                let _ = std::fs::remove_file(pipe);
+                std::thread::sleep(Duration::from_millis(100));
+                let mut rest = [0u8; 4096];
+                let _ = reader.read(&mut rest);
+            }
+        }
+        closing.join().unwrap();
+        assert!(free, "the state stayed locked");
+        assert!(in_time && waited < Duration::from_secs(5), "{waited:?}");
+    }
+
+    #[test]
+    fn closing_the_world_saves_the_mining_records_still_unsaved() {
+        let _serial = state::test_serial();
+        let dir = store::scratch("xray-close");
+        state::set(Some(State::open(
+            &dir,
+            None,
+            Default::default(),
+            Default::default(),
+        )));
+        state::with(|s| {
+            s.xray.players.entry(store::uuid_string(1)).or_default();
+            s.xray_dirty = true;
+        });
+        close();
+        let written: crate::xray::XrayState = store::read_json(&dir.join("xray.json")).unwrap();
+        assert_eq!(written.players.len(), 1);
     }
 
     #[test]

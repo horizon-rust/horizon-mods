@@ -663,7 +663,10 @@ impl Loaders {
                 sample.block_present =
                     block_id(game, &site.dimension, site.pos).map(|b| b == BLOCK);
             }
-            if !unit.running || sample.block_present == Some(false) {
+            // A loader paused since the last step is sampled as long as its ticket is held.
+            if !unit.running && !self.tickets.contains_key(&id)
+                || sample.block_present == Some(false)
+            {
                 continue;
             }
             for (pos, state) in site.area().into_iter().zip(&mut sample.independent) {
@@ -707,11 +710,13 @@ impl Loaders {
                 revoked.push(id);
                 continue;
             }
-            if claims.is_none() || !unit.running {
+            // A loader paused since the last step still pays for the second it ran.
+            let held = self.tickets.contains_key(&id);
+            if claims.is_none() || !unit.running && !held {
                 continue;
             }
             let lease = self.leases.entry(id).or_default();
-            lease.ready = observed.complete() && self.tickets.contains_key(&id);
+            lease.ready = observed.complete() && held;
             lease.standby = false;
             lease.uncovered = 0;
             if lease.ready {
@@ -727,6 +732,9 @@ impl Loaders {
                 self.dirty |= unit.bill(self.config.charge(lease.uncovered), &self.config);
             } else {
                 lease.missed = lease.missed.saturating_add(1);
+            }
+            if !unit.running {
+                continue;
             }
             if !unit.has_time() || lease.missed >= 30 {
                 unit.running = false;
@@ -1119,6 +1127,28 @@ mod tests {
         l.step(&mut game, Some(&claims), &mut Vec::new());
         assert_eq!(l.data.units[&2].seconds, 1);
         assert_eq!(l.tickets.keys().copied().collect::<Vec<_>>(), [2]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pausing_does_not_skip_the_second_the_ticket_was_held() {
+        let (mut l, claims, dir) = fixture("pause");
+        let mut host = FakeHost::new();
+        let mut game = Game::new(&mut host);
+        l.data.units.get_mut(&1).unwrap().running = false;
+        for _ in 0..2 {
+            l.observations.insert(
+                1,
+                Observation {
+                    block_present: Some(true),
+                    independent: [Some(false); 9],
+                },
+            );
+            l.step(&mut game, Some(&claims), &mut Vec::new());
+            // Charged once: the first step lets the ticket go.
+            assert_eq!(l.data.units[&1].seconds, 1);
+            assert!(l.tickets.is_empty());
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

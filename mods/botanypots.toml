@@ -40,6 +40,42 @@ categories = ["game-mechanics", "food"]
 tags = ["port", "farming", "crops", "machines"]
 
 [[versions]]
+version = "0.2.29"
+published = "2026-12-20"
+game = "26.3"
+file = "botanypots.hmod"
+sha256 = "a2bed5540b79e4af510fb210ddd38fc5a0fe12a124e4ad76ca14ae128a5bc167"
+changelog = """Pumpkin crop row: 15th compiled crop with stem block minecraft:pumpkin_stem, display pumpkin, seed pumpkin_seeds, 1200 ticks and explicit harvest override to loot table minecraft:blocks/pumpkin (first crop not dropping planted block's own table); 58 tests, 0 warnings; hosted red 50658584260 (57 passed 1 failed), green 50662888913 SHOT_GATE=PASS frames=1 (1 read-open/deleted), default e2e PASS EXIT:0 (growth 16->60 +44, stone control 0, bone meal ready 1200/1200, one click harvests 1 pumpkin, pot reset 43/1200 seed kept) and SELFTEST EXIT:1. Package built twice byte-identical (533,369 B, sha256 a2bed5540b79e4af510fb210ddd38fc5a0fe12a124e4ad76ca14ae128a5bc167), check/fits EXIT:0.
+"""
+
+[[versions]]
+version = "0.2.28"
+published = "2026-12-20"
+game = "26.3"
+file = "botanypots.hmod"
+sha256 = "d010e7b11b3960f10a992049d1f8647d9c3b7f52818b930e34263f527074d26e"
+changelog = """Dandelion crop row: 14th compiled Crop for minecraft:dandelion on default dirt tag, seed dandelion, 1200 ticks, single-state block, own loot table harvest; 57 tests, 0 warnings; hosted red 50648795064 (56 passed 1 failed), green 50651424689 SHOT_GATE=PASS frames=24 (1 new read-open/deleted), default e2e PASS EXIT:0 (readout dirt/dandelion required 1200, growth 24->71 +47, stone control 0, harvest ground 1, pot reset 56/1200 seed kept) and SELFTEST EXIT:1. Package built twice byte-identical (532,349 B, sha256 d010e7b11b3960f10a992049d1f8647d9c3b7f52818b930e34263f527074d26e), check/fits EXIT:0.
+"""
+
+[[versions]]
+version = "0.2.27"
+published = "2026-12-20"
+game = "26.3"
+file = "botanypots.hmod"
+sha256 = "45641c87c6d465da94ce2566bf9be5f681472c74f5691a0970a226575ad3cc45"
+changelog = """Lily pad crop row: 13th compiled Crop for minecraft:lily_pad on Soil::Tag water (water_bucket first), seed lily_pad, 1200 ticks, single-state block; 56 tests, 0 warnings; hosted red 50641560021 (55 passed 1 failed), green 50642520180 SHOT_GATE=PASS frames=23 (1 new read-open/deleted), default e2e PASS EXIT:0 (readout water_bucket/lily_pad required 1200, growth 19->64 +45, stone control 0, ready 1200/1200, click harvest 1 lily pad ground, pot reset 45/1200 seed kept) and SELFTEST EXIT:1. Package built twice byte-identical (532,148 B, sha256 45641c87c6d465da94ce2566bf9be5f681472c74f5691a0970a226575ad3cc45), check/fits EXIT:0.
+"""
+
+[[versions]]
+version = "0.2.26"
+published = "2026-12-20"
+game = "26.3"
+file = "botanypots.hmod"
+sha256 = "e255f4ff53bf58fd60389213626b363a88ef95cfde5f7ed338fcac4841b73cde"
+changelog = """Kelp crop row: 12th compiled Crop for minecraft:kelp on Soil::Tag water (water_bucket first), seed kelp, grow time 1200, harvest state age 25 from pin plant_head_bonemeal; 55 tests, 0 warnings; hosted red 50631819869 (54 passed 1 failed), green 50632364875 SHOT_GATE=PASS frames=22 (1 new read-open/deleted), default e2e PASS EXIT:0 (water bucket + kelp growth 17->61 +44 required 1200, stone control 0, bonemeal ready 1200/1200, click harvest kelp ground 1 pot reset 53/1200 seed kept) and SELFTEST EXIT:1. Package built twice byte-identical (531,945 B, sha256 e255f4ff53bf58fd60389213626b363a88ef95cfde5f7ed338fcac4841b73cde), check/fits EXIT:0.
+"""
+
+[[versions]]
 version = "0.2.25"
 published = "2026-12-20"
 game = "26.3"

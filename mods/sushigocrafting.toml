@@ -34,6 +34,24 @@ categories = ["utility"]
 tags = ["port", "horizon"]
 
 [[versions]]
+version = "0.2.23"
+published = "2026-12-20"
+game = "26.3"
+file = "sushigocrafting.hmod"
+sha256 = "419f029b27ce67bedd64f8355aeceb434ee3f84aeae89507977b33dded21f7c4"
+changelog = """Rice cooker burn flame: runtime flame_rect (inner column bottom rows over 1600-tick coal) + cooker_data fifth data slot clamped 16-bit, rice_cooker reads/writes slot and draws flame beside fuel, menu data_slots 5; 102 tests, 0 warnings; hosted red 50642126588 (99 passed 3 failed), green 50650974503 SHOT_GATE=PASS frames=4, default e2e PASS EXIT:0 (half coal flame 18 of 36 pixels; full coal 36 pixels) and SELFTEST EXIT:1 (inverted flame height). Package built twice byte-identical (385,341 B, sha256 419f029b27ce67bedd64f8355aeceb434ee3f84aeae89507977b33dded21f7c4), check/fits EXIT:0; PNGs deleted.
+"""
+
+[[versions]]
+version = "0.2.22"
+published = "2026-12-20"
+game = "26.3"
+file = "sushigocrafting.hmod"
+sha256 = "07ff8234ea007f308df73a9f171fadd007b8150717fbd34c361fe3246fde040c"
+changelog = """Avocado leaves bone meal: avocado_takes_bonemeal/succeeds/next rules + LeavesBonemealPart on pin's three hooks; stage 0 not a target, stage 1 grows to 2 on meal, stage 2 click harvests one avocado resetting to 1; 99 tests, 0 warnings; hosted red 50629894985 (98 passed 1 failed), green 50630838243 SHOT_GATE=PASS frames=26, default e2e PASS EXIT:0 (stage 0 nothing; meal 1 -> stage 2; stage 2 click -> one avocado stage 1) and SELFTEST EXIT:1. Package built twice byte-identical (383,943 B, sha256 07ff8234ea007f308df73a9f171fadd007b8150717fbd34c361fe3246fde040c), check/fits EXIT:0; PNGs deleted.
+"""
+
+[[versions]]
 version = "0.2.21"
 published = "2026-12-20"
 game = "26.3"

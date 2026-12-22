@@ -31,6 +31,24 @@ categories = ["utility"]
 tags = ["port", "horizon"]
 
 [[versions]]
+version = "0.2.25"
+published = "2026-12-20"
+game = "26.3"
+file = "transfer_labels.hmod"
+sha256 = "9bfaa1e5c7840a14962a88d674557f34be16c86ba6f18719125be2b3c135e767"
+changelog = """Step button multiplier and wheel honour: runtime next_multiplier 0|1 => 10 fixes first click being a no-op (previously default 0 fell through to 1); in game phase AC step button x1 -> x10, wheel notch on 8 increments to 18 and menu slot mirrors 18, cycle x1 -> x10 -> x100 -> x1; 166 tests, 0 warnings; hosted red 50656705161 (165 passed 1 failed), green 50663454933 SHOT_GATE=PASS frames=20 (all read-open/deleted), default e2e PASS EXIT:0 and SELFTEST=stepmult EXIT:1. Package built twice byte-identical (116,844 B, sha256 9bfaa1e5c7840a14962a88d674557f34be16c86ba6f18719125be2b3c135e767), check/fits EXIT:0.
+"""
+
+[[versions]]
+version = "0.2.24"
+published = "2026-12-20"
+game = "26.3"
+file = "transfer_labels.hmod"
+sha256 = "9adc5bf4ecf70f7ebe32900da681b463d0fa214c48f1c06364d593a513073650"
+changelog = """Upgrade slots paid by drag: plain upgrade-slot display, capped-slot limit + no-room guard in runtime, drag over upgrade slots pays 4 amount while capped drag pays 63; 165 tests, 0 warnings; hosted red 50625885917 (2 failed) and in-game red 50627287012 (amount 1 vs expected 4), green 50628401414 SHOT_GATE=PASS frames=31 (2 runs) + family SELFTEST=dragup 50631301146, default e2e PASS EXIT:0 (upgrade drag amount 1->4 speed 3; capped drag amount 63 speed 4) and SELFTEST EXIT:1. Package built twice byte-identical (116,661 B, sha256 9adc5bf4ecf70f7ebe32900da681b463d0fa214c48f1c06364d593a513073650), check/fits EXIT:0; PNGs deleted.
+"""
+
+[[versions]]
 version = "0.2.23"
 published = "2026-12-20"
 game = "26.3"

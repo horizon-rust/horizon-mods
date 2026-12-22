@@ -17,6 +17,24 @@ categories = ["utility"]
 tags = ["port", "horizon"]
 
 [[versions]]
+version = "0.1.55"
+published = "2026-12-20"
+game = "26.3"
+file = "extended_industrialization.hmod"
+sha256 = "c67e222caa83d5326949794e95fed8cce281110786329faf0943ab6c0e48a9e5"
+changelog = """LV farmer tilling task: TillingFarmerTask runs first at interval (1,1), only when saved tilling toggle is on and has 50 mB water simulate check (spends no water), applies vanilla hoe transform to first dirt-tag tile (turns_into_farmland with air above -> farmland; coarse dirt -> dirt), then hydrating waters new farmland; 281 tests, 0 warnings; hosted red 50656130930 (280 passed 1 failed), green 50662551291 SHOT_GATE=PASS frames=9 (read-open/deleted), default e2e PASS EXIT:0 (tilling on water 450 -> farmland[moisture=7] at 10880/32000 FE; toggle-off tile dirt; water-less tile dirt) and SELFTEST EXIT:1. Package built twice byte-identical (537,323 B, sha256 c67e222caa83d5326949794e95fed8cce281110786329faf0943ab6c0e48a9e5), check/fits EXIT:0.
+"""
+
+[[versions]]
+version = "0.1.54"
+published = "2026-12-20"
+game = "26.3"
+file = "extended_industrialization.hmod"
+sha256 = "ba717b5409cf679f8be509a3531070342e1d82acaf1ba2a8c34e2c12a5f7e98d"
+changelog = """Farmer QUADRANTS planting mode: PlantingMode quadrant % plantables.size() with FarmerBlockMap quadrant assignment 0-3 around block behind controller, FarmerTile quadrant field, from_word("quadrants"); 279 tests, 0 warnings; hosted red 50635348932 (277 passed 1 failed), green 50637174623 and final 50644403130 SHOT_GATE=PASS frames=8, default e2e PASS EXIT:0 (same-line quadrants 2/3 under alternating both birch sapling; after farmerplanting quadrants readback planting quadrants: quadrant-2 oak sapling, quadrant-3 birch sapling) and SELFTEST=quadrants EXIT:1. Package built twice byte-identical (534,132 B, sha256 ba717b5409cf679f8be509a3531070342e1d82acaf1ba2a8c34e2c12a5f7e98d), check/fits EXIT:0; PNGs deleted.
+"""
+
+[[versions]]
 version = "0.1.53"
 published = "2026-12-20"
 game = "26.3"

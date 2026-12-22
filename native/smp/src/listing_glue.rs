@@ -78,7 +78,7 @@ fn access<'a>(g: &Game<'_>, smp: &'a Smp, who: u128) -> Result<&'a AuctionHouse,
 
 const CHANGED: &str = "That stack changed. Choose it again.";
 
-fn selected(
+pub(super) fn selected(
     g: &Game<'_>,
     who: u128,
     slot: usize,

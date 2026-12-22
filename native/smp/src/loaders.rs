@@ -4,6 +4,7 @@
 use super::*;
 use mod_api::{BlockPart, LevelSide, OnBlockStateChangeEvent};
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::sync::{LazyLock, OnceLock};
 
@@ -192,32 +193,13 @@ impl Site {
         let Some(world) = game.h.level(&self.dimension) else {
             return false;
         };
-        // One operation per loader, keyed by chunk too. Roll back a partial
-        // acquisition so an unavailable corner cannot leave free tickets.
-        let mut acquired = Vec::new();
-        for pos in self.area() {
-            let Some(chunk) = world.chunk_ref(&*game.h, pos) else {
-                if hold {
-                    break;
-                }
-                continue;
-            };
-            let changed =
-                chunk.set_transient_forced(game.h, controller, u128::from(id), hold, false);
-            if hold {
-                if !changed {
-                    break;
-                }
-                acquired.push(chunk);
-            }
-        }
-        if hold && acquired.len() != 9 {
-            for chunk in acquired {
-                chunk.set_transient_forced(game.h, controller, u128::from(id), false, false);
-            }
-            return false;
-        }
-        true
+        // The controller's compact footprint spreads the centre chunk's ticket
+        // over the 3×3 area, with no block-ticking ring outside it.
+        let Some(chunk) = world.chunk_ref(&*game.h, self.chunk()) else {
+            return !hold;
+        };
+        let changed = chunk.set_transient_forced(game.h, controller, u128::from(id), hold, false);
+        !hold || changed
     }
 }
 
@@ -263,12 +245,20 @@ struct Data {
     rate: u32,
     #[serde(default)]
     refunds: BTreeMap<String, i64>,
+    // Placed devices whose registration was refused. Mining one returns it.
+    #[serde(default)]
+    spare: HashSet<Site>,
     // The local prototype burned deposits and retained detached seconds.
     #[serde(default, skip_serializing)]
     reserve: Option<BTreeMap<String, u64>>,
 }
 
 impl Data {
+    fn sites(&self) -> HashSet<Site> {
+        let units = self.units.values().map(|u| &u.site);
+        units.chain(&self.spare).cloned().collect()
+    }
+
     fn funded(&self, payer: &str) -> usize {
         self.units
             .values()
@@ -330,9 +320,10 @@ impl Data {
                 .checked_mul(old_rate)
                 .ok_or("Invalid loader balance")?;
             unit.seconds = (value / new_rate).min(cfg.capacity());
-            if value > cfg.capacity() * new_rate {
-                let excess = (value - cfg.capacity() * new_rate) / 3600;
-                *self.refunds.entry(unit.payer.clone()).or_default() += excess as i64;
+            // What the new price no longer covers goes back to the payer.
+            let back = value / 3600 - unit.seconds * new_rate / 3600;
+            if back > 0 {
+                *self.refunds.entry(unit.payer.clone()).or_default() += back as i64;
                 changed = true;
             }
             if unit.seconds == 0 {
@@ -392,6 +383,7 @@ fn independently_ticking(
     site: &Site,
     [x, z]: [i32; 2],
     direct: &[mod_api::ChunkTicket],
+    players: &OnceCell<Vec<NativeServerPlayer>>,
 ) -> bool {
     const ENTITY: i32 = 31;
     if direct
@@ -412,14 +404,17 @@ fn independently_ticking(
             })
     };
     if direct.iter().any(|t| t.kind == "player_loading")
-        && game.native_server_players().iter().any(|player| {
-            let [px, _, pz] = player.position;
-            player.dimension == site.dimension
-                && reaches(
-                    [px.floor() as i32 >> 4, pz.floor() as i32 >> 4],
-                    "player_simulation",
-                )
-        })
+        && players
+            .get_or_init(|| game.native_server_players())
+            .iter()
+            .any(|player| {
+                let [px, _, pz] = player.position;
+                player.dimension == site.dimension
+                    && reaches(
+                        [px.floor() as i32 >> 4, pz.floor() as i32 >> 4],
+                        "player_simulation",
+                    )
+            })
     {
         return true;
     }
@@ -449,15 +444,27 @@ pub(super) struct Loaders {
     viewers: HashSet<u128>,
     pending: HashMap<u128, Vec<([i32; 3], String)>>,
     dirty: bool,
+    /// The saved data couldn't be read, so nothing may overwrite it.
+    unreadable: bool,
 }
 
 impl Loaders {
+    /// Whether the saved data gives the device back when this block is mined.
+    #[cfg(test)]
+    pub(super) fn remembers(&self, dimension: &str, pos: [i32; 3]) -> bool {
+        self.data.sites().contains(&Site {
+            dimension: dimension.into(),
+            pos,
+        })
+    }
+
     pub(super) fn open(mut config: Config, economy: Option<&mut Economy>) -> Self {
         let mut data = Data {
             rate: config.coins_per_hour,
             ..Data::default()
         };
         let mut dirty = false;
+        let mut unreadable = false;
         if !(1..=1_000_000).contains(&config.purchase_price)
             || !(1..=1_000_000).contains(&config.coins_per_hour)
             || !(1..=8760).contains(&config.capacity_hours)
@@ -467,6 +474,7 @@ impl Loaders {
         {
             log::error!("[smp] invalid loader price, capacity or slot schedule, loaders disabled");
             config.enabled = false;
+            unreadable = true;
         } else if let Some(e) = economy
             && let Some(value) = e.ext(KEY)
         {
@@ -482,17 +490,18 @@ impl Loaders {
             if let Err(err) = restored {
                 log::error!("[smp] {err}, preserving data with loaders disabled");
                 config.enabled = false;
+                unreadable = true;
             }
         }
         #[cfg(test)]
         let _reset = SITE_RESETS.lock().unwrap_or_else(|e| e.into_inner());
-        *SITES.lock().unwrap_or_else(|e| e.into_inner()) =
-            data.units.values().map(|u| u.site.clone()).collect();
+        *SITES.lock().unwrap_or_else(|e| e.into_inner()) = data.sites();
         BROKEN.lock().unwrap_or_else(|e| e.into_inner()).clear();
         Self {
             config,
             data,
             dirty,
+            unreadable,
             ..Self::default()
         }
     }
@@ -581,6 +590,7 @@ impl Loaders {
     // The global host owns tickets, but only the owning region can prove the
     // block exists. Missing samples suspend billing, never imply destruction.
     fn inspect(&mut self, game: &Game<'_>, level: Option<mod_api::LevelRef>) {
+        let players = OnceCell::new();
         for (&id, unit) in &self.data.units {
             let site = &unit.site;
             let Some(world) = game.h.level(&site.dimension) else {
@@ -610,7 +620,9 @@ impl Loaders {
                     && chunk.full_status(&*game.h) == Some(mod_api::FullChunkStatus::EntityTicking)
                     && let Some(tickets) = chunk.tickets(&*game.h)
                 {
-                    *state = Some(independently_ticking(game, world, site, pos, &tickets));
+                    *state = Some(independently_ticking(
+                        game, world, site, pos, &tickets, &players,
+                    ));
                 }
             }
         }
@@ -622,9 +634,12 @@ impl Loaders {
         // without letting two overlapping loaders put each other on standby.
         let mut covered = HashSet::new();
         let data = &mut self.data;
+        let broken = std::mem::take(&mut *BROKEN.lock().unwrap_or_else(|e| e.into_inner()));
+        let spare = data.spare.len();
+        data.spare.retain(|site| !broken.contains(site));
+        self.dirty |= data.spare.len() != spare;
         let mut removed = Vec::new();
         let mut revoked = Vec::new();
-        let broken = std::mem::take(&mut *BROKEN.lock().unwrap_or_else(|e| e.into_inner()));
         for (&id, unit) in &mut data.units {
             let observed = self.observations.remove(&id).unwrap_or_default();
             if broken.contains(&unit.site) || observed.block_present == Some(false) {
@@ -1210,6 +1225,29 @@ mod tests {
                 assert!(data.refund(stored + added.seconds) <= data.refund(stored) + added.coins);
             }
         }
+    }
+
+    #[test]
+    fn a_price_rise_pays_back_what_no_longer_buys_time() {
+        let (mut l, _, dir) = fixture("reprice");
+        let payer = u128::MAX;
+        let mut e = Economy::open(&dir, Default::default()).unwrap();
+        e.seen(payer, "Payer");
+        let initial = e.balance(payer);
+        e.mint_pool("test", KEY, 500, "").unwrap();
+        l.data.units.get_mut(&1).unwrap().seconds = 7200;
+        e.set_ext(KEY, serde_json::to_value(&l.data).unwrap());
+        let config = Config {
+            coins_per_hour: 1_000_000,
+            ..Config::default()
+        };
+        let mut l = Loaders::open(config, Some(&mut e));
+        l.settle(&mut e, &mut Vec::new());
+        // One second is left, worth 277 coins of the 500 paid.
+        assert_eq!(l.data.units[&1].seconds, 1);
+        assert_eq!(e.balance(payer), initial + 223);
+        assert_eq!(e.pool(KEY), 277);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

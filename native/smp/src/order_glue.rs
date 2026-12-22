@@ -99,6 +99,12 @@ impl Button {
             Self::Buy(q) => Self::Buy(market.buy_quote(e, me.uuid, &q.item, q.qty)),
             Self::Sell(item, n, _) => {
                 let qty = bag.count(item).min(*n);
+                if qty == 0 {
+                    return vec![Out::Error(format!(
+                        "You have no {} to sell.",
+                        crate::smp_market::title_name(item)
+                    ))];
+                }
                 let mut items = Counts::default();
                 items.give(item, qty);
                 let sale = market.sale_quote(e, me.uuid, &items, played, None);
@@ -506,6 +512,8 @@ pub(super) struct Editor {
     previous: Vec<(Step, Draft)>,
     original: Option<SellOffer>,
     auction_total: Option<i64>,
+    /// The inventory stack `/ah sell` was opened with; only it is sold.
+    picked: Option<(usize, ItemStack)>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Location {
@@ -568,6 +576,7 @@ impl Location {
             previous: vec![],
             original: None,
             auction_total: None,
+            picked: None,
         })
     }
     pub(super) fn auction_offer(
@@ -621,6 +630,7 @@ impl Location {
             previous: vec![],
             original: None,
             auction_total: Some(total),
+            picked: None,
         }))
     }
     pub fn label(&self) -> String {
@@ -728,7 +738,11 @@ impl Location {
 }
 impl Editor {
     fn available(&self, inventory: u32) -> u32 {
-        inventory.saturating_add(self.original.as_ref().map_or(0, |o| o.remaining_qty))
+        // `/ah sell` offers the one stack it was opened with, nothing else.
+        self.picked
+            .as_ref()
+            .map_or(inventory, |(_, stack)| stack.count())
+            .saturating_add(self.original.as_ref().map_or(0, |o| o.remaining_qty))
     }
 
     fn go_to(&mut self, step: Step, draft: Draft) {
@@ -1221,10 +1235,11 @@ impl Screen {
         let side = if buy { "Buy Order" } else { "Sell Offer" };
         let mut info = vec![];
         if !buy && matches!(step, Step::Quantity | Step::Confirm) {
-            info.push((
-                format!("{} in inventory", Economy::number(inventory.into())),
-                "gray",
-            ));
+            let (count, place) = match &editor.picked {
+                Some((_, stack)) => (stack.count(), "in this stack"),
+                None => (inventory, "in inventory"),
+            };
+            info.push((format!("{} {place}", Economy::number(count.into())), "gray"));
             if let Some(old) = original {
                 info.push((
                     format!("{} already held", Economy::number(old.remaining_qty.into())),
@@ -1929,10 +1944,19 @@ pub(super) fn open_auction_offer(
     smp: &mut Smp,
     me: &Player,
     trades: bool,
-    location: Location,
+    mut location: Location,
 ) -> Vec<Out> {
     if let Err(why) = check_access(g, smp, me, trades) {
         return vec![smp_style::error(why)];
+    }
+    if let Location::Draft(editor) = &mut location {
+        editor.picked = g
+            .player_ref(me.uuid)
+            .and_then(|p| p.selected_slot(&*g.h))
+            .and_then(|slot| {
+                let stack = g.native_player_stacks(me.uuid)?.get_mut(slot)?.take()?;
+                Some((slot, stack))
+            });
     }
     ui::reset(smp, me.uuid);
     Frame::Orders(location).open(g, smp, me.uuid)
@@ -2070,6 +2094,16 @@ pub(super) fn clicked(g: &mut Game<'_>, smp: &mut Smp, who: u128, slot: i32, rig
             Ok(slot) => Some(slot),
             Err(why) => return tell(g, who, vec![smp_style::error(why)]),
         }
+    } else if matches!(action, Action::Confirm(..))
+        && let Location::Draft(Editor {
+            picked: Some((slot, stack)),
+            ..
+        }) = &location
+    {
+        match listing::selected(g, who, *slot, Some(stack)) {
+            Ok(_) => Some(*slot),
+            Err(why) => return tell(g, who, vec![smp_style::error(why)]),
+        }
     } else {
         None
     };
@@ -2160,6 +2194,7 @@ pub(super) fn clicked(g: &mut Game<'_>, smp: &mut Smp, who: u128, slot: i32, rig
                 previous: vec![],
                 original: Some(old),
                 auction_total: None,
+                picked: None,
             });
         }
         Action::Detail(id) => {
@@ -2311,6 +2346,27 @@ pub(super) fn clicked(g: &mut Game<'_>, smp: &mut Smp, who: u128, slot: i32, rig
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_offer_opened_with_one_stack_is_limited_to_it() {
+        let mut host = mod_api::testing::FakeHost::new();
+        let emerald = mod_api::Identifier::parse("minecraft:emerald").unwrap();
+        host.registries.resolve_items([emerald.clone()]).unwrap();
+        let key = mod_api::prelude::ItemsHost::item_key(&host, &emerald).unwrap();
+        let mut editor = Editor {
+            item: "minecraft:emerald".into(),
+            draft: Draft::new(false),
+            step: Step::Quantity,
+            previous: vec![],
+            original: None,
+            auction_total: None,
+            picked: None,
+        };
+        // Ten picked, 64 more elsewhere.
+        assert_eq!(editor.available(74), 74);
+        editor.picked = Some((0, ItemStack::new(key, 10).unwrap()));
+        assert_eq!(editor.available(74), 10);
+    }
 
     #[test]
     fn auction_lot_opens_an_editable_offer_at_a_whole_coin_floor() {

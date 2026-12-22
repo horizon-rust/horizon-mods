@@ -1196,8 +1196,11 @@ impl AuctionHouse {
         if given == 0 {
             self.data.listings.insert(i, l.clone());
             if let Err(e) = economy.from_pool("ah_hold_refund", POOL, me.uuid, l.price, "") {
-                self.problems
-                    .push(format!("auction house sale #{id} refund: {e}"));
+                self.problems.push(format!(
+                    "auction house sale #{id}: {} coins not paid back to {}: {e}",
+                    l.price,
+                    uuid_string(me.uuid)
+                ));
             }
             return err("The items couldn't be given: nothing was bought.".into());
         }
@@ -1207,7 +1210,10 @@ impl AuctionHouse {
         let fee = self.sale_tax(l.price);
         let seller_net = l.price - fee;
         if let Err(e) = Self::pay_seller(economy, id, seller, l.price, fee) {
-            self.problems.push(format!("auction house sale #{id}: {e}"));
+            self.problems.push(format!(
+                "auction house sale #{id}: {seller_net} coins not paid to {}: {e}",
+                uuid_string(seller)
+            ));
         }
         self.record_sale(&l, l.price, now);
         let mut out = vec![smp_style::rich(vec![
@@ -1288,7 +1294,11 @@ impl AuctionHouse {
                     && let Some(u) = parse_uuid(&b.uuid)
                 {
                     if let Err(e) = economy.from_pool("ah_bid_refund", POOL, u, b.amount, "") {
-                        self.problems.push(format!("auction #{id} refund: {e}"));
+                        self.problems.push(format!(
+                            "auction #{id}: {} coins not paid back to {}: {e}",
+                            b.amount,
+                            uuid_string(u)
+                        ));
                     }
                     let line = format!(
                         "You were outbid on #{id} ({}): {} back. The bid is {}.",
@@ -1374,7 +1384,11 @@ impl AuctionHouse {
             && let Some(bidder) = parse_uuid(&b.uuid)
         {
             if let Err(e) = economy.from_pool("ah_bid_refund", POOL, bidder, b.amount, "") {
-                self.problems.push(format!("auction #{id} refund: {e}"));
+                self.problems.push(format!(
+                    "auction #{id}: {} coins not paid back to {}: {e}",
+                    b.amount,
+                    uuid_string(bidder)
+                ));
             }
             let line = format!(
                 "#{id} ({}) was cancelled by staff: your bid of {} is back.",
@@ -1521,8 +1535,11 @@ impl AuctionHouse {
             let fee = self.sale_tax(b.amount);
             let seller_net = b.amount - fee;
             if let Err(e) = Self::pay_seller(economy, l.id, seller, b.amount, fee) {
-                self.problems
-                    .push(format!("auction #{} payment: {e}", l.id));
+                self.problems.push(format!(
+                    "auction #{}: {seller_net} coins not paid to {}: {e}",
+                    l.id,
+                    uuid_string(seller)
+                ));
             } else if let Err(error) = economy.record(serde_json::json!({
                 "kind": "ah_award", "id": l.id, "item": l.item,
                 "buyer": b.uuid, "seller": l.seller

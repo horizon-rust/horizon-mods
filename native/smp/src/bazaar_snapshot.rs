@@ -117,6 +117,7 @@ fn fixture() -> Smp {
         order_menus: Default::default(),
         quotes: Default::default(),
         market_web: 0,
+        best_offers: None,
         web: Default::default(),
         trades: Default::default(),
         games: Games::new(Default::default()),
@@ -916,6 +917,7 @@ fn afk_kicks_only_the_sampled_session_and_allows_staff_to_rejoin() {
         name: "Alex".into(),
         pose: [0.0; 5],
         interacted: false,
+        used: false,
     };
     pr.tick(std::slice::from_ref(&player), "d", now - 3_000_000, &[]);
     pr.tick(std::slice::from_ref(&player), "d", now - 1_200_000, &[]);
@@ -1873,6 +1875,138 @@ fn restricted_claim_refuses_both_home_commands_and_cancels_warmups() {
         assert!(homes.is_empty());
     });
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_home_goes_only_once_the_change_that_bans_it_is_saved() {
+    use mod_api::__private::{ModPhase, PhaseOwner};
+    mod_api::__private::initialize().unwrap();
+    let _phase = PhaseOwner::scope(ModPhase::World);
+    let _serial = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = audit_path().with_extension("home-order");
+    let chunks = json!({"chunks":{"minecraft:overworld 0 0":uuid_string(MOTCH)}});
+    smp_store::write_json(&dir.join("claims.json"), &chunks).unwrap();
+    let mut smp = fixture();
+    smp.claims = Claims::open(&dir, Default::default());
+    smp.teams = Teams::open(&dir, Default::default());
+    smp.places = Places::open(&dir, Default::default());
+    let edge = Place {
+        dimension: "minecraft:overworld".into(),
+        // `tp` rounds this onto the claim.
+        x: -0.0004,
+        y: 64.0,
+        z: 4.0,
+    };
+    let claims = smp.claims.as_mut().unwrap();
+    assert!(claims.allows_home(DUCKY, &edge));
+    assert!(!claims.flip(MOTCH, Toggle::Homes));
+    assert!(!claims.allows_home(DUCKY, &edge));
+    let mut host = MenuHost::new(&smp);
+    let _restore = RestoreState {
+        previous: STATE.lock().unwrap_or_else(|e| e.into_inner()).replace(smp),
+        busy: BUSY.load(Ordering::Acquire),
+    };
+    with_smp(|s| {
+        let claims = s.claims.as_mut().unwrap();
+        claims.flip(MOTCH, Toggle::Homes);
+    });
+    host.run("sethome");
+    let homes = || with_smp(|s| s.places.as_ref().unwrap().homes_of(DUCKY).len());
+    assert_eq!(homes(), 1);
+    // Nothing can be written over a directory.
+    std::fs::remove_file(dir.join("claims.json")).unwrap();
+    std::fs::create_dir(dir.join("claims.json")).unwrap();
+    with_smp(|s| {
+        s.claims.as_mut().unwrap().flip(MOTCH, Toggle::Homes);
+        reconcile_homes(s);
+    });
+    assert_eq!(homes(), 1);
+    std::fs::remove_dir(dir.join("claims.json")).unwrap();
+    with_smp(reconcile_homes);
+    assert_eq!(homes(), 0);
+    with_smp(|s| {
+        let p = s.places.as_mut().unwrap();
+        let told = p.take_notices(DUCKY);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("home \"home\" was removed"), "{told:?}");
+        assert!(p.take_notices(DUCKY).is_empty());
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn claims_hold_while_another_region_uses_the_smp() {
+    use mod_api::__private::{ModPhase, PhaseOwner};
+    mod_api::__private::initialize().unwrap();
+    let _phase = PhaseOwner::scope(ModPhase::World);
+    let _serial = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    const OW: &str = "minecraft:overworld";
+    let dir = audit_path().with_extension("busy-claims");
+    let chunks = json!({"chunks":{"minecraft:overworld 0 0":uuid_string(DUCKY)}});
+    smp_store::save_json(&dir.join("claims.json"), &chunks).unwrap();
+    let mut smp = fixture();
+    smp.claims = Claims::open(&dir, Default::default());
+    let mut host = MenuHost::new(&smp);
+    let _restore = RestoreState {
+        previous: STATE.lock().unwrap_or_else(|e| e.into_inner()).replace(smp),
+        busy: BUSY.load(Ordering::Acquire),
+    };
+    let mut frame_kept = |pos| {
+        let mut kept = false;
+        crate::claims_glue::hanging_break(&mut Game::new(&mut host), None, pos, &mut kept);
+        kept
+    };
+    // Held as a region ticking the SMP holds it.
+    let busy = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(!world_allows(OW, [20, 64, 4], &[[4, 64, 4]], None));
+    crate::claims_glue::blast(OW, [4.5, 64.0, 8.5]);
+    // The server's tick goes on, and another region has a blast of its own.
+    TICKS.fetch_add(1, Ordering::Relaxed);
+    std::thread::spawn(|| crate::claims_glue::blast(OW, [-3.0, 64.0, 4.0]))
+        .join()
+        .unwrap();
+    assert!(frame_kept([4, 65, 4]));
+    assert!(!frame_kept([20, 65, 8]), "free land");
+    drop(busy);
+    // A change is seen from the moment its holder lets go.
+    with_smp(|s| s.claims = Claims::open(&dir.join("none"), Default::default()));
+    assert!(world_allows(OW, [20, 64, 4], &[[4, 64, 4]], None));
+    assert!(!frame_kept([4, 65, 4]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn only_a_left_click_lists_the_sell_offers() {
+    use mod_api::__private::{ModPhase, PhaseOwner};
+    mod_api::__private::initialize().unwrap();
+    let _phase = PhaseOwner::scope(ModPhase::World);
+    let _serial = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut smp = fixture();
+    smp.market.config.orders.enabled = true;
+    let mut host = MenuHost::new(&smp);
+    let _restore = RestoreState {
+        previous: STATE.lock().unwrap_or_else(|e| e.into_inner()).replace(smp),
+        busy: BUSY.load(Ordering::Acquire),
+    };
+    host.give(0, DIAMOND, 16);
+    host.run("sell");
+    let window = host.window;
+    // The first hotbar slot, under the box.
+    menu_clicked(&mut Game::new(&mut host), DUCKY, window, 81, 0, 0);
+    let listed = || {
+        with_smp(|s| {
+            let e = s.economy.as_ref().unwrap();
+            e.orders.entries(e.now).count()
+        })
+    };
+    let before = listed();
+    let slot = sell::LIST_OFFERS as i32;
+    for (button, mode) in [(1, 0), (0, 1)] {
+        menu_clicked(&mut Game::new(&mut host), DUCKY, window, slot, button, mode);
+        assert_eq!(listed(), before, "button {button}, mode {mode}");
+    }
+    menu_clicked(&mut Game::new(&mut host), DUCKY, window, slot, 0, 0);
+    assert_eq!(listed(), before + 1);
 }
 
 #[test]
@@ -3872,10 +4006,7 @@ fn instant_market_ux_consistency_and_custom_confirm_price_lock() {
         host.current().items[15].as_ref().unwrap().item().id(&host),
         "minecraft:gray_concrete"
     );
-    assert_eq!(
-        host.lore(15),
-        ["Less than 1c each", "Need at least 2 to sell"]
-    );
+    assert_eq!(host.lore(15), ["0.54c each", "Need at least 2 to sell"]);
     host.click(15);
     assert_eq!(host.window, one_window);
 
@@ -3895,10 +4026,7 @@ fn instant_market_ux_consistency_and_custom_confirm_price_lock() {
     assert!(host.current().title.starts_with("Sell Instantly"));
     // All 4 presets are visible on row 2 (10, 12, 14, 16) + Custom Quantity sign at 31.
     assert_eq!(host.name(10), "Sell 1");
-    assert_eq!(
-        host.lore(10),
-        ["Less than 1c each", "Need at least 2 to sell"]
-    );
+    assert_eq!(host.lore(10), ["0.54c each", "Need at least 2 to sell"]);
     assert_eq!(host.name(12), "Sell 16");
     assert_eq!(host.lore(12), ["Only 12 in inventory"]);
     assert_eq!(host.name(14), "Sell 64");
@@ -3918,8 +4046,7 @@ fn instant_market_ux_consistency_and_custom_confirm_price_lock() {
     assert!(
         host.chat
             .iter()
-            .any(|l| l.plain().contains("Less than 1c each")
-                && l.plain().contains("Need at least 2")),
+            .any(|l| l.plain().contains("0.54c each") && l.plain().contains("Need at least 2")),
         "{:?}",
         host.chat
     );
@@ -3934,20 +4061,15 @@ fn instant_market_ux_consistency_and_custom_confirm_price_lock() {
     assert!(host.name(13).starts_with("Sell 6 "));
     assert_eq!(host.name(31), "Change Quantity");
     assert_eq!(host.lore(31), ["Current · 6"]);
-    let single_12_quote = with_smp(|s| s.market.value("minecraft:clay_ball", 12, false).0);
+    // A clay ball pays 0.54c: six pay 3c, and all twelve together 6c.
     let before = balance();
     host.click(13);
     assert_eq!(host.inventory("minecraft:clay_ball"), 6);
-    let earned_half = balance() - before;
-    assert!(earned_half > 0);
+    assert_eq!(balance() - before, 3);
     // Selling the remaining 6 never earns more in total than selling 12 together.
     host.click(13);
     assert_eq!(host.inventory("minecraft:clay_ball"), 0);
-    let earned_total = balance() - before;
-    assert!(
-        earned_total <= single_12_quote,
-        "split sales {earned_total} vs single 12 quote {single_12_quote}"
-    );
+    assert_eq!(balance() - before, 6);
 
     // 5. Custom Buy Instantly opens price-locked Confirm and prints a clear chat error on price change.
     host.reset();
@@ -3978,7 +4100,7 @@ fn instant_market_ux_consistency_and_custom_confirm_price_lock() {
     );
     // Clicking Confirm again now executes cleanly at the refreshed quote.
     host.click(13);
-    assert!(balance() < before_buy);
+    assert_eq!(balance(), before_buy - 5 * 199);
 
     // 6. Buy Order · Quantity and Sell Offer · Quantity share the exact row-2 + row-4 layout.
     host.reset();
@@ -4001,6 +4123,167 @@ fn instant_market_ux_consistency_and_custom_confirm_price_lock() {
     assert_eq!(host.name(14), "256 items");
     assert_eq!(host.name(16), "All (20)");
     assert_eq!(host.name(31), "Custom Quantity");
+}
+
+#[test]
+fn clicking_an_inventory_item_in_market_opens_its_page_or_reports_in_chat() {
+    use mod_api::__private::{ModPhase, PhaseOwner};
+    mod_api::__private::initialize().unwrap();
+    let _phase = PhaseOwner::scope(ModPhase::World);
+    let _serial = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut smp = fixture();
+    smp.claims = Claims::open(&audit_path().with_extension("claims"), Default::default());
+    smp.places =
+        smp_places::Places::open(&audit_path().with_extension("places"), Default::default());
+    let mut host = MenuHost::new(&smp);
+    let _ = loaders::ITEM.set(
+        host.item_key(&Identifier::parse("minecraft:lodestone").unwrap())
+            .unwrap(),
+    );
+    let _restore = RestoreState {
+        previous: STATE.lock().unwrap_or_else(|e| e.into_inner()).replace(smp),
+        busy: BUSY.load(Ordering::Acquire),
+    };
+
+    host.inner.players.get_mut(DUCKY).unwrap().slots.clear();
+    host.give(0, DIAMOND, 5);
+    host.give(1, "minecraft:lodestone", 1);
+    with_smp(|s| {
+        let places = s.places.as_mut().unwrap();
+        for i in 0..36_000 {
+            places.played(DUCKY, i * 1000, i == 35_999);
+        }
+        places.played(DUCKY, 36_000_000, false);
+    });
+    host.command("chunkloader");
+    host.click(13);
+    let loader_inv_slot = host
+        .inner
+        .players
+        .get(DUCKY)
+        .unwrap()
+        .slots
+        .iter()
+        .find_map(|(&idx, stack)| loaders::marked(stack).then_some(idx as usize))
+        .expect("chunk loader should be delivered to inventory");
+    assert!(
+        loader_inv_slot < 9,
+        "expected hotbar slot, got {loader_inv_slot}"
+    );
+    host.chat.clear();
+
+    host.command("market");
+    let root_window = host.window;
+    let rows = usize::from(host.current().rows);
+    let hotbar_slot = |idx: usize| (rows * 9 + 27 + idx) as i32;
+
+    // Right-click, shift-click, and empty-slot clicks do nothing.
+    menu_clicked(
+        &mut Game::new(&mut host),
+        DUCKY,
+        root_window,
+        hotbar_slot(0),
+        1,
+        0,
+    );
+    menu_clicked(
+        &mut Game::new(&mut host),
+        DUCKY,
+        root_window,
+        hotbar_slot(0),
+        0,
+        1,
+    );
+    menu_clicked(
+        &mut Game::new(&mut host),
+        DUCKY,
+        root_window,
+        hotbar_slot(5),
+        0,
+        0,
+    );
+    assert_eq!(host.window, root_window);
+    assert!(host.chat.is_empty());
+
+    // Clicking an untraded item reports in chat without closing the Market window.
+    menu_clicked(
+        &mut Game::new(&mut host),
+        DUCKY,
+        root_window,
+        hotbar_slot(1),
+        0,
+        0,
+    );
+    assert_eq!(host.window, root_window);
+    assert!(host.chest.is_some());
+    assert!(
+        host.chat
+            .last()
+            .is_some_and(|line| line.plain().contains("The Market doesn't trade Lodestone.")),
+        "{:?}",
+        host.chat
+    );
+    host.chat.clear();
+
+    // Clicking a traded item jumps to its Market page, preserves the stack, and Back returns.
+    menu_clicked(
+        &mut Game::new(&mut host),
+        DUCKY,
+        root_window,
+        hotbar_slot(0),
+        0,
+        0,
+    );
+    assert!(
+        host.current().title.starts_with("Market · Diamond"),
+        "{}",
+        host.current().title
+    );
+    assert_eq!(host.inventory(DIAMOND), 5);
+    let item_window = host.window;
+    // Clicking the same item again while already on its page is a no-op.
+    let item_hotbar_0 = (usize::from(host.current().rows) * 9 + 27) as i32;
+    menu_clicked(
+        &mut Game::new(&mut host),
+        DUCKY,
+        item_window,
+        item_hotbar_0,
+        0,
+        0,
+    );
+    assert_eq!(host.window, item_window);
+
+    // Back returns to the Market list.
+    host.click(36);
+    assert!(
+        host.current().title.starts_with("Market"),
+        "{}",
+        host.current().title
+    );
+    assert!(!host.current().title.starts_with("Market · Diamond"));
+
+    // Clicking a marked Chunk Loader opens the Chunk Loader offer page and Back returns.
+    let list_window = host.window;
+    let loader_slot = (usize::from(host.current().rows) * 9 + 27 + loader_inv_slot) as i32;
+    menu_clicked(
+        &mut Game::new(&mut host),
+        DUCKY,
+        list_window,
+        loader_slot,
+        0,
+        0,
+    );
+    assert!(
+        host.current().title.starts_with("Chunk Loader"),
+        "{}",
+        host.current().title
+    );
+    host.click(18);
+    assert!(
+        host.current().title.starts_with("Market"),
+        "{}",
+        host.current().title
+    );
 }
 
 #[test]
@@ -4054,7 +4337,9 @@ fn a_rejected_sign_update_is_not_activity() {
 fn a_loader_placed_but_not_registered_comes_back_when_mined() {
     let _serial = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut smp = fixture();
-    let _sites = loaders::SITE_RESETS
+    // The default state has no saved price to restore.
+    smp.loaders = loaders::Loaders::open(Default::default(), None);
+    let sites = loaders::SITE_RESETS
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     // Whatever refuses it here passed the check made before the placement.
@@ -4063,4 +4348,11 @@ fn a_loader_placed_but_not_registered_comes_back_when_mined() {
     assert!(!loaders::returns_device(dimension, pos));
     assert!(loaders::register(&mut smp, Some(DUCKY), dimension.into(), pos).is_err());
     assert!(loaders::returns_device(dimension, pos));
+    // A restart must not turn the block into an ordinary lodestone.
+    let e = smp.economy.as_mut().unwrap();
+    smp.loaders.save(e);
+    // Opening takes the lock too.
+    drop(sites);
+    let restarted = loaders::Loaders::open(Default::default(), Some(e));
+    assert!(restarted.remembers(dimension, pos));
 }

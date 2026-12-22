@@ -119,6 +119,22 @@ struct Data {
     /// and hadn't let go of when the server stopped: let go once at the next
     /// start. `/rtp` holds its chunks with tickets now, never saved.
     forced: BTreeSet<(i32, i32)>,
+    /// Lines a player still has to be told, by player UUID.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    notices: BTreeMap<String, Vec<String>>,
+}
+
+impl Place {
+    /// Where a teleport here lands: `tp` is given three decimals.
+    pub fn landing(&self) -> Place {
+        let round = |v: f64| format!("{v:.3}").parse().unwrap_or(v);
+        Place {
+            dimension: self.dimension.clone(),
+            x: round(self.x),
+            y: round(self.y),
+            z: round(self.z),
+        }
+    }
 }
 
 /// The world border, `[min_x, min_z, max_x, max_z]`.
@@ -591,16 +607,40 @@ impl Places {
         (wait > 0).then(|| (wait + 999) / 1000)
     }
 
-    pub fn retain_homes(&mut self, allowed: impl Fn(u128, &Place) -> bool) {
+    /// Drops the homes `allowed` refuses; returns each one's owner and name.
+    pub fn retain_homes(&mut self, allowed: impl Fn(u128, &Place) -> bool) -> Vec<(u128, String)> {
+        let mut removed = Vec::new();
         self.data.homes.retain(|key, homes| {
             let Some(who) = smp_store::parse_uuid(key) else {
                 return true;
             };
-            let before = homes.len();
-            homes.retain(|_, at| allowed(who, at));
-            self.changed |= homes.len() != before;
+            homes.retain(|name, at| {
+                let keep = allowed(who, at);
+                if !keep {
+                    removed.push((who, name.clone()));
+                }
+                keep
+            });
             !homes.is_empty()
         });
+        self.changed |= !removed.is_empty();
+        removed
+    }
+
+    /// Keeps `line` for `uuid` until they are on to read it.
+    pub fn notify(&mut self, uuid: u128, line: String) {
+        let key = smp_store::uuid_string(uuid);
+        self.data.notices.entry(key).or_default().push(line);
+        self.changed = true;
+    }
+
+    pub fn take_notices(&mut self, uuid: u128) -> Vec<String> {
+        if self.data.notices.is_empty() {
+            return Vec::new();
+        }
+        let lines = self.data.notices.remove(&smp_store::uuid_string(uuid));
+        self.changed |= lines.is_some();
+        lines.unwrap_or_default()
     }
 
     pub fn team_home(

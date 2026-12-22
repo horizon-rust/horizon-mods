@@ -303,6 +303,7 @@ with an empty hand and click the gold ingot to pay for two hours and start the l
 Each further click adds up to two hours. The last click only buys the space left.
 Use `/chunkloader` to pause, resume or withdraw the deposit. The landowner can also pause or withdraw.
 Withdrawing, breaking the loader, removing trust or changing owners refunds unused coins to the payer.
+After a price change, coins that no longer buy a whole second also go back to the payer.
 Mining with a pickaxe drops the reusable Chunk Loader.
 
 In `config.json`, `chunk_loaders.enabled` enables loaders alongside claims and the economy.
@@ -340,6 +341,7 @@ in the lists never opens land to visitors.
   in all your claims, including homes saved before you claimed the land. Losing the last source of trust removes them
   too. Team homes follow the player who set them. Each traveller also needs access. These permanent destinations
   require ownership or trust even for staff with a temporary claim override.
+  A player whose home is removed is told which one and why, at their next login if they are offline.
 - *The world may come in* (off by default: kept out): fluids flowing in from outside (and dispensed water or lava),
   fire spreading in, lava lighting it and dispensed fire, explosions breaking the claim's blocks (its animals and
   frames stay spared), projectiles from outside hitting its blocks (a shot at an animal, frame or vehicle follows that
@@ -361,9 +363,10 @@ is claimed, in every dimension (48 frees chunks −3 to 3, as x 48 is chunk 3's 
 `claims.no_new_claims_radius` (0, none) refuses new claims touching that many blocks of 0 0 in
 `claims.no_new_claims_dimensions` (default `["minecraft:overworld"]`) without dropping existing claims at start;
 `/unclaim` on your own chunk inside that ring asks you to run `/unclaim` again within 15 seconds to confirm. The world stays out too: no water or lava flows, no fire spreads or burns, and no piston pushes into
-a claim from land that isn't its owner's (or a player's they trust), and explosions break no claimed block, whoever
-lit them (a TNT cannon, a creeper, a crystal, a bed, a wither skull), nor the claim's animals, paintings and item
-frames, and farmland in a claim is never trampled to dirt, whoever falls on it. Buckets are guarded where they fill or empty; nothing is placed against a claim's border from outside (a
+a claim from land that isn't its owner's (or a player's they trust). By default, only TNT attributed to the claim owner can
+break blocks in a claim. This check applies to each block across borders. Unattributed TNT, including redstone
+ignition, and other explosions spare claimed blocks unless the owner enables Explosions. All blasts spare protected animals, paintings and item
+frames. Farmland in a claim is never trampled to dirt, whoever falls on it. Buckets are guarded where they fill or empty; nothing is placed against a claim's border from outside (a
 block, fire, a spawn egg, an armour stand, a boat, a lily pad); a dispenser does nothing to the block in front of it in another's
 claim; lava outside a claim lights none of its blocks (lava 4 or more blocks inside still lights its owner's). A
 projectile of someone not trusted (an arrow, a trident, a snowball, a pearl, a potion, a fire charge) does nothing in
@@ -533,8 +536,9 @@ folder is untouched until the mod first runs on it; it changes no block and no p
 | `claims.json` | each claimed chunk (`<dimension> <chunk x> <chunk z>`) with its owner, whom each owner trusts, and `settings`: for each owner (UUID) the toggles of `/claim settings` that differ from their default (`{"<uuid>": {"doors": true}}`); a file without `settings` reads as every default, which is how claims behaved before |
 | `audit.log` | one JSON line per change, written before the change: `time` (ms), `kind` (`open`, `pay`, `grant`, `ah_listing_fee`...), `amount`, `from`/`to` with their balance before, `by` for an operator, `to_pool`/`from_pool` with `pool_before` and `reason` for a pool's movement, `flow` (`minted` or `burned`) for money the server made or destroyed (a market sale or purchase, the daily reward, `/eco give` and `take`); a trade's line (`trade`: both players, their items and money) comes before its swap, `trade_failed` after one that didn't go through |
 
-`economy.json` is written whole to a temporary file, flushed and renamed over the old one, at most once a server tick
-and when the world closes: a crash leaves the old file or the new one. If it can't be read, the economy stays off (the
+`economy.json` is written whole, as compact JSON on one line (`jq . economy.json` indents it), to a temporary file,
+flushed and renamed over the old one, at most once a server tick and when the world closes: a crash leaves the old file
+or the new one. If it can't be read, the economy stays off (the
 commands say so) rather than start from nothing.
 
 ## Permissions
@@ -672,3 +676,22 @@ server is the owners' decision.
 ### 0.39.2
 
 - New `/guide`: a chest menu that explains every part of the SMP, topic by topic, with each command and what it does. No mod API change.
+
+### 0.39.3
+
+- Set `market.recipe_sell` to `true` to link NPC payouts for crafted items to their ingredients.
+  Reversible storage conversions retain full value. Other recipes use `market.recipe_salvage_percent`
+  (default 85, range 1–100). The feature defaults to off.
+  A container the recipe hands back (milk bucket, honey bottle) comes off the value, and a crafted
+  item never pays more than its own sell price at the base price.
+
+### 0.39.4
+
+- `market.recipe_sell` from 0.39.3 is switched off: recipe-linked selling could create coins (rounding,
+  and recipes that share ingredients). A config that sets it gets an error at start and the market runs
+  as without it.
+
+### 0.40.0
+
+- The `market.orders.min_order_coins` setting is gone: orders from 1 coin are taken. A config that
+  still has it gets one warning at start.

@@ -1,5 +1,5 @@
 id = "let_me_despawn"
-kind = "mod"
+kind = "native-mod"
 name = "Let Me Despawn"
 summary = "Let mobs that picked up or equipped items despawn naturally again."
 description = """

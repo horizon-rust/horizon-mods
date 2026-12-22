@@ -1,4 +1,5 @@
 id = "progress"
+kind = "native-mod"
 name = "Progress"
 summary = "One install for the Progress server: brings its 8 client mods (login check, keys and perk screens, stack sizes, building, schematics, Create, map)."
 description = """

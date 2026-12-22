@@ -170,6 +170,8 @@ pub struct Economy {
     /// Players currently connected, refreshed once a second so order fills can
     /// send live alerts to online owners and persist a join summary for offline ones.
     pub online: std::collections::HashSet<u128>,
+    /// When each player was last told about fills.
+    pub(crate) fills_told: std::collections::HashMap<u128, i64>,
 }
 
 impl Economy {
@@ -187,6 +189,7 @@ impl Economy {
             revision: 0,
             now: 0,
             online: Default::default(),
+            fills_told: Default::default(),
         }
     }
 
@@ -208,6 +211,7 @@ impl Economy {
             revision: 0,
             now: 0,
             online: Default::default(),
+            fills_told: Default::default(),
         };
         economy.retire()?;
         // Games the last run left undecided: their stakes go back.

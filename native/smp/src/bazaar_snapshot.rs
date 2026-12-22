@@ -1935,6 +1935,40 @@ fn a_home_goes_only_once_the_change_that_bans_it_is_saved() {
 }
 
 #[test]
+fn only_a_left_click_lists_the_sell_offers() {
+    use mod_api::__private::{ModPhase, PhaseOwner};
+    mod_api::__private::initialize().unwrap();
+    let _phase = PhaseOwner::scope(ModPhase::World);
+    let _serial = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut smp = fixture();
+    smp.market.config.orders.enabled = true;
+    let mut host = MenuHost::new(&smp);
+    let _restore = RestoreState {
+        previous: STATE.lock().unwrap_or_else(|e| e.into_inner()).replace(smp),
+        busy: BUSY.load(Ordering::Acquire),
+    };
+    host.give(0, DIAMOND, 16);
+    host.run("sell");
+    let window = host.window;
+    // The first hotbar slot, under the box.
+    menu_clicked(&mut Game::new(&mut host), DUCKY, window, 81, 0, 0);
+    let listed = || {
+        with_smp(|s| {
+            let e = s.economy.as_ref().unwrap();
+            e.orders.entries(e.now).count()
+        })
+    };
+    let before = listed();
+    let slot = sell::LIST_OFFERS as i32;
+    for (button, mode) in [(1, 0), (0, 1)] {
+        menu_clicked(&mut Game::new(&mut host), DUCKY, window, slot, button, mode);
+        assert_eq!(listed(), before, "button {button}, mode {mode}");
+    }
+    menu_clicked(&mut Game::new(&mut host), DUCKY, window, slot, 0, 0);
+    assert_eq!(listed(), before + 1);
+}
+
+#[test]
 fn a_saved_high_demand_sort_stays_readable_by_older_builds() {
     let dir = audit_path().with_extension("demand-prefs");
     std::fs::create_dir_all(&dir).unwrap();

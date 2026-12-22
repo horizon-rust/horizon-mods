@@ -510,20 +510,12 @@ impl Settlement {
         *self.refunds.entry(owner.to_owned()).or_default() += delta;
     }
 
-    fn fill(
-        &mut self,
-        orders: &mut Orders,
-        who: &str,
-        quote: &Quote,
-        buy: bool,
-        economy: &Economy,
-    ) -> Vec<Out> {
-        let mut out = vec![];
+    fn fill(&mut self, orders: &mut Orders, who: &str, quote: &Quote, buy: bool) {
         for fill in &quote.players {
             let n = fill.qty;
             let gross = fill.price * i64::from(n);
             let net = gross - fill.tax;
-            let (owner, message) = if buy {
+            let owner = if buy {
                 let ask = orders.asks.get_mut(&fill.id).expect("quoted offer");
                 ask.remaining_qty -= n;
                 let owner = ask.owner.clone();
@@ -531,14 +523,7 @@ impl Settlement {
                 if ask.remaining_qty == 0 {
                     orders.asks.remove(&fill.id);
                 }
-                (
-                    owner,
-                    format!(
-                        "Sold {n} {} for {}.",
-                        item_name(&quote.item),
-                        economy.money(net)
-                    ),
-                )
+                owner
             } else {
                 let bid = orders.bids.get_mut(&fill.id).expect("quoted bid");
                 bid.order.remaining_qty -= n;
@@ -555,39 +540,13 @@ impl Settlement {
                     orders.bids.remove(&fill.id);
                 }
                 orders.deliver(&owner, &quote.item, n);
-                (
-                    owner,
-                    format!(
-                        "{n} {} delivered. Use /order claim.",
-                        item_name(&quote.item)
-                    ),
-                )
+                owner
             };
-            let owner_uuid = parse_uuid(&owner).expect("validated owner");
             self.tax += fill.tax;
             self.events.push(serde_json::json!({"kind":"order_fill","id":fill.id,"item":quote.item,"qty":n,"amount":gross,
                 "from":if buy {who} else {&owner},"to":if buy {&owner} else {who},"tax":fill.tax}));
-            if economy.online.contains(&owner_uuid) {
-                let spans = if buy {
-                    vec![
-                        smp_style::Span::new("Sell Offer filled · ", smp_style::GREEN),
-                        smp_style::trade_item(n, &quote.item),
-                        smp_style::Span::new(" for ", smp_style::GRAY),
-                        smp_style::Span::new(economy.money(net), smp_style::GOLD),
-                    ]
-                } else {
-                    vec![
-                        smp_style::Span::new("Buy Order filled · ", smp_style::GREEN),
-                        smp_style::trade_item(n, &quote.item),
-                        smp_style::Span::new(" ready ", smp_style::GRAY),
-                        smp_style::button("Claim", "/order claim", "Collect purchases"),
-                    ]
-                };
-                out.push(Out::TellRich(owner_uuid, spans));
-            } else {
-                orders.record_offline(&owner, buy, n, net);
-                out.push(Out::Tell(owner_uuid, message));
-            }
+            // Told at the owner's next tick, many fills in one line.
+            orders.record_offline(&owner, buy, n, net);
         }
         let sign = if buy { -1 } else { 1 };
         if quote.npc_qty > 0 {
@@ -597,23 +556,36 @@ impl Settlement {
         }
         self.npc += sign * quote.npc_coins;
         self.credit(who, sign * quote.total);
-        out
     }
 }
 
+/// The least time between two lines about one player's fills.
+const FILL_LINE_MS: i64 = 5_000;
+
 impl Economy {
-    /// Syncs connected players and emits join summaries for any returning player
-    /// whose Buy Orders or Sell Offers filled while they were offline.
+    /// Syncs connected players and tells them what filled: one line at most
+    /// every few seconds, or one summary of what filled while they were away.
     pub fn tick_orders(&mut self, online: &[u128]) -> Vec<Out> {
+        let was = std::mem::take(&mut self.online);
         self.online = online.iter().copied().collect();
         let mut out = Vec::new();
         for &who in online {
+            let here = was.contains(&who);
+            let last = self.fills_told.get(&who);
+            if here && last.is_some_and(|&at| (0..FILL_LINE_MS).contains(&(self.now - at))) {
+                continue;
+            }
             let Some(summary) = self.orders.take_offline(who) else {
                 continue;
             };
+            self.fills_told.insert(who, self.now);
             self.orders_changed();
             let mut spans = vec![smp_style::Span::new(
-                "While you were away · ",
+                if here {
+                    "Orders filled · "
+                } else {
+                    "While you were away · "
+                },
                 smp_style::GREEN,
             )];
             if summary.sales > 0 {
@@ -1263,7 +1235,8 @@ impl Market {
         let owner = uuid_string(me.uuid);
         let mut changes = Settlement::default();
         let mut next = e.orders.clone();
-        let mut out = changes.fill(&mut next, &owner, &q, true, e);
+        changes.fill(&mut next, &owner, &q, true);
+        let mut out = Vec::new();
         if let Err(err) = e.settle_orders(next, changes) {
             return vec![Out::Error(err)];
         }
@@ -1400,7 +1373,7 @@ impl Market {
                 if n != q.qty {
                     return Err("Inventory changed. Nothing sold.".to_string());
                 }
-                out.extend(changes.fill(&mut next, &uuid_string(me.uuid), q, false, e));
+                changes.fill(&mut next, &uuid_string(me.uuid), q, false);
             }
             e.settle_orders(next, changes)
         })();
@@ -1529,7 +1502,20 @@ impl Market {
                 } else {
                     (maker.unit_price, price)
                 };
-                net_unit_price(bid_price, config.tax_percent) > ask_price
+                // Another player's order counts at the price it trades at,
+                // which the NPC curve may hold away from its limit. Your own
+                // counts at its limit: that cross would cost you once prices move.
+                let (bid_price, ask_price) = if maker.owner == owner {
+                    (bid_price, ask_price)
+                } else {
+                    (
+                        self.maker_price(&self.book, item, true, bid_price),
+                        self.maker_price(&self.book, item, false, ask_price),
+                    )
+                };
+                bid_price > 0
+                    && ask_price > 0
+                    && net_unit_price(bid_price, config.tax_percent) > ask_price
                     && filled.get(&maker.id) != Some(&maker.remaining_qty)
             }) {
                 return Err(
@@ -1618,7 +1604,8 @@ impl Market {
                 "amount":if buy {old.held_value()} else {0}
             }));
         }
-        let mut out = changes.fill(&mut next, &owner, &q, buy, e);
+        changes.fill(&mut next, &owner, &q, buy);
+        let mut out = Vec::new();
         if let Some(old) = original {
             let (line, color) = old.replacement_terms(e, &order, &q);
             out.push(Out::Styled(line, color));
@@ -2729,7 +2716,9 @@ mod tests {
         assert_eq!(e.balance(1), 98_000);
         let mut bag = Inventory::new(4);
         let result = m.sell(&mut e, &player(2), &mut bag, &[ITEM]);
-        assert!(result.iter().any(|o| matches!(o, Out::Tell(1, _))));
+        assert!(!result.iter().any(|o| matches!(o, Out::Tell(1, _))));
+        let told = e.tick_orders(&[1]);
+        assert!(told[0].plain().contains("Bought 4 items"), "{told:?}");
         assert_eq!(bag.count, 0);
         assert_eq!(e.orders.bids[&1].escrow_coins, 1200);
         assert_eq!(e.balance(2), 100_776);
@@ -2828,6 +2817,20 @@ mod tests {
         assert_eq!(e.orders.waiting(2), 5);
         assert!(e.orders.bids.is_empty() && e.orders.asks.is_empty());
         assert_eq!(m.book.factor(ITEM), 1.0);
+    }
+
+    #[test]
+    fn an_offer_priced_under_what_it_can_sell_at_blocks_no_bid() {
+        let (mut m, mut e, _) = setup("penny");
+        post(&mut m, &mut e, 1, false, 4, 180);
+        // The NPC curve holds this offer far above its 1c limit.
+        let mut data = serde_json::to_value(&e.orders).unwrap();
+        data["asks"]["1"]["unit_price"] = 1.into();
+        e.orders = Orders::load(Some(&data)).unwrap();
+        assert!(m.maker_price(&m.book, ITEM, false, 1) > 10);
+        post(&mut m, &mut e, 2, true, 1, 10);
+        assert_eq!(e.orders.bids.len(), 1);
+        assert_eq!(e.orders.asks[&1].remaining_qty, 4);
     }
 
     #[test]
@@ -3226,18 +3229,25 @@ mod tests {
         m.config.orders.tax_percent = 0;
         post(&mut m, &mut e, 1, false, 10, 220);
 
-        // Player 1 is online: receives live styled Out::TellRich, nothing persisted offline.
+        // Player 1 is online: one line for the fills, at most every 5 seconds.
         e.online.insert(1);
+        e.now = 10_000;
         let mut bag = Inventory::new(0);
-        let online_out = m.buy(&mut e, &player(2), &mut bag, &[ITEM, "4"]);
-        assert!(
-            online_out.iter().any(|o| matches!(
-                o,
-                Out::TellRich(1, spans) if spans.iter().any(|s| s.text.contains("Sell Offer filled"))
-            )),
-            "{online_out:?}"
+        let _ = m.buy(&mut e, &player(2), &mut bag, &[ITEM, "1"]);
+        let _ = m.buy(&mut e, &player(2), &mut bag, &[ITEM, "3"]);
+        let line = |out: Vec<Out>| out.iter().map(Out::plain).collect::<Vec<_>>();
+        assert_eq!(
+            line(e.tick_orders(&[1])),
+            ["Orders filled · Sold 4 items for 880 coins"]
         );
+        e.now += 4_999;
+        e.orders.record_offline(&uuid_string(1), true, 2, 100);
         assert!(e.tick_orders(&[1]).is_empty());
+        e.now += 1;
+        assert_eq!(
+            line(e.tick_orders(&[1])),
+            ["Orders filled · Sold 2 items for 100 coins"]
+        );
 
         // Player 1 goes offline; remaining 6 sell, and a Buy Order fills while offline.
         e.online.remove(&1);

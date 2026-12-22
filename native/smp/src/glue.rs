@@ -4169,6 +4169,10 @@ pub(crate) fn menu_clicked(
             }
             return;
         }
+        // Only the advertised left click lists offers.
+        if slot == sell::LIST_OFFERS as i32 && (mode, button) != (0, 0) {
+            return;
+        }
         if let Ok(e) = &mut smp.economy {
             e.now = crate::now_ms();
         }

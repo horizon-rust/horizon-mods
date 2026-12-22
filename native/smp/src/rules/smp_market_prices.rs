@@ -852,7 +852,8 @@ impl Book {
         let earlier_hours: u64 = if oldest_minute > since {
             t.hours
                 .iter()
-                .filter(|p| p.t >= since && p.t < oldest_minute)
+                // An hour the minutes reach into is counted by them.
+                .filter(|p| p.t >= since && p.t + HOUR_MS <= oldest_minute)
                 .map(|p| u64::from(p.volume.saturating_sub(p.sold)))
                 .sum()
         } else {
@@ -1501,6 +1502,27 @@ mod tests {
         b.trade(&c, D, &[], 1.0, dl, 64, false);
         assert!((b.factor(D) - 0.01).abs() < 1e-12, "{}", b.factor(D));
         assert_eq!(b.items[D].sold, 0);
+    }
+
+    #[test]
+    fn the_first_part_of_an_hour_counts_once_in_demand() {
+        let mut b = book();
+        let now = 48 * HOUR_MS;
+        let t = b.track(D);
+        // Recording began at 45:30: the hour and its minute hold the same sale.
+        t.minutes.push(Point {
+            t: 45 * HOUR_MS + 30 * MINUTE_MS,
+            price: 100.0,
+            volume: 7,
+            sold: 0,
+        });
+        t.hours.push(Point {
+            t: 45 * HOUR_MS,
+            price: 100.0,
+            volume: 7,
+            sold: 0,
+        });
+        assert_eq!(b.bought_24h(D, now), 7);
     }
 
     #[test]

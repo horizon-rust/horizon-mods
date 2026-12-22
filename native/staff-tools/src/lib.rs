@@ -723,13 +723,13 @@ impl Hooks for Mod {
         actions::anchor(host, uuid);
     }
 
-    /// A frozen player's commands, and social spy. Early, so no mod acts on a command a freeze
-    /// refuses; social spy therefore shows what was typed, even if a later mod refuses it.
-    #[listener(priority = 1000)]
     fn player_input(&self, host: &mut dyn ServerHost, event: &mut mod_api::PlayerInputEvent<'_>) {
         player_activity::record(host, event.player, ActivityEvent::Input(event.flags));
     }
 
+    /// A frozen player's commands, and social spy. Early, so no mod acts on a command a freeze
+    /// refuses; social spy therefore shows what was typed, even if a later mod refuses it.
+    #[listener(priority = 1000)]
     fn player_command(
         &self,
         host: &mut dyn ServerHost,

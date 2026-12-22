@@ -138,7 +138,8 @@ In staff mode you have night vision (full brightness, without particles or an ic
 protected in both modes. Building, attacks, item pickup and inventory moves
 stay disabled. Right-click a chest to inspect its contents silently. Doors, buttons and levers work in Interact.
 
-`/staffmode` again gives your inventory back. So does leaving the server. After a crash it comes back at your next
+`/staffmode` again gives your inventory back. If that would end your flight in mid-air, you're moved to a safe spot
+nearby first; with none in reach you keep flying until there is one. So does leaving the server. After a crash it comes back at your next
 join. If the server's own save of you turns out to be from before you entered, that save is kept as it is (it
 matches the world, which rolled back too) and the mod's copy is set aside as
 `staffmode/<uuid>.<time>.bak`. Items something else gave you while in staff mode stay yours.

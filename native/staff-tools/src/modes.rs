@@ -302,6 +302,12 @@ fn enter(host: &mut dyn ServerHost, actor: &Actor, uuid: u128) {
         if let Some(original) = original {
             s.before_kit.insert(uuid, original);
         }
+        // A landing still owed is now owed when this kit ends, not while it flies.
+        if !s.vanished(uuid)
+            && let Ok(vanish) = &mut s.vanish
+        {
+            vanish.finish_return(uuid);
+        }
     });
     if vanish {
         actions::set_vanish(host, actor, uuid, &actor.name, true);
@@ -334,12 +340,11 @@ pub fn leave(host: &mut dyn ServerHost, actor: &Actor, uuid: u128, appear: bool)
             let restored = appear
                 && saved.vanished
                 && actions::set_vanish(host, actor, uuid, &actor.name, false);
-            if !restored {
-                if let Some(original) = original {
-                    original.end_kit_flight(host, uuid);
-                } else {
-                    set_flight(host, uuid, false);
-                }
+            if !restored
+                && let Some(original) =
+                    original.or_else(|| crate::observer::Original::without_kit(host, uuid))
+            {
+                original.end_kit_flight(host, uuid);
             }
             actor.answer(host, "mode-off", &[]);
             let _ = record(actor, "staffmode-off", None, "");
@@ -395,8 +400,10 @@ pub fn restore(host: &mut dyn ServerHost, uuid: u128) {
             if let Some(player) = host.player(uuid) {
                 set_night_vision(host, player, false);
             }
-            if state::with(|s| s.vanished(uuid)) != Some(true) {
-                set_flight(host, uuid, false);
+            if let Some(original) = crate::observer::saved(uuid)
+                .or_else(|| crate::observer::Original::without_kit(host, uuid))
+            {
+                original.end_kit_flight(host, uuid);
             }
             tell(host, uuid, message("mode-restored", &[]));
             let _ = record(&actor, "staffmode-restore", None, "after a restart");
@@ -1362,6 +1369,53 @@ mod tests {
         assert_eq!(host.position[1], 64.0);
         assert_eq!(host.abilities, original);
         state::set(None);
+    }
+
+    #[test]
+    fn a_visible_staff_member_keeps_kit_flight_until_there_is_somewhere_to_land() {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let _serial = state::test_serial();
+        for revoked in [false, true] {
+            let dir = store::scratch("kit-landing");
+            let load = || {
+                state::set(Some(state::State::open(
+                    &dir,
+                    None,
+                    Default::default(),
+                    Default::default(),
+                )))
+            };
+            load();
+            let mut host = RestoreHost::new(42, true);
+            let original = host.abilities;
+            let actor = Actor::player(&host, 42);
+            toggle(&mut host, &actor);
+            actions::vanish_command(&mut host, &actor, false);
+            assert!(!host.hidden && host.abilities.may_fly);
+
+            host.abilities.flying = true;
+            host.position[1] = 62.0;
+            host.blocked = true;
+            if revoked {
+                host.operator = false;
+                actions::drop_lost_powers(&mut host, 42);
+            } else {
+                toggle(&mut host, &actor);
+            }
+            assert!(state::with(|s| !s.in_mode.contains(&42)).unwrap());
+            assert!(host.abilities.may_fly && host.abilities.flying);
+            assert_eq!(host.position[1], 62.0);
+
+            // The landing is still owed after a restart.
+            load();
+            actions::drop_lost_powers(&mut host, 42);
+            assert!(host.abilities.flying, "revoked: {revoked}");
+            host.blocked = false;
+            actions::drop_lost_powers(&mut host, 42);
+            assert_eq!(host.position, [0.5, 64.0, 0.5]);
+            assert_eq!(host.abilities, original);
+            state::set(None);
+        }
     }
 
     #[test]

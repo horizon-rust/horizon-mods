@@ -36,6 +36,21 @@ impl Original {
         player.set_abilities(host, abilities)
     }
 
+    /// What `uuid`'s own game mode gives, for when the flight from before the kit isn't known.
+    pub fn without_kit(host: &dyn ServerHost, uuid: u128) -> Option<Self> {
+        let current = Self::capture(host, uuid)?;
+        let may_fly = [GameMode::Creative, GameMode::Spectator]
+            .map(GameMode::id)
+            .contains(&current.mode);
+        Some(Self {
+            may_fly,
+            flying: may_fly && current.flying,
+            ..current
+        })
+    }
+
+    /// Takes the kit's flight back once the player can stand. With nowhere safe they keep
+    /// it, and `drop_lost_powers` tries again each second, also after a restart.
     pub fn end_kit_flight(self, host: &mut dyn ServerHost, uuid: u128) {
         let Some(player) = host.player(uuid) else {
             return;
@@ -46,7 +61,17 @@ impl Original {
         if state::with(|s| s.vanished(uuid)) == Some(true) {
             return;
         }
-        self.restore_flight(host, player);
+        let landed = restore_mode(host, player, self).is_ok();
+        state::with(|s| {
+            let Ok(vanish) = &mut s.vanish else {
+                return;
+            };
+            if landed {
+                vanish.finish_return(uuid);
+            } else if let Err(error) = vanish.remember_mode(uuid, self) {
+                eprintln!("[staff-tools] saving return flight: {error}");
+            }
+        });
     }
 
     #[cfg(test)]

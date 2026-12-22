@@ -117,6 +117,7 @@ fn fixture() -> Smp {
         order_menus: Default::default(),
         quotes: Default::default(),
         market_web: 0,
+        best_offers: None,
         web: Default::default(),
         trades: Default::default(),
         games: Games::new(Default::default()),
@@ -901,6 +902,7 @@ fn afk_kicks_only_the_sampled_session_and_allows_staff_to_rejoin() {
         name: "Alex".into(),
         pose: [0.0; 5],
         interacted: false,
+        used: false,
     };
     pr.tick(std::slice::from_ref(&player), "d", now - 3_000_000, &[]);
     pr.tick(std::slice::from_ref(&player), "d", now - 1_200_000, &[]);
@@ -3608,7 +3610,9 @@ fn a_rejected_sign_update_is_not_activity() {
 fn a_loader_placed_but_not_registered_comes_back_when_mined() {
     let _serial = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut smp = fixture();
-    let _sites = loaders::SITE_RESETS
+    // The default state has no saved price to restore.
+    smp.loaders = loaders::Loaders::open(Default::default(), None);
+    let sites = loaders::SITE_RESETS
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     // Whatever refuses it here passed the check made before the placement.
@@ -3617,4 +3621,11 @@ fn a_loader_placed_but_not_registered_comes_back_when_mined() {
     assert!(!loaders::returns_device(dimension, pos));
     assert!(loaders::register(&mut smp, Some(DUCKY), dimension.into(), pos).is_err());
     assert!(loaders::returns_device(dimension, pos));
+    // A restart must not turn the block into an ordinary lodestone.
+    let e = smp.economy.as_mut().unwrap();
+    smp.loaders.save(e);
+    // Opening takes the lock too.
+    drop(sites);
+    let restarted = loaders::Loaders::open(Default::default(), Some(e));
+    assert!(restarted.remembers(dimension, pos));
 }

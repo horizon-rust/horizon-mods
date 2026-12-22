@@ -69,7 +69,6 @@ fn placement(smp: &Smp, who: u128, site: &Site) -> Result<Unit, String> {
         payer,
         land,
         seconds: 0,
-        credit_ninths: 0,
         running: false,
     })
 }
@@ -148,6 +147,13 @@ pub(super) fn placed(game: &mut Game<'_>, event: &mod_api::OnBlockPlacedByEvent<
         smp.loaders.data.detach(id);
         smp.loaders.dirty = true;
     }
+    if smp.loaders.data.spare.remove(&site) {
+        SITES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&site);
+        smp.loaders.dirty = true;
+    }
     if !marked(event.stack) {
         return;
     }
@@ -174,18 +180,32 @@ pub(in crate::glue) fn register(
     let unit = who
         .ok_or_else(|| "Chunk Loaders are placed by players.".to_string())
         .and_then(|who| placement(smp, who, &site));
-    let data = &mut smp.loaders.data;
+    let loaders = &mut smp.loaders;
+    let data = &mut loaders.data;
     let id = data.last_id.checked_add(1);
     BROKEN
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&site);
-    SITES.lock().unwrap_or_else(|e| e.into_inner()).insert(site);
-    let unit = unit?;
-    let id = id.ok_or("Chunk Loader IDs exhausted.")?;
+    SITES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(site.clone());
+    let (unit, id) = match (unit, id) {
+        (Ok(unit), Some(id)) => (unit, id),
+        (unit, _) => {
+            if !loaders.unreadable {
+                data.spare.insert(site);
+                loaders.dirty = true;
+            }
+            unit?;
+            return Err("Chunk Loader IDs exhausted.".into());
+        }
+    };
+    data.spare.remove(&site);
     data.last_id = id;
     data.units.insert(id, unit);
-    smp.loaders.dirty = true;
+    loaders.dirty = true;
     Ok(())
 }
 

@@ -1,7 +1,8 @@
 // Popular is a projection of the append-only audit. The checkpoint is disposable:
 // an older world or a damaged checkpoint costs one streaming pass over the log.
 use super::super::smp_store::parse_uuid;
-use super::{DAY_MS, Economy, read_json, save_json, uuid_string};
+use super::super::smp_store::save_json;
+use super::{DAY_MS, Economy, read_json, uuid_string};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;

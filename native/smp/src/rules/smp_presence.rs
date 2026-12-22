@@ -117,10 +117,17 @@ pub struct Seen {
     pub pose: [f64; 5],
     /// Chat, a menu click or a world interaction since the last sample.
     pub interacted: bool,
+    /// A block, item or entity used since the last sample. Holding the button
+    /// repeats it, so it counts once until they move or look elsewhere.
+    pub used: bool,
 }
 
 struct Activity {
     last_active: i64,
+    /// Whether this session has had real input: until then it earns nothing.
+    input: bool,
+    /// Where they stood and looked at their last counted use.
+    used_at: Option<[f64; 5]>,
     /// Representative poses and their last visit (ms), oldest visit first.
     trail: VecDeque<([f64; 5], i64)>,
 }
@@ -249,6 +256,8 @@ impl Presence {
                     p.uuid,
                     Activity {
                         last_active: now,
+                        input: false,
+                        used_at: None,
                         trail: VecDeque::from([(p.pose, now)]),
                     },
                 );
@@ -276,8 +285,10 @@ impl Presence {
                 }
                 continue;
             };
-            if activity.moved(p.pose, now) || p.interacted {
+            let used = p.used && activity.used_at.replace(p.pose) != Some(p.pose);
+            if activity.moved(p.pose, now) || p.interacted || used {
                 activity.last_active = now;
+                activity.input = true;
                 if self.afk.remove(&p.uuid).is_some() {
                     out.extend(self.back(p.uuid, &p.name, &mut acts));
                 }
@@ -300,7 +311,8 @@ impl Presence {
                 if self.data.rewarded.get(&key).map(String::as_str) == Some(today) {
                     continue;
                 }
-                let active = now - self.on[&p.uuid].last_active < 60_000;
+                let activity = &self.on[&p.uuid];
+                let active = activity.input && now - activity.last_active < 60_000;
                 let day = self
                     .played_today
                     .entry(p.uuid)
@@ -319,6 +331,10 @@ impl Presence {
             }
         }
         (out, acts)
+    }
+
+    pub(crate) fn unstarted(&self, uuid: u128) -> bool {
+        self.on.get(&uuid).is_some_and(|a| !a.input)
     }
 
     pub(crate) fn is_afk(&self, uuid: u128) -> bool {
@@ -376,7 +392,13 @@ impl Presence {
         let idle = self.afk.get_mut(&uuid)?;
         let warn = self.config.afk_warning_minutes.saturating_mul(60_000);
         let elapsed = now.saturating_sub(idle.since);
-        let warning_due = !idle.warned && warn > 0 && elapsed >= warn;
+        // A kick set before the warning still gets one, a minute ahead.
+        let warn = if kick > 0 {
+            warn.min(kick.saturating_sub(60_000).max(1))
+        } else {
+            warn
+        };
+        let warning_due = !idle.warned && self.config.afk_warning_minutes > 0 && elapsed >= warn;
         if kick <= 0 || (elapsed < kick && !warning_due) {
             return None;
         }
@@ -386,11 +408,18 @@ impl Presence {
             idle.warned = false;
             return None;
         }
-        if elapsed >= kick {
+        if elapsed >= kick && !warning_due {
             return Some(AfkAction::Kick);
         }
         idle.warned = true;
-        let left = wait_time(kick - elapsed);
+        // Warned late (one long sample passed both): a minute to answer.
+        let left = if elapsed < kick {
+            kick - elapsed
+        } else {
+            idle.since = now - (kick - 60_000);
+            60_000
+        };
+        let left = wait_time(left);
         Some(AfkAction::Warn(format!(
             "You're AFK. Move or interact within {left} to stay connected."
         )))
@@ -521,6 +550,7 @@ mod tests {
             name: if uuid == A { "Alex" } else { "Steve" }.into(),
             pose: [x, 64.0, 0.0, 0.0, 0.0],
             interacted: false,
+            used: false,
         }
     }
 
@@ -541,6 +571,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         (Presence::open(&dir, Config::default(), known).unwrap(), dir)
+    }
+
+    #[test]
+    fn a_held_use_counts_once_and_a_session_starts_counting_at_its_first_input() {
+        let (mut p, _dir) = open(vec![A]);
+        p.config.afk_minutes = 1;
+        let using = |x| Seen {
+            used: true,
+            ..seen(A, x)
+        };
+        p.tick(&[seen(A, 0.0)], "2026-10-31", 0, &[]);
+        assert!(p.unstarted(A));
+        p.tick(&[using(0.0)], "2026-10-31", 1_000, &[]);
+        assert!(!p.unstarted(A));
+        // The same use, held for a minute without moving or looking.
+        for second in 2..=61 {
+            p.tick(&[using(0.0)], "2026-10-31", second * 1_000, &[]);
+        }
+        assert!(p.is_afk(A));
+        p.tick(&[using(9.0)], "2026-10-31", 62_000, &[]);
+        assert!(!p.is_afk(A));
+    }
+
+    #[test]
+    fn a_kick_set_before_the_warning_still_warns_first() {
+        for late in [false, true] {
+            let (mut p, _dir) = open(vec![A]);
+            p.config.afk_minutes = 1;
+            p.config.afk_first_kick_minutes = 10;
+            p.config.afk_warning_minutes = 15;
+            p.tick(&[seen(A, 0.0)], "2026-10-31", 0, &[]);
+            p.tick(&[seen(A, 0.0)], "2026-10-31", 60_000, &[]);
+            let at = if late { 20 * 60_000 } else { 9 * 60_000 };
+            assert!(matches!(
+                p.afk_action(A, at, || false),
+                Some(AfkAction::Warn(_))
+            ));
+            assert!(p.afk_action(A, at + 59_000, || false).is_none());
+            assert!(matches!(
+                p.afk_action(A, at + 60_000, || false),
+                Some(AfkAction::Kick)
+            ));
+        }
     }
 
     #[test]
@@ -618,9 +691,9 @@ mod tests {
                 _ => None,
             }));
         }
-        // Alex: rewarded on his 600th second of play. Steve's first minute
-        // counts, then nothing.
-        assert_eq!(rewarded, vec![(A, 599)]);
+        // Alex: rewarded after 600 seconds from the first step. Steve, without
+        // any input, earns nothing.
+        assert_eq!(rewarded, vec![(A, 600)]);
         // Leaving and coming back the same day: the count goes on.
         let (mut q, _) = open(vec![A]);
         for s in 0..300 {
@@ -841,6 +914,10 @@ mod tests {
         p.tick(&[seen(A, 0.0)], "d", reset - 1_200_000, &[]);
         p.tick(&[seen(A, 0.0)], "d", reset, &[]);
         p.disconnect_afk(A, reset, |_| panic!("reset restores 30 minutes"));
+        assert!(matches!(
+            p.afk_action(A, reset + 599_999, || false),
+            Some(AfkAction::Warn(_))
+        ));
         assert!(matches!(
             p.afk_action(A, reset + 600_000, || false),
             Some(AfkAction::Kick)

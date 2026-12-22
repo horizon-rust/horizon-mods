@@ -22,6 +22,7 @@ use crate::lastpos::LastPositions;
 use crate::log::{Entry, StaffLog};
 use crate::messages::Messages;
 use crate::reports::Reports;
+use crate::save::Saver;
 use crate::staffmode::Modes;
 use crate::vanish::Vanish;
 use crate::whispers::WhisperLog;
@@ -101,6 +102,7 @@ pub struct State {
     pub aim: crate::aim::Monitor,
     pub xray: XrayState,
     pub xray_dirty: bool,
+    pub xray_saver: Saver<XrayState>,
     pub xray_alerts: Vec<crate::xray::Alert>,
     pub online_names: HashMap<u128, String>,
     pub ticks: u64,
@@ -173,6 +175,7 @@ impl State {
                 XrayState::default()
             }),
             xray_dirty: false,
+            xray_saver: xray_saver(dir.join("xray.json")),
             xray_alerts: Vec::new(),
             online_names: HashMap::new(),
             ticks: 0,
@@ -191,14 +194,19 @@ impl State {
         self.vanish.as_ref().is_ok_and(|v| v.is(uuid))
     }
 
+    /// Trims the records and hands a copy to the writer: hooks call this under the state lock,
+    /// so nothing here may wait for the disk.
     pub fn save_xray(&mut self) {
-        let result = serde_json::to_vec(&self.xray)
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| store::write_atomic_private(&self.dir.join("xray.json"), &bytes));
-        self.xray_dirty = result.is_err();
-        if let Err(e) = result {
-            eprintln!("[staff-tools] xray.json: {e}");
-        }
+        let (threshold, now) = (self.config.xray.alert_threshold, store::now_ms());
+        let freeze = &self.freeze;
+        self.xray.trim(crate::xray::MAX_PLAYERS, |id, record| {
+            store::parse_uuid(id).is_some_and(|u| freeze.as_ref().is_ok_and(|f| f.is(u)))
+                || record.overworld.last_alert_ms > 0
+                || record.nether.last_alert_ms > 0
+                || !crate::command::review_reasons(record, threshold, now).is_empty()
+        });
+        self.xray_saver.save(self.xray.clone());
+        self.xray_dirty = false;
     }
 
     pub fn save_toggles(&self) {
@@ -206,6 +214,13 @@ impl State {
             eprintln!("[staff-tools] {e}");
         }
     }
+}
+
+fn xray_saver(path: PathBuf) -> Saver<XrayState> {
+    Saver::new(move |xray| {
+        let bytes = serde_json::to_vec(xray).map_err(std::io::Error::other)?;
+        store::write_atomic_private(&path, &bytes)
+    })
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);

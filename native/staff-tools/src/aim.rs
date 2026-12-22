@@ -354,6 +354,7 @@ fn observe_find(
     if record.name != *name {
         record.name.clone_from(name);
     }
+    record.seen = crate::store::now_ms();
     s.xray_dirty = true;
     let aim = if cfg.aim_enabled {
         record.aim.record(ore);

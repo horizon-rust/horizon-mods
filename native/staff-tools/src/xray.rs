@@ -14,6 +14,8 @@ pub mod pattern;
 
 const MAX_VEIN_BLOCKS: usize = 16;
 const MAX_TRACKED_COORDS: usize = 10_000;
+/// Player records kept. Records staff have a reason to look at are kept beyond it.
+pub const MAX_PLAYERS: usize = 2_000;
 
 const ORTHO_DIRS: [[i32; 3]; 6] = [
     [1, 0, 0],
@@ -303,6 +305,8 @@ impl DimScore {
 #[serde(default)]
 pub struct PlayerRecord {
     pub name: String,
+    /// When mining was last recorded, in Unix milliseconds. The oldest records go first.
+    pub seen: i64,
     pub overworld: DimScore,
     pub nether: DimScore,
     #[serde(skip_serializing_if = "crate::aim::Report::empty")]
@@ -468,6 +472,23 @@ impl XrayState {
         self.players.remove(&store::uuid_string(uuid)).is_some()
     }
 
+    /// Drops the least recently seen records over `max`, except those `keep` holds on to.
+    pub fn trim(&mut self, max: usize, keep: impl Fn(&str, &PlayerRecord) -> bool) {
+        let Some(excess) = self.players.len().checked_sub(max).filter(|&n| n > 0) else {
+            return;
+        };
+        let mut old: Vec<(i64, String)> = self
+            .players
+            .iter()
+            .filter(|(id, record)| !keep(id, record))
+            .map(|(id, record)| (record.seen, id.clone()))
+            .collect();
+        old.sort_unstable();
+        for (_, id) in old.into_iter().take(excess) {
+            self.players.remove(&id);
+        }
+    }
+
     pub fn mark_target_placed(&mut self, dim: Dimension, position: [i32; 3]) {
         self.placed_targets.insert((dim, position));
     }
@@ -500,6 +521,7 @@ impl XrayState {
         let (d_rock, d_vein) = dim.scores();
         let key = store::uuid_string(player);
         let rec = self.players.entry(key).or_default();
+        rec.seen = now_ms;
         let score = rec.dim_mut(dim);
         score.cusum = (score.cusum + d_rock).max(0.0);
         score.rock_broken = score.rock_broken.saturating_add(1);
@@ -619,6 +641,19 @@ mod tests {
             [base_x, -49, 0],
             [base_x, -49, 1],
         ]
+    }
+
+    #[test]
+    fn records_over_the_bound_drop_oldest_first_and_spare_the_kept() {
+        let mut s = XrayState::default();
+        for seen in 1..=5 {
+            let record = s.players.entry(seen.to_string()).or_default();
+            record.seen = seen;
+        }
+        s.trim(3, |id, _| id == "1");
+        let mut left: Vec<&str> = s.players.keys().map(String::as_str).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["1", "4", "5"]);
     }
 
     #[test]

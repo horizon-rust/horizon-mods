@@ -95,6 +95,7 @@ fn record(data: &mut XrayState, uuid: u128, name: &str, example: Example, vein: 
     if player.name != name {
         name.clone_into(&mut player.name);
     }
+    player.seen = example.time;
     let report = &mut player.decisions;
     let previous_peak = report.peak_bits();
     if fresh {

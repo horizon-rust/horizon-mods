@@ -383,7 +383,11 @@ fn evidence(label: &str, detail: String, review: bool) -> Text {
     line
 }
 
-fn review_reasons(rec: &crate::xray::PlayerRecord, threshold: f64, now: i64) -> Vec<&'static str> {
+pub(crate) fn review_reasons(
+    rec: &crate::xray::PlayerRecord,
+    threshold: f64,
+    now: i64,
+) -> Vec<&'static str> {
     let mut reasons = Vec::new();
     if rec.peak_cusum() > 0.0 && rec.peak_cusum() >= threshold {
         reasons.push("frequent buried finds");

@@ -30,6 +30,7 @@ mod modes;
 mod nbt_codec;
 mod perm;
 mod reports;
+mod save;
 mod staffmode;
 mod state;
 mod store;
@@ -299,6 +300,12 @@ impl Hooks for Mod {
             event.phase,
             mod_api::WorldPhase::WorldCloseFinal | mod_api::WorldPhase::WorldCloseFailed
         ) {
+            // Dropping the state waits for the writer.
+            state::with(|s| {
+                if s.xray_dirty {
+                    s.save_xray();
+                }
+            });
             state::set(None);
         }
     }
@@ -416,7 +423,7 @@ impl Hooks for Mod {
             if second {
                 s.second_epoch = s.second_epoch.wrapping_add(1);
             }
-            if s.ticks % 600 == 0 && s.xray_dirty {
+            if s.ticks % 600 == 0 && (s.xray_saver.take_failed() || s.xray_dirty) {
                 s.save_xray();
             }
             (

@@ -55,8 +55,11 @@ impl Hooks for Mod {
         let item = r.item_key("minecraft:lodestone");
         let _ = glue::loaders::ITEM.set(item);
         r.item_part(item, glue::loaders::LoaderItem);
-        let _ = glue::loaders::TICKETS
-            .set(r.register_ticket_controller(glue::loaders::CONTROLLER, false));
+        let _ = glue::loaders::TICKETS.set(r.register_ticket_controller_with_footprint(
+            glue::loaders::CONTROLLER,
+            false,
+            mod_api::TicketFootprint::Compact3x3,
+        ));
         let _ = host::TICKETS.set(r.register_ticket_controller("smp:rtp", false));
     }
 

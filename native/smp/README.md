@@ -303,6 +303,7 @@ with an empty hand and click the gold ingot to pay for two hours and start the l
 Each further click adds up to two hours. The last click only buys the space left.
 Use `/chunkloader` to pause, resume or withdraw the deposit. The landowner can also pause or withdraw.
 Withdrawing, breaking the loader, removing trust or changing owners refunds unused coins to the payer.
+After a price change, coins that no longer buy a whole second also go back to the payer.
 Mining with a pickaxe drops the reusable Chunk Loader.
 
 In `config.json`, `chunk_loaders.enabled` enables loaders alongside claims and the economy.

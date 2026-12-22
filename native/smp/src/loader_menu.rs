@@ -96,6 +96,7 @@ fn summary(
 ) -> (String, ItemStack) {
     let mut status = loaders.status(id, unit);
     // The setup click can precede the first region sample.
+    let players = std::cell::OnceCell::new();
     if status == "Starting"
         && let Some(level) = game.h.level(&unit.site.dimension)
         && unit.site.area().into_iter().all(|pos| {
@@ -103,7 +104,7 @@ fn summary(
                 .chunk_ref(&*game.h, pos)
                 .and_then(|c| c.tickets(&*game.h))
                 .is_some_and(|tickets| {
-                    independently_ticking(game, level, &unit.site, pos, &tickets)
+                    independently_ticking(game, level, &unit.site, pos, &tickets, &players)
                 })
         })
     {

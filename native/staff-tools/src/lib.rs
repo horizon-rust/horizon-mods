@@ -723,7 +723,7 @@ impl Hooks for Mod {
         };
         if in_mode {
             modes::restock(host, uuid);
-            modes::set_flight(host, uuid, true);
+            modes::set_powers(host, uuid, true);
         }
         if vanished {
             actions::apply_vanish(host, uuid, true);

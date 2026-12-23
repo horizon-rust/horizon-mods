@@ -45,9 +45,9 @@ categories = ["utility"]
 tags = ["port", "horizon"]
 
 [[versions]]
-version = "0.1.0"
-published = "2026-12-22"
+version = "0.1.1"
+published = "2026-12-23"
 game = "26.3"
 file = "let_me_despawn.hmod"
-sha256 = "2c3ada60a68dbc2c550ed8763f79731e7f3366b37d76ae016d3a04cbb7ddf650"
-changelog = "First release. The vanilla despawn check ported function for function from MobMixin: the 128-block (64 for water ambient) distance, the 600-tick no-action timer, the 1-in-800 roll and the 32-block near-player guard. Equipment is dropped before the mob is removed, and a name-tagged mob still never despawns."
+sha256 = "d51ab527b247610153365327c0c3458012840bbb3a51e230a0d3de12faa57cbd"
+changelog = "The despawn check now stays with monsters. Vanilla only discards a mob when Mob.removeWhenFarAway is true, and it is false for animals; taming a horse or a wolf sets the persistence flag, so 0.1.0 could remove a tamed horse that was idle with its owner more than 32 blocks away. The mod API has no call for that predicate, and only monsters pick up gear, so the check now continues only when entity.classification is MobCategory::Monster. Otherwise unchanged from 0.1.0: the 128-block distance, the 600-tick no-action timer, the 1-in-800 roll, the 32-block near-player guard, equipment dropped before removal, and a name-tagged mob still never despawns."

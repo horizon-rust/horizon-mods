@@ -23,9 +23,9 @@ categories = ["utility"]
 tags = ["client", "rendering", "spear"]
 
 [[versions]]
-version = "0.1.0"
+version = "0.1.1"
 published = "2026-12-23"
 game = "26.3"
-file = "nojab-0.1.0.hmod"
-sha256 = "a913a6d45061984419139196bd346c9ebc3ee5f84f2afcec25d5d00b77d7c640"
+file = "nojab-0.1.1.hmod"
+sha256 = "a75e26b759d01f7694d5752bc6c013b6c34b7ef95da9aa9adce254c5ddc9b4a1"
 changelog = "First release."

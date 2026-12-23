@@ -1,0 +1,31 @@
+id = "nojab"
+kind = "mod"
+name = "No Jab"
+summary = "Stops an item swapped in during a spear lunge from doing the spear's jab pose in first person."
+description = """
+Switch from a spear to another item in the middle of a lunge and vanilla keeps playing the spear's jab on the new item, because the first-person jab is chosen from the current swing and not from the item in hand. No Jab keeps the new item still for the rest of the lunge instead.
+
+- Client side and first person only. Nothing changes for other players or the server.
+- Spears keep their normal jab.
+- This is a deliberate difference from vanilla.
+
+Limits in this first version: it assumes the main hand is the right one, and it has not been watched in an actual lunge in game yet. A Fabric build for Minecraft 26.3, 26.4 and 26.4.1 is on the source page.
+
+Licence: Dough, see LICENSE in the source repository.
+"""
+authors = ["norithh"]
+owners = ["norithh"]
+owner_ids = [279371027]
+license = "LicenseRef-Dough"
+source = "https://github.com/norithh/nojab"
+icon = "icons/nojab.png"
+categories = ["utility"]
+tags = ["client", "rendering", "spear"]
+
+[[versions]]
+version = "0.1.0"
+published = "2026-12-23"
+game = "26.3"
+file = "nojab-0.1.0.hmod"
+sha256 = "a913a6d45061984419139196bd346c9ebc3ee5f84f2afcec25d5d00b77d7c640"
+changelog = "First release."

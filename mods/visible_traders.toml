@@ -8,7 +8,7 @@ Shows a villager's locked future trades (levels 2 to 5) directly inside the norm
 - **Tooltips & NBT:** preserves real item counts, discounts, tooltips, and components (including enchanted books).
 - **Gameplay change (MC 1.21-style rolls):** gives each villager its own deterministic seed (`horizon:attachments`) for levels 2-5 instead of sharing MC 26.3's global `random_sequence`. Breaking and replacing a novice villager's workstation (0 XP) rerolls future trades too, and leveling one villager does not shift another villager's preview.
 - **Level-up parity:** replaces session RNG during level-up so unlocked trades match the preview and cartographer maps retain real IDs and decorations.
-- **Multiplayer & server requirement:** syncs previews in singleplayer (`server-thread`) and dedicated servers via `visible_traders:merchant_previews`. Because it alters server-side trade generation, install it on both the server and clients.
+- **Multiplayer warning:** Check server rules first. Some features (previewing locked trades and changing villager trade generation) may be disallowed or trigger anticheats. Because this mod alters server-side trade generation, install it on both the server and clients.
 - **Native source mod:** pinned to Horizon Nightly `c666da0` (Minecraft 26.3) and Horizon Mixins `4b21053`. The launcher compiles it locally against the signed SDK after you accept the native-code prompt; it runs with your account's permissions.
 - **Credits:** MIT License. Original Rust implementation inspired by [Visible Traders](https://modrinth.com/mod/visible-traders) by Ramixin (MIT).
 """

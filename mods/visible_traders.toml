@@ -18,6 +18,7 @@ owner_ids = [195886285]
 license = "MIT"
 source = "https://github.com/pyshicDev/visible_traders"
 icon = "icons/visible_traders.png"
+screenshots = ["screenshots/visible_traders/1.png"]
 categories = ["utility", "game-mechanics"]
 tags = ["villagers", "trading", "trades", "preview"]
 

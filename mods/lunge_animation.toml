@@ -23,9 +23,9 @@ categories = ["utility"]
 tags = ["client", "rendering", "spear"]
 
 [[versions]]
-version = "0.1.2"
+version = "0.1.3"
 published = "2026-12-23"
 game = "26.3"
-file = "lunge_animation-0.1.2.hmod"
-sha256 = "8bd74fe9d5bae5647baf2250e927c774d02300352545fcfe8f09a99af38c8913"
+file = "lunge_animation-0.1.3.hmod"
+sha256 = "8ead5106c8df273c4d5c0896f54a75a8995db60b5495e18a92edf8bb20702c42"
 changelog = "First release."

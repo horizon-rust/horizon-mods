@@ -1,9 +1,9 @@
-id = "lunge_animation"
+id = "lunge_animation_fix"
 kind = "mod"
-name = "Lunge Animation"
+name = "Lunge Animation Fix"
 summary = "Stops an item swapped in during a spear lunge from doing the spear's jab pose in first person."
 description = """
-Switch from a spear to another item in the middle of a lunge and vanilla keeps playing the spear's jab on the new item, because the first-person jab is chosen from the current swing and not from the item in hand. Lunge Animation keeps the new item still for the rest of the lunge instead.
+Switch from a spear to another item in the middle of a lunge and vanilla keeps playing the spear's jab on the new item, because the first-person jab is chosen from the current swing and not from the item in hand. Lunge Animation Fix keeps the new item still for the rest of the lunge instead.
 
 - Client side and first person only. Nothing changes for other players or the server.
 - Spears keep their normal jab.
@@ -17,15 +17,15 @@ authors = ["norithh"]
 owners = ["norithh"]
 owner_ids = [279371027]
 license = "LicenseRef-Dough"
-source = "https://github.com/norithh/lunge-animation"
-icon = "icons/lunge_animation.png"
+source = "https://github.com/norithh/lunge-animation-fix"
+icon = "icons/lunge_animation_fix.png"
 categories = ["utility"]
 tags = ["client", "rendering", "spear"]
 
 [[versions]]
-version = "0.1.3"
+version = "0.1.4"
 published = "2026-12-23"
 game = "26.3"
-file = "lunge_animation-0.1.3.hmod"
-sha256 = "8ead5106c8df273c4d5c0896f54a75a8995db60b5495e18a92edf8bb20702c42"
+file = "lunge_animation_fix-0.1.4.hmod"
+sha256 = "82f102e44cf6e927668875d3649c41b2db40cab2e4c548cf4abd680e4a79fb01"
 changelog = "First release."

@@ -15,6 +15,8 @@ It runs on the server side only: single player, a LAN host or a dedicated server
 
 It works with tree, vein and harvest mods, tested with Panda's Falling Tree's, Vein Miner, Horizon Ultimine, Tree Feller, VeinSweep, Prismine, Right Click Harvest and Right-Click Crops. Items go to the inventory, not into a backpack.
 
+**Multiplayer:** it only works where the host has installed it, and does nothing on other servers. Some servers may disallow mods like this, so check the rules first.
+
 This is the Horizon version of my Java mod, [Simple AutoPickup](https://github.com/Lukarbonite/AutoPickup), with the same settings, commands and config files.
 """
 authors = ["Lukarbonite"]

@@ -9,7 +9,7 @@ The first time a player comes near the spawn, a snowy plaza is built around it, 
 
 **Before you add it to an existing world:** it builds over whatever stands within 64 blocks of the world spawn. Make a backup first, or use a new world.
 
-Only vanilla blocks are used, so the village stays if you remove the mod.
+Only vanilla blocks are used, so the village stays if you remove the mod. To remember that the village is built, the mod writes one small file in the world's folder (`christmas_village/placed`).
 
 Made with the help of AI coding tools.
 """

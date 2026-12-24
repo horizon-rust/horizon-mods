@@ -217,11 +217,11 @@ inventory before and after, so the money follows what really moved.
 on the right, each side's money, their confirm and cancel buttons, and whether the other has confirmed. A click on a
 stack in your inventory, below the menu, adds it to your offer; a click on it in your offer takes it back. The menu
 moves nothing: offered stacks stay in their owners' inventories, the menu shows copies, and a stack that changes
-(used, dropped, grown by a pickup) leaves the offer. Any change clears both confirmations. When both have confirmed,
-the server checks that each still holds exactly what they offer, has room for what they get and has the money, logs
-the trade, and swaps everything in one step, or nothing (and both must confirm again). Closing the menu,
-`/trade cancel`, leaving, dying or the other player leaving ends the trade with nothing moved. Survival and
-adventure players only.
+(used, dropped, grown by a pickup) leaves the offer. Any change clears both confirmations, and the other player can't
+confirm for a second. When both have confirmed, the server checks that each still holds exactly what they offer, has
+room for what they get and has the money, logs the trade, and swaps everything in one step, or nothing (and both must
+confirm again). Closing the menu, `/trade cancel`, leaving, dying or the other player leaving ends the trade with
+nothing moved. Survival and adventure players only.
 
 **Coinflips.** Off by default: the owner turns them on in `config.json` (`gambling`: `enabled`, `min_bet` 10,
 `max_bet` 1000, `cooldown_seconds` 30, `offer_seconds` 60). A stake is held from the offer, in

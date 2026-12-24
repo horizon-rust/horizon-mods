@@ -1631,7 +1631,7 @@ fn process_region_work(
             let mut guard = state(smp_dir.to_path_buf(), &*game.h);
             if let Some(smp) = guard.as_mut() {
                 for (uuid, name, stacks) in trade_snapshots {
-                    if smp.trades.refresh(uuid, &stacks) {
+                    if smp.trades.refresh(uuid, &stacks, crate::now_ms()) {
                         let other = smp
                             .trades
                             .trade_of(uuid)
@@ -4318,16 +4318,17 @@ pub(crate) fn menu_clicked(
     if t.sides[me].window != Some(window) {
         return;
     }
+    let now = crate::now_ms();
     let (out, acts) = match native_menu_inventory_slot(smp_trade::SIZE, slot) {
         Some(i) => match game
             .native_player_stacks(uuid)
             .and_then(|s| s.get(i).cloned().flatten())
         {
-            Some(stack) => smp.trades.click(uuid, None, Some((i, stack))),
+            Some(stack) => smp.trades.click(uuid, None, Some((i, stack)), now),
             None => (Vec::new(), Vec::new()),
         },
         None => match usize::try_from(slot).ok().filter(|&s| s < smp_trade::SIZE) {
-            Some(s) => smp.trades.click(uuid, Some(s), None),
+            Some(s) => smp.trades.click(uuid, Some(s), None, now),
             None => (Vec::new(), Vec::new()),
         },
     };
@@ -7531,7 +7532,7 @@ pub(crate) fn tick(game: &mut Game<'_>) {
         }
         if game.is_local_player(uuid)
             && let Some(stacks) = game.native_player_stacks(uuid)
-            && smp.trades.refresh(uuid, &stacks)
+            && smp.trades.refresh(uuid, &stacks, now)
         {
             let other = smp
                 .trades

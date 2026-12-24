@@ -19,7 +19,7 @@ owner_ids = [187015624]
 license = "MIT"
 source = "https://github.com/AoiShidaStr/horizon-mods-aoishida/tree/main/christmas_village"
 icon = "icons/christmas_village.png"
-categories = ["worldgen", "atmosphere"]
+categories = ["worldgen", "decoration"]
 tags = ["christmas", "village", "structures"]
 
 [[versions]]

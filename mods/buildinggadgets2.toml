@@ -31,6 +31,41 @@ categories = ["utility"]
 tags = ["port", "horizon"]
 
 [[versions]]
+version = "0.2.27"
+published = "2026-12-24"
+game = "26.3"
+file = "buildinggadgets2.hmod"
+sha256 = "93a3666f664ca7e6e0dd52be79af11c0778642f1917529cc48184857634332a3"
+changelog = """buildinggadgets2 0.2.27: the redprint world store now uses upstream's stack-UUID key — a redprint stack carries its UUID in template_data, a second save of the same stack under a new name (or another stack under an existing name) is refused with upstream's "This name is already in use..." message, /buildinggadgets2 redprint list names only registered redprints, and redprint give <name> <targets> hands the stored 3-cell redprint to the dispatcher-resolved target player. Loading a given redprint onto a Cut/Paste gadget reads "cut 3 cells", while a removed name loads nothing even from a stack still carrying the cells; the paste/cut write stays held blocked(no-cancellable-placement). Hosted green run 51474650777 (GitHub ubuntu-24.04): 144 tests, fmt/clippy EXIT:0 (0 warnings), package twice byte-identical 150,265 B sha256 93a3666f664ca7e6e0dd52be79af11c0778642f1917529cc48184857634332a3, CHECK/FITS EXIT:0, native build EXIT:0, default e2e PASS EXIT:0 (42 phases), inverted SELFTEST 42/42 phases rejected EXIT:1, 5 frames read-open/deleted, SHOT_GATE=PASS; red 51454948367."""
+
+[[versions]]
+version = "0.2.26"
+published = "2026-12-23"
+game = "26.3"
+file = "buildinggadgets2.hmod"
+sha256 = "e36db6bf1bbff0979915e48da78000e5bdc62fae226d75a0212ac8a3831eb5f1"
+changelog = """buildinggadgets2 0.2.26: anchored-list replay for Copy/Cut — runtime copy_plan/cut_plan return the saved anchor list when non-empty (BaseMode.collect), else 0.2.25 centring, with 2 tests; support `anchor save` collects the Copy/Cut plan at the looked-at block into ANCHOR_LIST (upstream PacketAnchor collects only for building/exchange; port command stand-in covers all five gadgets, recorded deviation); e2e copy_anchor_list phase (PHASES=42). Hosted green run 51438755305 (GitHub ubuntu-24.04): 142 tests, fmt/clippy EXIT:0 (0 warnings), package twice byte-identical 148,076 B sha256 e36db6bf1bbff0979915e48da78000e5bdc62fae226d75a0212ac8a3831eb5f1, CHECK/FITS EXIT:0, default e2e PASS EXIT:0, inverted SELFTEST EXIT:1 (120 assertions rejected), 5 frames read-open/deleted, SHOT_GATE=PASS; red 51435476468 (140 passed/2 failed).
+"""
+
+[[versions]]
+version = "0.2.25"
+published = "2026-12-23"
+game = "26.3"
+file = "buildinggadgets2.hmod"
+sha256 = "2c2556080bf923f31f6e1e44f955c6dfaf1657a34559d0ce100ef5edea978a15"
+changelog = """buildinggadgets2 0.2.25: copy_plan/cut_plan now take the anchor and collect around plan_base(anchor, click); use_on_copy/use_on_cut read the anchor component; anchor save accepts the Copy/Paste and Cut/Paste gadgets (position + side, empty list); e2e gained copy_anchor/cut_anchor phases (PHASES=41). Red run 51410337190 (2 new anchor tests failed, 138 passed/2 failed); hosted green run 51427553800 (GitHub ubuntu-24.04): fmt/clippy EXIT:0 (0 warnings), 140 passed/0 failed, package built twice byte-identical 147,614 B sha256 2c2556080bf923f31f6e1e44f955c6dfaf1657a34559d0ce100ef5edea978a15, CHECK/FITS EXIT:0, e2e PASS EXIT:0, inverted SELFTEST EXIT:1 (117 assertions), 5 frames read-open/deleted, SHOT_GATE=PASS.
+"""
+
+[[versions]]
+version = "0.2.24"
+published = "2026-12-23"
+game = "26.3"
+file = "buildinggadgets2.hmod"
+sha256 = "8f2a99876ae0f91c4dd50da9e4b4ebe216fa2462b99b7c6fc8554227de3defbc"
+changelog = """Anchor logic on the destruction and building gadgets at c666da0: the anchor component and plan_base rule now center plans; in game destruction plans 3 stones in the anchor's layer, moved click plans 2, anchor save + one extra stone makes the anchored click plan 4 (the anchor's layer, not the click's 2) and clear returns 2; building plans 4, moved rig 2, saved list 4 over the filled row, and 0 after clear; SELFTEST inverts every count across all 39 phases (114 assertions). c666da0 re-cut fixes (PlacementSource, ScreenSlot Option, ModContainer facing expectation removal). Red 51041956509; hosted green run 51397310175 (GitHub ubuntu-24.04): 138 tests, fmt/clippy EXIT:0 (0 warnings), package built twice byte-identical 147,312 B, CHECK/FITS EXIT:0, e2e PASS EXIT:0, inverted SELFTEST FAIL EXIT:1, 5 frames read-open/deleted, SHOT_GATE=PASS. Package sha256 8f2a99876ae0f91c4dd50da9e4b4ebe216fa2462b99b7c6fc8554227de3defbc.
+"""
+
+[[versions]]
 version = "0.2.23"
 published = "2026-12-22"
 game = "26.3"

@@ -33,6 +33,24 @@ categories = ["utility"]
 tags = ["port", "horizon"]
 
 [[versions]]
+version = "0.2.26"
+published = "2026-12-23"
+game = "26.3"
+file = "mekanismgenerators.hmod"
+sha256 = "7c5d1b69dbe7e0205a6331d73fb53bb3ad9c1c374c9ae92fe533e0bccf6a170d"
+changelog = """mekanismgenerators 0.2.26: Heat Generator's own outline/collision from upstream BlockShapes.HEAT_GENERATOR (16 boxes, rotated with facing) via shapes_from_block_entity + BlockEntityRef::set_shapes following advanced-solar pattern; SolarFacing renamed HorizontalFacing (shared), publish_shape/in_place_level moved to lib.rs shared by both generators. Hosted green run 51433787995 (GitHub ubuntu-24.04): 188 tests, fmt/clippy EXIT:0 (0 warnings), package twice byte-identical 277,370 B sha256 7c5d1b69dbe7e0205a6331d73fb53bb3ad9c1c374c9ae92fe533e0bccf6a170d, CHECK/FITS EXIT:0, default e2e PASS EXIT:0, inverted SELFTEST=shape EXIT:1, 6 frames read-open/deleted, SHOT_GATE=PASS (shape reads 33 engine boxes, union volume 3642.0000 vs cube 4096); red 51428823568 (12 errors).
+"""
+
+[[versions]]
+version = "0.2.25"
+published = "2026-12-23"
+game = "26.3"
+file = "mekanismgenerators.hmod"
+sha256 = "be1d6f545017831e18f7d3d4adfea8bd8f4651422ae18eaa4941cc0280439b29"
+changelog = """Advanced solar generator block-entity shape at c666da0: ADVANCED_SOLAR_SHAPE carries upstream BlockShapes.ADVANCED_SOLAR_GENERATOR's 17 boxes after move(0,1,0), rotated by SolarFacing; the tick publishes BlockEntityShapes (outline = collision) via BlockEntityRef::set_shapes through block_entity_identity; data declares shapes_from_block_entity; /mekanismgenerators shape <pos> prints outline and collision box counts/boxes from the level shape tables. In game the readout is outline 26 boxes, collision 26 boxes, union [-16,-15,-16,32,33,32], volume 5628.0000; the player-drop differential stops at 102.0625 where a full cube stops at 101.0; inverted SELFTEST=shape fails EXIT:1. Red 51397308119; hosted green run 51408494183 (GitHub ubuntu-24.04): 184 tests, fmt/clippy EXIT:0 (0 warnings), package built twice byte-identical 275,533 B, CHECK/FITS EXIT:0, e2e PASS EXIT:0, 6 frames read-open/deleted, SHOT_GATE=PASS. Package sha256 be1d6f545017831e18f7d3d4adfea8bd8f4651422ae18eaa4941cc0280439b29.
+"""
+
+[[versions]]
 version = "0.2.24"
 published = "2026-12-23"
 game = "26.3"

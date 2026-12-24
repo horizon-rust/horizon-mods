@@ -38,6 +38,32 @@ categories = ["utility"]
 tags = ["port", "building"]
 
 [[versions]]
+version = "0.2.9"
+published = "2026-12-24"
+game = "26.4.1"
+file = "bridgingmod.hmod"
+sha256 = "27aabe2816f5d67898e32d9e73f71cabeda262abd19a4ce9932a2dfd1dd2d46b"
+changelog = """bridgingmod 0.2.9: ee172b7 re-cut and entity_place placement payload — src/support.rs now formats EntityPlaceEvent.placement with placement_text/placement_kind/cell_text/PlacementCell/PlacementText (placement=single, placement=multi cells=[x, y, z]=<state>;... or placement=unknown(<name>)) and payload_line appends it after placer, read via /bridgingmod payload; tools/e2e.sh phase 11 asserts the parsed placement field with a differential and SELFTEST=place-placement. Measured blocked(multi-placement announcement): bridged bed posts placement=single while vanilla posts multi, because the only mod-facing announcement path at ee172b7 always passes Placement::Single. Hosted green run 51608937042 (GitHub ubuntu-24.04): 31 tests, package 41,973 B sha256 27aabe2816f5d67898e32d9e73f71cabeda262abd19a4ce9932a2dfd1dd2d46b, default e2e PASS EXIT:0, inverted SELFTEST EXIT:1 (observed placement=single), SHOT_GATE=PASS with 1 frame read-open against parsed assertions, sha256 and verdict recorded, PNG deleted."""
+
+[[versions]]
+version = "0.2.7"
+published = "2026-12-23"
+game = "26.3"
+file = "bridgingmod.hmod"
+sha256 = "93fbe2c842ca78385efd6504e96e7882c6d098e7ff8cef702f632409c0148f47"
+changelog = """bridgingmod 0.2.7: entity_place payload fidelity — listener records every payload (pos, state, placed_against, placer) as `place posted pos=[x,y,z] state=… against=… placer=player|none`, readable via new `/bridgingmod payload`; pure formatter payload_line + record_placement; cancel toggle unchanged; harness phase 10 asserts bridged-vs-vanilla differential (bridged dirt into stone-supported gap posts pos=[0,99,-1] state=minecraft:dirt against=minecraft:stone placer=player vs vanilla click at [2,100,0]) and SELFTEST=place-payload inversion. Hosted green run 51439935769 (GitHub ubuntu-24.04, selftest_name=place-payload): 29 tests, fmt/clippy EXIT:0 (0 warnings), package twice byte-identical 40,562 B sha256 93fbe2c842ca78385efd6504e96e7882c6d098e7ff8cef702f632409c0148f47, CHECK/FITS EXIT:0, default e2e PASS EXIT:0, inverted SELFTEST EXIT:1, 1 frame read-open/deleted, SHOT_GATE=PASS; red 51426867930.
+"""
+
+[[versions]]
+version = "0.2.6"
+published = "2026-12-23"
+game = "26.3"
+file = "bridgingmod.hmod"
+sha256 = "436bf331d3ddf3d613f1d549debf6f0dc36bd945385a64f10847b15f86aabab9"
+changelog = """Gap 4 entity_place notification via PlayerRef::place_canceled at c666da0: the bridged write posts EntityPlaceEvent after placement-state/survival/obstruction/rights checks and before the write, so a cancelled placement writes nothing and spends nothing; server-config key cancelBridgedPlacement (default false, marked not upstream), an ANNOUNCING cell scoping the synchronous dispatch, and the pure cancels_announced decision; Hooks::entity_place cancels only the announced placement while the toggle is on and continues otherwise. Phase 9: cancel on -> gap air, dirt 60/60, /bridgingmod last = place cancelled at [0, 99, -1]; cancel off -> gap dirt, 60/59; inverted SELFTEST=place-cancel fails EXIT:1. Red 51408543756; hosted green run 51412351629 (GitHub ubuntu-24.04, workflow_dispatch selftest_name=place-cancel): 27 tests, fmt/clippy EXIT:0 (0 warnings), package built twice byte-identical 39,608 B, CHECK/FITS EXIT:0, e2e PASS EXIT:0, frame read-open/deleted, SHOT_GATE=PASS. Package sha256 436bf331d3ddf3d613f1d549debf6f0dc36bd945385a64f10847b15f86aabab9.
+"""
+
+[[versions]]
 version = "0.2.5"
 published = "2026-12-23"
 game = "26.3"
@@ -70,4 +96,4 @@ published = "2026-11-18"
 game = "26.3"
 file = "bridgingmod.hmod"
 sha256 = "dd184f6b2a392024d25aeeea9952ae9650acd5466a812ebfabb9e821dfb3b1bd"
-changelog = "First publication in the SDK format."
+changelog = """First publication in the SDK format."""

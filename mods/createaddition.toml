@@ -29,6 +29,32 @@ categories = ["utility"]
 tags = ["port", "horizon"]
 
 [[versions]]
+version = "0.2.20"
+published = "2026-12-24"
+game = "26.4.1"
+file = "createaddition.hmod"
+sha256 = "bde3eb9fa1d6cf6032884de43012878469982b156163f2613c0e1e1291f32950"
+changelog = """createaddition 0.2.20: ee172b7 re-cut, tower gauge controller-only and API adaptation — network::gauge_blocks now keeps an accumulator only where tower.controller == pos (lone block = Tower::single), matching the jar's ModularAccumulatorRenderer.renderDial controller-only guard, so a 1x3 tower publishes one gauge at its controller instead of one per block; two unit tests added and the default e2e tower phase asserts 100 <= GT < 300, GS >= 100 and |GT-GS| <= 60 with SELFTEST=gauge-tower counterfactual. ee172b7 adaptations: removed ModEnergyBuffer.facing, neighbor_changed takes &mut dyn LevelTicksHost, block_capability_before_game closures rewritten to the 4-arg form. Hosted green run 51609104023 (GitHub ubuntu-24.04): 122 tests, package 224,640 B sha256 bde3eb9fa1d6cf6032884de43012878469982b156163f2613c0e1e1291f32950, DEFAULT e2e PASS EXIT:0, inverted SELFTEST EXIT:1, SHOT_GATE=PASS with 14 frames read-open against parsed assertions (tower shows one cyan needle on the controller block, single reference same 203 pixels), sha256 hashes and verdict recorded in VERDICT.md, PNGs deleted."""
+
+[[versions]]
+version = "0.2.19"
+published = "2026-12-23"
+game = "26.3"
+file = "createaddition.hmod"
+sha256 = "d42df61f6b3dc2bc8ba564be6c680d8429df131fe4de4ba4cb5d8b048d62cb22"
+changelog = """createaddition 0.2.19: gauge needle quad corner fix — push_gauge fourth corner was at − along + side but engine fans quad (0,1,2)+(0,2,3), so corners must be one cycle at + (along − side) (old corner drew a wedge twice the jar's length whose visible half flipped with fill); new unit test a_gauges_needle_quad_is_the_jars_rectangle_from_the_pivot; e2e gauge phase (one formed accumulator at 0/1,000,000/2,000,000 FE parsed via /createaddition info plus block-removed differential) and held-wire phase (festive spool, parsed /createaddition signals pending 0/1/0) in same offscreen capture session. Hosted green run 51446614989 (GitHub ubuntu-24.04): 120 tests, fmt/clippy EXIT:0 (0 warnings), package twice byte-identical 223,585 B sha256 d42df61f6b3dc2bc8ba564be6c680d8429df131fe4de4ba4cb5d8b048d62cb22, CHECK/FITS EXIT:0, default e2e PASS EXIT:0, inverted SELFTEST FAIL EXIT:1, 7 frames read-open/deleted, SHOT_GATE=PASS (gauge empty 188 px, half 198 up, full 180 down; held preview 0 -> 206 green -> 5); red 51431495884 (119 passed/1 failed).
+"""
+
+[[versions]]
+version = "0.2.18"
+published = "2026-12-23"
+game = "26.3"
+file = "createaddition.hmod"
+sha256 = "f6b72e485d7eb327bb771da1299f1c6454542d05533e3ee1f141a0e2340e6b49"
+changelog = """Wire/gauge renderer migrated from [[native.mixin]] to the stamped RenderPipeline at c666da0: deleted src/mixins/{world_drawn,render_needs}.rs; registered the createaddition:wire RenderPipeline (Translucent, WorldDepth::Tested) with handle resolution in client_setup/client_resources_reloaded and quads submitted from submit_custom_geometry via pipeline_quads, plus assets/createaddition/shaders/pipeline/wire.wgsl; src/render.rs emits world-space PipelineQuads with per-corner brightness in uv.y (lightmap carried, no stated difference); new copper-wire pixel assertion in the default e2e leg: 974 copper-dominant pixels mean rgb(71,33,27) with wire, 0 after /createaddition unlink. Re-cut fixes (capability closure arity, LevelWriteHost, ModEnergyBuffer facing, PlacementSource yaw). Red 51400731391 (112 passed; 7 failed); hosted green run 51409936786 (GitHub ubuntu-24.04): 119 tests, fmt/clippy EXIT:0 (0 warnings), package built twice byte-identical 223,105 B, CHECK/FITS EXIT:0, e2e PASS EXIT:0, inverted SELFTEST EXIT:1, 3 frames read-open/deleted, SHOT_GATE=PASS. Package sha256 f6b72e485d7eb327bb771da1299f1c6454542d05533e3ee1f141a0e2340e6b49.
+"""
+
+[[versions]]
 version = "0.2.17"
 published = "2026-12-18"
 game = "26.3"

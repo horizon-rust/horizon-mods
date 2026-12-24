@@ -20,6 +20,33 @@ tags = ["port", "horizon"]
 
 
 [[versions]]
+version = "0.1.28"
+published = "2026-12-23"
+game = "26.3"
+file = "moreoverlays.hmod"
+sha256 = "cf6825849807f8739a93a580f2232b1cee7a02979b610808bfa62ee8e7d95b79"
+changelog = """moreoverlays 0.1.28: number renderer independence from spawn_line_width — runtime NUMBER_STROKE_WIDTH (2 px, jar default) used by plan_numbers glyph strokes while plan_light crosses still follow the config width; e2e expect_same helper + two number-mode phases in scale_width_leg at width 2 and 64. Hosted green run 51432790688 (GitHub ubuntu-24.04): 139 tests, fmt/clippy EXIT:0 (0 warnings), package twice byte-identical 79,212 B sha256 cf6825849807f8739a93a580f2232b1cee7a02979b610808bfa62ee8e7d95b79, CHECK/FITS EXIT:0, default e2e PASS EXIT:0 (number green 983->983 while crosses grew 837->3270), inverted SELFTEST EXIT:1 (207 assertions), 8 frames read-open/deleted + 57 prior-run measurement frames read-open/verdict/deleted, SHOT_GATE=PASS; red 51431418483 (138 passed/1 failed).
+"""
+
+[[versions]]
+version = "0.1.27"
+published = "2026-12-23"
+game = "26.3"
+file = "moreoverlays.hmod"
+sha256 = "756edd661ba67e525522b1e997ee6caaddd1adafdaba27739f27e5289730cf0a"
+changelog = """moreoverlays 0.1.27: adopt the jar's declared spawn_line_width range (LINE_WIDTH_MIN 0.0, LINE_WIDTH_MAX f32::MAX, Config.class defineInRange) with the draw bounded to a measured MAX_DRAW_WIDTH 4096 where the GPU line expansion stays valid; line_width_range_leg and check_width_ceiling in e2e. Hosted green run 51415078585 (GitHub ubuntu-24.04): 138 tests, fmt/clippy EXIT:0 (0 warnings), package built twice byte-identical 78,674 B sha256 756edd661ba67e525522b1e997ee6caaddd1adafdaba27739f27e5289730cf0a, CHECK/FITS EXIT:0, e2e PASS EXIT:0, inverted SELFTEST FAIL EXIT:1, 6 frames read-open/deleted, SHOT_GATE=PASS.
+"""
+
+[[versions]]
+version = "0.1.26"
+published = "2026-12-23"
+game = "26.3"
+file = "moreoverlays.hmod"
+sha256 = "6fd75f80cc6d43c0d8204bcfa8d87671eb073c7acfb6fc4c5b775e4523cc35b7"
+changelog = """simpleCheck rule via entity_type_dimensions at c666da0: the jar's getSpawnModeAt placement gate (ON_GROUND.isSpawnPositionOk per summonable MONSTER type, zombie alone under simpleCheck) now uses ItemsHost::entity_type_dimensions / EntityTypeDimensions, BlockStates::is_valid_spawn, KeysHost::registry_entries and EntitiesHost::entity_type_is_enemy, with the recorded category approximation; in-game dims readouts cow width 0.9 height 1.4 eye 1.3, zombie 0.6/1.95/1.74, top-slab cell cow fits=true zombie fits=false, simpleCheck types 1 vs 41 with 7 vs 0 placement vetoes. Red 51344025257; hosted green run 51391777667 (GitHub ubuntu-24.04): 135 tests, fmt/clippy EXIT:0 (0 warnings), package built twice byte-identical 77,495 B, CHECK/FITS EXIT:0, e2e PASS EXIT:0, inverted SELFTEST EXIT:1, 7 frames read-open/deleted, SHOT_GATE=PASS; c666da0 re-cut. Package sha256 6fd75f80cc6d43c0d8204bcfa8d87671eb073c7acfb6fc4c5b775e4523cc35b7.
+"""
+
+[[versions]]
 version = "0.1.24"
 published = "2026-12-21"
 game = "26.3"

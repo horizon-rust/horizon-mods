@@ -747,6 +747,17 @@ impl Economy {
     /// the first time (logged), its name kept up to date.
     pub fn seen(&mut self, uuid: u128, name: &str) {
         let key = uuid_string(uuid);
+        if self.online.contains(&uuid) && self.name_of(uuid) == Some(name) {
+            return;
+        }
+        // Whoever had this name before goes by their UUID until they are back.
+        for (k, a) in &mut self.accounts.accounts {
+            if *k != key && a.name.eq_ignore_ascii_case(name) {
+                a.name.clone_from(k);
+                self.dirty = true;
+                self.revision += 1;
+            }
+        }
         match self.accounts.accounts.get_mut(&key) {
             Some(a) if a.name == name => {}
             Some(a) => {
@@ -1382,6 +1393,22 @@ mod tests {
             )]
         );
         assert_eq!((e.balance(ALEX), e.balance(STEVE)), (100, 100));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_reused_name_pays_the_player_who_has_it_now() {
+        const NEW_ALEX: u128 = u128::MAX;
+        let (mut e, dir) = economy("reused-name");
+        e.seen(NEW_ALEX, "alex");
+        e.command(&player(STEVE, "Steve", 0), &[], "pay Alex 30")
+            .unwrap();
+        assert_eq!((e.balance(ALEX), e.balance(NEW_ALEX)), (100, 130));
+        // Both already saved as Alex, from before this was checked.
+        let old = e.accounts.accounts.get_mut(&uuid_string(ALEX)).unwrap();
+        old.name = "Alex".into();
+        e.seen(NEW_ALEX, "alex");
+        assert_eq!(e.find("Alex").unwrap().0, NEW_ALEX);
         fs::remove_dir_all(dir).unwrap();
     }
 

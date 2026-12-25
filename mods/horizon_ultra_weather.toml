@@ -12,6 +12,7 @@ owners = ["neposredstvennok73-prog"]
 owner_ids = [256605634]
 license = "LicenseRef-Horizon-Ultra-Weather-NC-1.0"
 source = "https://github.com/neposredstvennok73-prog/horizon-ultra"
+icon = "icons/horizon_ultra_weather.png"
 categories = ["semi-realistic", "shadows"]
 tags = ["shadows", "water", "bloom", "clouds", "rain"]
 

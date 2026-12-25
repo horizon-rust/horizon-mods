@@ -183,7 +183,9 @@ impl Hooks for Mod {
         cancel(ran)
     }
 
-    /// A command a player typed: a /msg pings its recipient.
+    /// A command a player typed: a /msg pings its recipient, and `/reply` answers it. After the punishments mod
+    /// and chat-guard, so a refused message does neither.
+    #[listener(priority = -200)]
     fn player_command(
         &self,
         _host: &mut dyn ServerHost,
@@ -271,10 +273,15 @@ impl Hooks for Mod {
         host: &mut dyn ServerHost,
         event: &mut mod_api::ServerboundPacketBodyEvent<'_>,
     ) -> Flow {
-        if event.packet.id.path() != "sign_update" {
-            return Flow::Continue;
+        match event.packet.id.path() {
+            "sign_update" => cancel(glue::sign_reply(&Game::new(host), event.player, event.body)),
+            // Before any mod hears the command, so each of them reads who a `/reply` is for.
+            "chat_command" | "chat_command_signed" => {
+                glue::replies::address(&Game::new(host), event.player, event.body);
+                Flow::Continue
+            }
+            _ => Flow::Continue,
         }
-        cancel(glue::sign_reply(&Game::new(host), event.player, event.body))
     }
 
     fn container_click(
@@ -827,6 +834,8 @@ pub mod smp_presence;
 pub mod smp_proximity;
 #[path = "rules/smp_recipes.rs"]
 pub mod smp_recipes;
+#[path = "rules/smp_reply.rs"]
+pub mod smp_reply;
 #[path = "rules/smp_report.rs"]
 pub mod smp_report;
 #[path = "rules/smp_shop.rs"]

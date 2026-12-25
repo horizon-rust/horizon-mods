@@ -15,7 +15,7 @@ pub const DEFAULT: &str = r#"# Punishments: settings, and the templates /punish 
 appeal = "Appeal on Discord with /appeal, or at playhorizon.dev/hub/appeal"
 
 # Commands a muted player can't use (the first word, or the first words, without the slash).
-muted-commands = ["msg", "tell", "w", "me", "teammsg", "tm", "say", "pc", "tc", "team chat"]
+muted-commands = ["msg", "tell", "w", "reply", "r", "me", "teammsg", "tm", "say", "pc", "tc", "team chat"]
 
 # Whether a punishment is announced to every player. Staff holding punishments.notify always
 # see it, with its ID; -s keeps it among them.
@@ -102,6 +102,8 @@ fn muted_commands() -> Vec<String> {
         "msg",
         "tell",
         "w",
+        "reply",
+        "r",
         "me",
         "teammsg",
         "tm",
@@ -189,7 +191,7 @@ mod tests {
     #[test]
     fn a_muted_player_is_stopped_from_the_listed_commands_only() {
         let config = Config::default();
-        assert!(config.blocks("msg Bob hi"));
+        assert!(config.blocks("msg Bob hi") && config.blocks("r Bob hi"));
         assert!(config.blocks("minecraft:tell Bob hi"));
         assert!(config.blocks("ME waves"));
         assert!(!config.blocks("home"));

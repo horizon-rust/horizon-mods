@@ -526,11 +526,12 @@ pub fn toggle_spy(host: &mut dyn ServerHost, actor: &Actor) {
     let _ = record(actor, action, None, "");
 }
 
-/// The recipient and text of a private message command (`/msg`, `/tell`, `/w`).
+/// The recipient and text of a private message command: `/msg`, `/tell`, `/w`, and the SMP's `/reply` and `/r`,
+/// which it gives the recipient's name before any mod hears them.
 pub fn private_message(command: &str) -> Option<(&str, &str)> {
     let (root, rest) = command.split_once(' ')?;
     let root = root.strip_prefix("minecraft:").unwrap_or(root);
-    if !matches!(root, "msg" | "tell" | "w") {
+    if !matches!(root, "msg" | "tell" | "w" | "reply" | "r") {
         return None;
     }
     let (to, text) = rest.trim_start().split_once(' ')?;
@@ -640,6 +641,7 @@ mod tests {
             Some(("Bob", "hi there"))
         );
         assert_eq!(private_message("w Bob x"), Some(("Bob", "x")));
+        assert_eq!(private_message("r Bob hi"), Some(("Bob", "hi")));
         assert_eq!(
             private_message("minecraft:msg Bob hi"),
             Some(("Bob", "hi")),

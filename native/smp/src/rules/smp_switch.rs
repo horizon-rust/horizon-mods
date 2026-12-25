@@ -42,7 +42,7 @@ pub enum Part {
     Nicks,
     /// `/team`, `/tc`, `/teamspy`: teams, their chat, homes and trust.
     Teams,
-    /// `/pc`, proximity chat.
+    /// `/pc`, proximity chat, and `/reply`.
     Chat,
 }
 
@@ -98,7 +98,7 @@ impl Part {
             "sidebar" => Part::Board,
             "nick" | "realname" => Part::Nicks,
             "team" | "tc" | "th" | "teamspy" => Part::Teams,
-            "pc" => Part::Chat,
+            "pc" | "reply" | "r" => Part::Chat,
             "spawn" | "setspawn" | "home" | "sethome" | "delhome" | "homes" | "warp" | "warps"
             | "setwarp" | "delwarp" | "tpa" | "tpahere" | "tpaccept" | "tpdeny" | "rules"
             | "back" | "playtime" | "rtp" | "wild" => Part::Places,
@@ -373,6 +373,7 @@ mod tests {
             &super::super::smp_board::COMMANDS,
             &super::super::smp_nick::COMMANDS,
             &super::super::smp_proximity::COMMANDS,
+            &super::super::smp_reply::COMMANDS,
         ];
         for word in glue.into_iter().chain(parts.into_iter().flatten().copied()) {
             assert!(Part::of_command(word).is_some(), "{word}");

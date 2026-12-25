@@ -18,7 +18,7 @@ pub struct Config {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SocialSpy {
-    /// Opt-in: append private messages (`/msg`, `/tell`, `/w`) to `whispers.log` in the mod's
+    /// Opt-in: append private messages (`/msg`, `/tell`, `/w`, `/reply`) to `whispers.log` in the mod's
     /// data folder (`0600` on Unix, structured JSONL with timestamp, sender, recipient and
     /// message — no player IPs). Off by default.
     pub log_whispers: bool,

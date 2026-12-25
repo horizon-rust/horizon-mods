@@ -261,6 +261,11 @@ pub const TOPICS: [Topic; 11] = [
                 &["Chats with players near you."],
             ),
             e(
+                "minecraft:writable_book",
+                "/r <message>",
+                &["Answers your last private message."],
+            ),
+            e(
                 "minecraft:bell",
                 "/pingsound",
                 &["Turns the sound on or off when someone mentions you."],

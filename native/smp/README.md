@@ -60,6 +60,7 @@ header and footer).
 | `/claims` | your claim areas, one line each under a dimension heading, how many chunks you may hold, and who you trust |
 | `/claims map` | the claimed chunks around you in the chat, 11 by 11 chunks with north up: `O` where you stand, `#` yours, `+` an owner who trusts you, `X` someone else's, `-` free |
 | `/pc <message>` | proximity chat: only you and the players within 64 blocks of you, in your dimension, read it (as `[Nearby] name: message`, with your nickname if you have one); you're never told who heard it, and the console logs it. Muted players can't use it and chat-guard checks it by default; a server whose `punishments.toml` or chat-guard settings were written before should add `pc` to `muted-commands` and `commands.messages`. `/smp off chat` turns it off |
+| `/reply <message>`, `/r <message>` | answers the last player you exchanged a private message with (`/msg`, `/tell`, `/w` or `/reply`), so you don't type a name before every message; `/reply` alone says who that is. See *Replies* below. `/smp off chat` turns it off |
 | `/pingsound`, `/pingsound on`, `/pingsound off` | whether you hear a ding when someone names you in chat or `/msg`s you; turns it on or off |
 | `/trust <player>`, `/untrust <player>` | lets a player (or no longer) build and use things on all your land |
 | `/claim trust-team true\|false` | whether everyone in your team may build and use things on all your land (off by default) |
@@ -423,8 +424,18 @@ Not part of teams: tags in chat or the Tab list, coloured name tags (vanilla sco
 team-owned land, and blocking friendly fire from arrows and potions.
 
 **Chat pings.** A chat line that names an online player (a whole word, any case: `alex`, `@Alex`) plays the
-experience orb pickup sound to that player alone, and so does a `/msg`, `/tell` or `/w` to them; never the sender, at
+experience orb pickup sound to that player alone, and so does a `/msg`, `/tell`, `/w` or `/reply` to them; never the sender, at
 most once each 3 s per player. `/pingsound off` turns it off for oneself (`pings.json`), `/pingsound on` back.
+
+**Replies.** `/reply` goes to whoever you last wrote to or heard from in private, until the server restarts. For two minutes
+after you write to someone, another player's message doesn't take over: answer that one with `/msg`. The SMP puts
+their name in the line before any mod hears the command (`/r hi` becomes `r Steve hi`), so mutes, the chat filter,
+`/ignore`, vanish and social spy treat it as the `/msg Steve hi` it stands for: Punishments 0.1.5, Chat Guard 0.1.4 and
+Staff Tools 0.1.11 know the command. A server whose `punishments.toml` or chat-guard settings were written before should
+add `reply` and `r` to `muted-commands`, and `{ name = "reply", skip = 1 }` and `{ name = "r", skip = 1 }` to
+`commands.messages`. A message refused by one of them starts no conversation. Someone who left, or is hidden from you, is
+"not online". Replies look like a `/msg` with the sender as `<Name>`, which keeps them from players who blocked the sender,
+but are not signed chat, so players can't report them to Mojang.
 
 **The scoreboard.** A sidebar on the right, titled `board.title` ("Horizon SMP"): your own block first (your name, or
 your nickname; your balance, `125.4k`, `3.2M`; your playtime, `2h 05m`; the players online), then `board.footer`
@@ -702,3 +713,8 @@ server is the owners' decision.
 
 - The `market.orders.min_order_coins` setting is gone: orders from 1 coin are taken. A config that
   still has it gets one warning at start.
+
+### 0.44.0
+
+- `/reply <message>` (`/r`) answers your last private message without its player's name (see Replies above). A `/msg` that
+  a mute or the chat filter refuses no longer pings its recipient. No mod API change.

@@ -18,7 +18,7 @@ with operator levels, and with a permission handler such as `permissions` when o
 | `/staff lastpos <player>` | `staff-tools.lastpos` | op 3 | where they left; click to go there |
 | `/freeze <player>`, `/freeze list`, `/unfreeze <player>` | `staff-tools.freeze` | op 3 | see below |
 | `/sc <message>`, `/sc` | `staff-tools.chat` | op 3 | staff chat: one line, or everything you say until `/sc` again |
-| `/socialspy` | `staff-tools.socialspy` | op 3 | shows you others' `/msg`, `/tell` and `/w`, and the SMP's `/pc` proximity chat, as typed (also what `/smp off chat` or a later mod stops) |
+| `/socialspy` | `staff-tools.socialspy` | op 3 | shows you others' `/msg`, `/tell` and `/w`, and the SMP's `/reply` and `/pc` proximity chat, as typed (also what `/smp off chat` or a later mod stops) |
 | `/staffmode` | `staff-tools.mode` | op 3 | see below |
 | `/staff xray [player]`, `/staff xray reset <player>` | `staff-tools.xray` | op 3 | Buried-vein scores, blind mining choices, ore finds and aim review |
 | `/staff log [player] [page]` | `staff-tools.log` | op 3 | what staff did, to whom and when |
@@ -164,7 +164,7 @@ and says so.
 ## Files
 
 In `horizon-mod-data/staff_tools/`: `staff.log` and `reports.log` (a JSON object a line), `vanish.json`,
-`frozen.json`, `last_positions.json`, `toggles.json` (social spy and staff chat), `staffmode/`, `deaths/`, and (only when `[socialspy] log_whispers = true`) `whispers.log` (structured JSONL of `/msg`, `/tell`, `/w` with timestamp, UTC time, sender, recipient and message — no player IPs — kept owner-only `0600` on Unix and rotated at 8 MiB to `whispers.log.1`).
+`frozen.json`, `last_positions.json`, `toggles.json` (social spy and staff chat), `staffmode/`, `deaths/`, and (only when `[socialspy] log_whispers = true`) `whispers.log` (structured JSONL of `/msg`, `/tell`, `/w`, `/reply` with timestamp, UTC time, sender, recipient and message — no player IPs — kept owner-only `0600` on Unix and rotated at 8 MiB to `whispers.log.1`).
 
 `xray.json` keeps the 2,000 players seen mining most recently (up to 2,200 between trims), plus any older record that is frozen, has
 raised an alert or is listed for review. A separate thread writes it, and the server closing waits about 3 seconds for the last write. A file that can't be
@@ -212,7 +212,7 @@ max_per_hour = 60          # reports the whole server takes an hour, all players
 commands = ["punishments purge {player}", "co purge user:{player}", "alts purge {player}"]
 
 [socialspy]
-log_whispers = false       # opt-in: append /msg, /tell, /w lines to whispers.log (0600, JSONL, no IPs)
+log_whispers = false       # opt-in: append /msg, /tell, /w, /reply lines to whispers.log (0600, JSONL, no IPs)
 ```
 
 `config/staff_tools/messages.toml` replaces any line, with `&` colour codes and `{name}` placeholders, for

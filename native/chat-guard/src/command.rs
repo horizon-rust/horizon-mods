@@ -88,6 +88,8 @@ mod tests {
             Some((Some(r#"@a[name="a ] b",limit=1]"#), "hi"))
         );
         assert_eq!(of("minecraft:msg Bob hello"), Some((Some("Bob"), "hello")));
+        // The SMP names who a `/reply` goes to before this mod hears it.
+        assert_eq!(of("r Bob hello"), Some((Some("Bob"), "hello")));
         assert_eq!(of("me waves"), Some((None, "waves")));
         assert_eq!(of("tm go now"), Some((None, "go now")));
         for other in ["msg Bob", "gamemode creative", "me", "messages hi"] {

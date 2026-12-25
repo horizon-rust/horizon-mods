@@ -168,6 +168,8 @@ section!(Commands {
         ("msg", 1),
         ("tell", 1),
         ("w", 1),
+        ("reply", 1),
+        ("r", 1),
         ("me", 0),
         ("say", 0),
         ("teammsg", 0),

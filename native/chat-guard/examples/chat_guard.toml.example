@@ -98,6 +98,8 @@ messages = [
     { name = "msg", skip = 1 },
     { name = "tell", skip = 1 },
     { name = "w", skip = 1 },
+    { name = "reply", skip = 1 }, # the SMP's: `reply <name> <message>` by the time it is checked
+    { name = "r", skip = 1 },
     { name = "me", skip = 0 },
     { name = "say", skip = 0 },
     { name = "teammsg", skip = 0 },

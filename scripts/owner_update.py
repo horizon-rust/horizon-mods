@@ -365,13 +365,21 @@ class ReviewHold(Refused):
         super().__init__(HOLDS[reason])
 
 
+def review_api(*args):
+    # A missing answer is an operational failure, not a normal policy refusal.
+    try:
+        return gh("api", *args)
+    except Refused as e:
+        raise RuntimeError("could not verify review holds") from e
+
+
 def review_hold(repo, n, pr):
     if any(label["name"].lower() == "needs-changes" for label in pr["labels"]):
         return "label"
     # REST returns reviews in submission order. A comment or a new commit does
     # not clear a request. Only the same account's verdict replaces it.
-    rows = gh("api", "--paginate", f"repos/{repo}/pulls/{n}/reviews?per_page=100",
-              "--jq", ".[] | {state, id: .user.id, login: .user.login}")
+    rows = review_api("--paginate", f"repos/{repo}/pulls/{n}/reviews?per_page=100",
+                      "--jq", ".[] | {state, id: .user.id, login: .user.login}")
     pending = {}
     for line in rows.splitlines():
         review = json.loads(line)
@@ -382,7 +390,7 @@ def review_hold(repo, n, pr):
     for uid, login in pending.items():
         if not login:
             continue  # Deleted account.
-        access = json.loads(gh("api", f"repos/{repo}/collaborators/{login}/permission"))
+        access = json.loads(review_api(f"repos/{repo}/collaborators/{login}/permission"))
         if access["permission"] in ("admin", "write", "maintain") and access["user"]["id"] == uid:
             return "review"
     return ""
@@ -397,7 +405,7 @@ def decide(env):
     lines = gh("api", "--paginate", f"repos/{repo}/pulls?state=open&base=main&per_page=100", "--jq",
                ".[] | {number, sha: .head.sha, repo: .head.repo.full_name, ref: .head.ref}")
     n = pick([json.loads(line) for line in lines.splitlines() if line], sha, env["HEAD_REPO"], env["HEAD_BRANCH"])
-    pr = json.loads(gh("api", f"repos/{repo}/pulls/{n}"))
+    pr = json.loads(review_api(f"repos/{repo}/pulls/{n}"))
     if (pr["state"], pr["base"]["ref"], pr["head"]["sha"]) != ("open", "main", sha):
         raise Refused(f"#{n} is not open into main at {sha}")
     if pr.get("draft"):
@@ -511,7 +519,7 @@ def merge(env):
     main = fetch_main()
     paths = authorizing(d["id"], d["native"] == "true")
     blobs = {k: blob_id(main, p) for k, p in paths.items()}
-    pr = json.loads(gh("api", f"repos/{repo}/pulls/{d['pr']}"))
+    pr = json.loads(review_api(f"repos/{repo}/pulls/{d['pr']}"))
     authorize(d, main, blobs, pr, repo)
     hold = review_hold(repo, d["pr"], pr)
     if hold:

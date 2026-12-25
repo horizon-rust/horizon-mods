@@ -483,6 +483,27 @@ class Merge(unittest.TestCase):
                                  "sha=" + "3" * 40), "app")])
         self.assertEqual([token for _, token in calls if _ is not put[0][0]], [None, None, None])
 
+    def test_decision_holds_before_native_inspection(self):
+        env = dict(RUN_EVENT="pull_request", RUN_PATH=".github/workflows/check.yml", GH_REPO="o/r",
+                   HEAD_REPO="o/f", HEAD_BRANCH="x", HEAD_SHA=D["sha"], NATIVE_AUTO_MERGE="on")
+        pr = {**LIVE, "user": {"id": 42}, "labels": [{"name": "needs-changes"}]}
+        run = dict(id=1, name="check", app={"slug": "github-actions"}, status="completed", conclusion="success")
+        api = [json.dumps(dict(number=5, sha=D["sha"], repo="o/f", ref="x")), json.dumps(pr),
+               json.dumps({"check_runs": [run]}), "a" * 40]
+        with mock.patch.object(ou, "gh", side_effect=api), mock.patch.object(ou, "fetch_main", return_value=D["base"]), \
+                mock.patch.object(ou, "git", return_value=D["sha"].encode()), mock.patch.object(ou, "listed"), \
+                mock.patch.object(ou, "blob"), mock.patch.object(ou, "blob_id", return_value="b" * 40), \
+                mock.patch.object(ou, "entry_texts", return_value=([], PATH, [b""] * 3)), \
+                mock.patch.object(ou, "eligible", return_value=("pack", ou.NATIVE, ["1.1.0"])):
+            decision = ou.decide(env)
+        self.assertEqual(decision["hold"], "label")
+        self.assertNotIn("native", decision)
+        self.assertNotIn("pins", decision)
+
+    def test_review_api_outage_fails_the_job(self):
+        with mock.patch.object(ou, "gh", side_effect=ou.Refused("503")), self.assertRaises(RuntimeError):
+            ou.review_hold("o/r", 5, LIVE)
+
     def test_label_added_after_decision(self):
         with self.assertRaisesRegex(ou.ReviewHold, "needs-changes"):
             self.merged(live={**LIVE, "labels": [{"name": "needs-changes"}]})

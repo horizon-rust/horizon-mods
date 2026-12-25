@@ -34,9 +34,9 @@ tags = ["computers", "turtles", "lua", "computercraft", "programming", "webassem
 screenshots = ["screenshots/wasmcraft/1.jpg", "screenshots/wasmcraft/2.jpg", "screenshots/wasmcraft/3.jpg", "screenshots/wasmcraft/4.jpg"]
 
 [[versions]]
-version = "0.3.0"
+version = "0.3.1"
 published = "2026-12-24"
 game = "26.4.1"
-file = "wasmcraft-0.3.0.hmod"
-sha256 = "30e4788cc33c1106b5867a12905b9f08019b0653e428d90f0a414ba2969013b4"
-changelog = "For Minecraft 26.4.1. Running computers are saved against a crash every five minutes, as documented. Clients and servers must both run 0.3.0; back up your world before moving it from 26.3."
+file = "wasmcraft-0.3.1.hmod"
+sha256 = "8ed68178bce7a520504ab4d5ac043d67a74a21e772d7585dab4ddbf5cdca33ab"
+changelog = "For Minecraft 26.4.1. Running computers are saved against a crash every five minutes, as documented. Clients and servers must both run 0.3.1; back up your world before moving it from 26.3."

@@ -20,6 +20,14 @@ categories = ["equipment", "worldgen"]
 tags = ["homestead", "port"]
 
 [[versions]]
+version = "0.2.1"
+published = "2026-12-25"
+game = "26.4.1"
+file = "mythicupgrades.hmod"
+sha256 = "56e5b58ec848f0d4b390430a57677d82cbd752c5d8c942774dde8f91637f572a"
+changelog = "For Minecraft 26.4.1 (Nightly 2026-12-24). No gameplay changes. 0.2.0 stays the version for 26.3."
+
+[[versions]]
 version = "0.2.0"
 published = "2026-11-22"
 game = "26.3"

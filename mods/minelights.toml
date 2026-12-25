@@ -14,7 +14,7 @@ MineLights Server uses authenticated V2 and pinned TLS for remote pairing. On Wi
 authors = ["MegaBytesMe"]
 owners = ["megabytesme"]
 license = "CC-BY-NC-SA-4.0"
-source = "https://github.com/megabytesme/MineLights/tree/a603d1c6c90b78f12df71fce566caaea1bea60c4/horizon"
+source = "https://github.com/megabytesme/MineLights/tree/e49faa0e463e17a556236cff413ee07bed406a53/horizon"
 icon = "icons/minelights.png"
 categories = ["utility", "technology"]
 key = "RWQXM9P921f9AnO4kAKnVMu+2UdAr6BeAdM70P6PjbT7xxxmJbVb/qlN"
@@ -36,20 +36,6 @@ changelog = "Rebuild MineLights for Nightly 0a875da with bounded waypoint angle 
 [[versions]]
 version = "2.4.2"
 published = "2026-12-25"
-game = "26.3"
-file = "minelights-2.4.2-26.3.hmod"
-sha256 = "dd10a99837ff676876c87d57b1d1c7e196eff5c30d776fbcfd5b0456a7f0489f"
-signature = """
-untrusted comment: signature from minisign secret key
-RUQXM9P921f9Ah8PSTVp02W1zqHcxZaI74cXKIvIHfAFJuohvgmG3GSJYBRlittzBWZ99H/evIFrWmW9Kb5z8Ss394/CmD0f3gg=
-trusted comment: MineLights 2.4.2 for Horizon c666da0 (26.3)
-ba7jaI5v7GQN+SFSgLYmCSxefB7IuVamdnGF8qrqLmj9VSaXShGOuFpqh/eSdyLwFVVf4Y7UdLJHttT+x0LTDw==
-"""
-changelog = "Update MineLights 2.4.2 for Horizon 26.3 (c666da0) with Ice Caves biome theme, freezing health bar effect, and default outside-world lighting off."
-
-[[versions]]
-version = "2.4.2"
-published = "2026-12-25"
 game = "26.4.1"
 file = "minelights-2.4.2-26.4.1.hmod"
 sha256 = "061a8f5243689e2229dfd683740b0730f2bd795d22dca29b53dbba8277073003"
@@ -60,3 +46,17 @@ trusted comment: MineLights 2.4.2 for Horizon ee172b7 (26.4.1)
 wzgYLX4eWK2n60RbSvUpEbOtL3K+4fGDnedv+69RJcJ7BIBeka6sjnjt5gi+POEfS+V990exfbmi1aLARHTACQ==
 """
 changelog = "Update MineLights 2.4.2 for Horizon 26.4.1 (ee172b7) with Ice Caves biome theme, freezing health bar effect, and default outside-world lighting off."
+
+[[versions]]
+version = "2.4.2-26.3"
+published = "2026-12-25"
+game = "26.3"
+file = "minelights-2.4.2-26.3.hmod"
+sha256 = "c2964d2373b27c6519c398ae457e5e79423473b7ab404dc056f8c195e5c77021"
+signature = """
+untrusted comment: signature from minisign secret key
+RUQXM9P921f9AtCctH3SvgMl772a+3RMED0zauPTYEs+mOxPxQUlCItO+1B5N7ERAcS2f+WEjd6sWnE/4gLhb+QVeVeA8QCEOQo=
+trusted comment: MineLights 2.4.2-26.3 for Horizon c666da0 (26.3)
+pKslCftPu9bJ6wbKvNsdOu73kaWnvt7UAbsaREFVRCAIBoxnckEGSQiqDIKY2iq+KfjoFa72EPfKuVH2rkyqAQ==
+"""
+changelog = "Update MineLights 2.4.2-26.3 for Horizon 26.3 (c666da0) with Ice Caves biome theme, freezing health bar effect, and default outside-world lighting off."

@@ -5,7 +5,7 @@ summary = "All of Mekanism for Horizon: machines, ore processing, chemicals, ene
 description = """
 A native Rust port of [Mekanism](https://github.com/mekanism/Mekanism) (10.8) for Horizon on Minecraft 26.4.1 (version 0.2.1 for 26.3), by Aidan C. Brady and the Mekanism contributors, with all four modules in one mod: **Mekanism**, **Generators**, **Additions** and **Tools**. Mekanism's own textures, models, sounds, translations, recipes and loot tables are converted from its source, and everything keeps Mekanism's ids (`mekanism:`, `mekanismgenerators:`, `mekanismadditions:`, `mekanismtools:`).
 
-**Testing wanted.** Version 0.6.0 matches Mekanism's code on 412 of the 427 audited features (13 wait for Horizon's mod API) and passes 89 in-game tests, but this is a large port and it is still being tested, and nobody has tried it with two players yet: please play it and [report what breaks](https://github.com/thomasxd24/horizon-mekanism/issues/new/choose) on GitHub, not to the Mekanism team.
+**Testing wanted.** Version 0.6.0 matches Mekanism's code on 412 of the 427 audited features (13 wait for Horizon's mod API) and passes 91 in-game tests, but this is a large port and it is still being tested, and nobody has tried it with two players yet: please play it and [report what breaks](https://github.com/thomasxd24/horizon-mekanism/issues/new/choose) on GitHub, not to the Mekanism team.
 
 ### What's ported
 
@@ -48,13 +48,13 @@ version = "0.6.0"
 published = "2026-12-25"
 game = "26.4.1"
 file = "mekanism_horizon-0.6.0.hmod"
-sha256 = "bd87cf583f79f8dae3e80f2ae9a07cf7c8900f3ca870451dfd1421d4060f2756"
+sha256 = "e5f1ea3a5665b05c56d8fc778581e70f0d2999a5c8624387a4332cd982a964a1"
 signature = """
 untrusted comment: signature from minisign secret key
-RUQE/aH0Z+eq1z4V7Ua/OEQL0CIavquzIxu2WJdtIei5wRR6uemWR7gPfkgq9cuSdpFc1lI2zAiT8yWztqLh3lEExD1Cmxe4ggU=
-trusted comment: mekanism_horizon 0.6.0 (thomasxd24/horizon-mekanism@7af23b6)
-w+5CE1JRL6wip8YC7WcIVt+3cFvIhdwP47/CdZthPTHx3/nZR3z22awY6UiFqFg005VWzSBjZy/2eecwzroKAw=="""
-changelog = """New: the Robit, with its chargepad, menus, names and skins. QIO dashboards have Mekanism's floating crafting windows and item viewer. The MekaSuit, jetpacks, scuba gear and free runners show on other players, mobs and armour stands. Tied balloons are visible. Plastic roads push you at Mekanism's speed. Fluid tanks go above 1,000,000 mB. Filter lists for the QIO importer and exporter, Mekanism's frequency list for teleporters, a choice of temperature unit, and nearly all of Mekanism's config options as settings. Multiblocks keep their contents when rebuilt or joined. Many smaller fixes to machines, gear and screens. Changed: jetpacks and scuba tanks fill in a tank's slots, not by clicking the block, and frequency items in teleporter and QIO slots become public frequencies. Known limits: blocks can't hold water or lava, walkie-talkies have no voice chat, gear on armour stands has no glint, and it hasn't been tried with two players. Built by CI from thomasxd24/horizon-mekanism@7af23b6 (Horizon 4d72ee1)."""
+RUQE/aH0Z+eq14n8LkP7zbu51T0lG8TCLcYIS7reAKzj6OKANkTeY79e83j/JtqODYqG0RxkxPlgyC1urdp1j1kPCBNJ75AmDwg=
+trusted comment: mekanism_horizon 0.6.0 (thomasxd24/horizon-mekanism@7f65c14)
+/1ok89V+r1yB+cdv3nShJZGCA4Uod25WZZTiiguBoQ/dIHQV9n8U5XCba9oObI4UcYtVoiX2wywxt9FgvvyyDw=="""
+changelog = """New: the Robit, with its chargepad, menus, names and skins. QIO dashboards have Mekanism's floating crafting windows and item viewer. The MekaSuit, jetpacks, scuba gear and free runners show on other players, mobs and armour stands. Tied balloons are visible. Plastic roads push you at Mekanism's speed. Fluid tanks go above 1,000,000 mB. Filter lists for the QIO importer and exporter, Mekanism's frequency list for teleporters, a choice of temperature unit, and nearly all of Mekanism's config options as settings. Multiblocks keep their contents when rebuilt or joined. Fixed: transporter lines that stopped for good, and `#c:ores` filters that skipped Mekanism's ores. Many smaller fixes to machines, gear and screens. Changed: jetpacks and scuba tanks fill in a tank's slots, not by clicking the block, and frequency items in teleporter and QIO slots become public frequencies. Textures that were Minecraft's pictures are gone from the package: the mod makes them from your own game's textures, so resource packs show in them, and liquids, the portal and the dye base look a little different. Known limits: blocks can't hold water or lava, walkie-talkies have no voice chat, gear on armour stands has no glint, and it hasn't been tried with two players. Built by CI from thomasxd24/horizon-mekanism@7f65c14 (Horizon 4d72ee1)."""
 
 [[versions]]
 version = "0.5.0"

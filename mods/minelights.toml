@@ -7,14 +7,14 @@ MineLights brings RGB lighting integrations to Horizon.
 
 Lighting reacts to your biome, weather, player status and compass. Configure keys, colors and individual devices from Horizon's Mods menu or with `/minelights`. OpenRGB and Yeelight connect directly. Other supported RGB devices use [MineLights Server](https://github.com/megabytesme/MineLights-Server).
 
-This package uses the Horizon native mod SDK for Minecraft 26.3 and Horizon commit `0a875da91dbb0fdcb7ba8c42c11341aa229af51a`. Horizon Launcher compiles it for that build. Native code runs with your account permissions and requires enabling native-code trust in the launcher.
+Version 2.4.2-26.4.1 is for Minecraft 26.4.1 and Horizon commit `ee172b7b26ebc080a62d0914363e5e3c4de68c84`. Version 2.4.2-26.3 is for Minecraft 26.3 and Horizon commit `c666da0ce8ba97d5542e9d321d40f9df10455e29`. Horizon Launcher compiles each one for its build. Native code runs with your account permissions and requires enabling native-code trust in the launcher.
 
 MineLights Server uses authenticated V2 and pinned TLS for remote pairing. On Windows, the optional reviewed MineLights Server 2.4.1 download and launch stays off until you confirm it. MineLights verifies the executable's pinned SHA-256 before running it. By default on Windows, entering a world checks GitHub release metadata for newer MineLights Server versions, including when automatic server start is off. This check only shows a notice about newer versions. Turn off **Check for MineLights Server updates** in MineLights settings to disable the automatic check.
 """
 authors = ["MegaBytesMe"]
 owners = ["megabytesme"]
 license = "CC-BY-NC-SA-4.0"
-source = "https://github.com/megabytesme/MineLights/tree/a603d1c6c90b78f12df71fce566caaea1bea60c4/horizon"
+source = "https://github.com/megabytesme/MineLights/tree/e49faa0e463e17a556236cff413ee07bed406a53/horizon"
 icon = "icons/minelights.png"
 categories = ["utility", "technology"]
 key = "RWQXM9P921f9AnO4kAKnVMu+2UdAr6BeAdM70P6PjbT7xxxmJbVb/qlN"
@@ -32,3 +32,31 @@ trusted comment: MineLights 2.4.1 for Horizon 0a875da, source a603d1c
 iBsbVlsZkoxGxyQ1p4QGPw9D9vHlpMkpbBPxRvb/X4jm+k6Gq2rYafOusuhKiaxoJDm2ctbuX1xXrMrY1kHSBQ==
 """
 changelog = "Rebuild MineLights for Nightly 0a875da with bounded waypoint angle handling and stricter Yeelight discovery and replies."
+
+[[versions]]
+version = "2.4.2-26.4.1"
+published = "2026-12-25"
+game = "26.4.1"
+file = "minelights-2.4.2-26.4.1.hmod"
+sha256 = "f9c001b1eacbf311532b8475d0e3ac0d5573119ee914e1709d5600479c629e58"
+signature = """
+untrusted comment: signature from minisign secret key
+RUQXM9P921f9AilmVdz/+GMAujuM2aZwtBz6wyY8sUu9NC/2j4rdrnuIiAsNE8KfwCFNEtFkbWOw4o5Wf6ctpric2xJQ1FdeBgc=
+trusted comment: MineLights 2.4.2-26.4.1 for Horizon ee172b7 (26.4.1)
+WbAgsGO/NIf2dv2KNaCC0fy58bDYKG7MQQW7UqiM3TW/zeuAKaPKK6W2yC4Um6e2z3LAGx5bELru+IsAjX4ABA==
+"""
+changelog = "Update MineLights 2.4.2-26.4.1 for Horizon 26.4.1 (ee172b7) with Ice Caves biome theme, freezing health bar effect, and default outside-world lighting off."
+
+[[versions]]
+version = "2.4.2-26.3"
+published = "2026-12-25"
+game = "26.3"
+file = "minelights-2.4.2-26.3.hmod"
+sha256 = "c2964d2373b27c6519c398ae457e5e79423473b7ab404dc056f8c195e5c77021"
+signature = """
+untrusted comment: signature from minisign secret key
+RUQXM9P921f9AtCctH3SvgMl772a+3RMED0zauPTYEs+mOxPxQUlCItO+1B5N7ERAcS2f+WEjd6sWnE/4gLhb+QVeVeA8QCEOQo=
+trusted comment: MineLights 2.4.2-26.3 for Horizon c666da0 (26.3)
+pKslCftPu9bJ6wbKvNsdOu73kaWnvt7UAbsaREFVRCAIBoxnckEGSQiqDIKY2iq+KfjoFa72EPfKuVH2rkyqAQ==
+"""
+changelog = "Update MineLights 2.4.2-26.3 for Horizon 26.3 (c666da0) with Ice Caves biome theme, freezing health bar effect, and default outside-world lighting off."

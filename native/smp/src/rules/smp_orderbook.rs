@@ -727,29 +727,36 @@ impl Economy {
         }
     }
 
+    /// Closes all orders that ran out in one settlement, since each copies the whole book.
     pub fn expire_orders(&mut self) -> Result<(), String> {
-        let expired: Vec<_> = self
-            .orders
-            .entries(i64::MIN)
-            .filter(|(_, o)| o.expires_ms <= self.now)
-            .map(|(_, o)| o.id)
-            .collect();
-        for id in expired {
-            let Some((_, order)) = self.orders.get(id) else {
+        let mut expired = Vec::new();
+        for (bid, o) in self.orders.entries(i64::MIN) {
+            if o.expires_ms > self.now {
                 continue;
-            };
-            let owner = order.owner.clone();
-            let mut next = self.orders.clone();
-            let mut changes = Settlement::default();
-            next.release(id, &mut changes);
-            changes
-                .events
-                .push(serde_json::json!({"kind":"order_expire","ids":[id]}));
-            if let Err(error) = self.settle_orders(next, changes) {
-                log::warn!("[smp] couldn't expire order #{id} for {owner}: {error}");
             }
+            // One order that can't be refunded must not hold up the others.
+            if bid && parse_uuid(&o.owner).and_then(|u| self.name_of(u)).is_none() {
+                log::warn!(
+                    "[smp] couldn't expire order #{} for {}: Unknown account.",
+                    o.id,
+                    o.owner
+                );
+                continue;
+            }
+            expired.push(o.id);
         }
-        Ok(())
+        if expired.is_empty() {
+            return Ok(());
+        }
+        let mut next = self.orders.clone();
+        let mut changes = Settlement::default();
+        for &id in &expired {
+            next.release(id, &mut changes);
+        }
+        changes
+            .events
+            .push(serde_json::json!({"kind":"order_expire","ids":expired}));
+        self.settle_orders(next, changes)
     }
 
     pub(crate) fn mail_plain(&mut self, uuid: u128, item: &str, n: u32) {
@@ -2967,6 +2974,24 @@ mod tests {
         e.expire_orders().unwrap();
         assert!(e.orders.bids.contains_key(&1));
         assert!(!e.orders.bids.contains_key(&2));
+    }
+
+    #[test]
+    fn orders_that_run_out_together_close_in_one_settlement() {
+        let (mut m, mut e, _) = setup("expiry-together");
+        for _ in 0..3 {
+            post(&mut m, &mut e, 1, true, 1, 150);
+            post(&mut m, &mut e, 2, false, 2, 210);
+        }
+        e.now = 72 * 3_600_000;
+        let before = e.revision();
+        e.expire_orders().unwrap();
+        assert_eq!(e.revision(), before + 1);
+        assert_eq!(e.orders.entries(0).count(), 0);
+        assert_eq!((e.balance(1), e.orders.waiting(2)), (100_000, 6));
+        // Nothing left to close: nothing is written.
+        e.expire_orders().unwrap();
+        assert_eq!(e.revision(), before + 1);
     }
 
     #[test]

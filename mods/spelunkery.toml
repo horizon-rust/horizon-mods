@@ -20,6 +20,14 @@ categories = ["worldgen", "adventure"]
 tags = ["homestead", "port"]
 
 [[versions]]
+version = "0.2.3"
+published = "2026-12-25"
+game = "26.4.1"
+file = "spelunkery.hmod"
+sha256 = "11db65e61886d4f85bd6f5598777a7851f550fcdb894d3ec6c5f29c02f3dfa68"
+changelog = "For Minecraft 26.4.1 (Nightly 2026-12-24). The diamond grindstone drops with its used state and name. 0.2.2 stays the version for 26.3."
+
+[[versions]]
 version = "0.2.2"
 published = "2026-12-10"
 game = "26.3"

@@ -34,18 +34,18 @@ iBsbVlsZkoxGxyQ1p4QGPw9D9vHlpMkpbBPxRvb/X4jm+k6Gq2rYafOusuhKiaxoJDm2ctbuX1xXrMrY
 changelog = "Rebuild MineLights for Nightly 0a875da with bounded waypoint angle handling and stricter Yeelight discovery and replies."
 
 [[versions]]
-version = "2.4.2"
+version = "2.4.2-26.4.1"
 published = "2026-12-25"
 game = "26.4.1"
 file = "minelights-2.4.2-26.4.1.hmod"
-sha256 = "061a8f5243689e2229dfd683740b0730f2bd795d22dca29b53dbba8277073003"
+sha256 = "f9c001b1eacbf311532b8475d0e3ac0d5573119ee914e1709d5600479c629e58"
 signature = """
 untrusted comment: signature from minisign secret key
-RUQXM9P921f9ApDABLvUKQfFNKlKKwbenIq9hFVy2DG2P9sGsTAvUPMsUmcNb3ycjr6OgNX5qdlZ2vjOKXFipba77GKHWB2toQI=
-trusted comment: MineLights 2.4.2 for Horizon ee172b7 (26.4.1)
-wzgYLX4eWK2n60RbSvUpEbOtL3K+4fGDnedv+69RJcJ7BIBeka6sjnjt5gi+POEfS+V990exfbmi1aLARHTACQ==
+RUQXM9P921f9AilmVdz/+GMAujuM2aZwtBz6wyY8sUu9NC/2j4rdrnuIiAsNE8KfwCFNEtFkbWOw4o5Wf6ctpric2xJQ1FdeBgc=
+trusted comment: MineLights 2.4.2-26.4.1 for Horizon ee172b7 (26.4.1)
+WbAgsGO/NIf2dv2KNaCC0fy58bDYKG7MQQW7UqiM3TW/zeuAKaPKK6W2yC4Um6e2z3LAGx5bELru+IsAjX4ABA==
 """
-changelog = "Update MineLights 2.4.2 for Horizon 26.4.1 (ee172b7) with Ice Caves biome theme, freezing health bar effect, and default outside-world lighting off."
+changelog = "Update MineLights 2.4.2-26.4.1 for Horizon 26.4.1 (ee172b7) with Ice Caves biome theme, freezing health bar effect, and default outside-world lighting off."
 
 [[versions]]
 version = "2.4.2-26.3"

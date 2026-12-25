@@ -21,6 +21,10 @@ One mod for [Wynncraft](https://wynncraft.com), in place of a folder full of the
 
 [PORT.md](https://github.com/Csanad213/wynncraft-all-in-one-horizon/blob/main/PORT.md) says what was left out, and what has been checked on Wynncraft and what has not.
 
+## Minecraft versions
+
+The mod runs in Horizon, which is made for Minecraft 26.4.1, and works on servers from **1.21.11 to 26.4.1**: Horizon translates what an older server sends before the mod reads it. Checked on Wynncraft as 26.4.1 and as 1.21.11; the versions between use the same translation and have not been tried one by one. It is not a Fabric or Forge mod, so it can't be put into Minecraft: Java Edition itself.
+
 ## Multiplayer: check the server's rules first
 
 This mod is made for a multiplayer server. **Some of its features may not be allowed on a server or may trigger an anticheat, so check the server's rules before you join with it.** These change your input and are off until you turn them on in the settings:

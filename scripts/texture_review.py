@@ -55,13 +55,11 @@ def variants(image):
             yield small
 
 
-def simple(image):
-    # Tiny particles, blank fills and single-colour silhouettes coincide often.
-    if image.width * image.height < 32:
-        return True
+def visible_detail(image):
+    """Count visible pixels, ignoring blank fills and single-colour silhouettes."""
     rgba = np.asarray(image).reshape(-1, 4)
     visible = rgba[rgba[:, 3] != 0].view(np.uint32).ravel()
-    return len(visible) < 16 or np.all(visible == visible[0])
+    return len(visible) if len(visible) and not np.all(visible == visible[0]) else 0
 
 
 def pattern(image):
@@ -72,7 +70,8 @@ def pattern(image):
     _, first, inverse = np.unique(visible, return_index=True, return_inverse=True)
     order = first.argsort().argsort()
     # All-unique gradients would otherwise match every other gradient.
-    if not 2 <= len(first) <= len(visible) // 2:
+    # Detailed textures can also have many unique shades among repeated ones.
+    if len(first) < 2 or (len(first) > len(visible) // 2 and np.count_nonzero(np.bincount(inverse) >= 2) < 4):
         return None
     return image.size, np.packbits(mask).tobytes(), order[inverse].tobytes()
 
@@ -83,9 +82,11 @@ class Reference:
         self.patterns = {}
         groups = defaultdict(list)
         for name, image in images(archive, PREFIX):
-            if simple(image):
+            visible = visible_detail(image)
+            if visible >= 5:
+                self.exact[image.size, hashlib.sha256(image.tobytes()).digest()] = name
+            if visible < 16 or image.width * image.height < 32:
                 continue
-            self.exact[image.size, hashlib.sha256(image.tobytes()).digest()] = name
             for variant in variants(image):
                 if variant.width * variant.height <= 65536:
                     shape = pattern(variant)
@@ -100,11 +101,11 @@ class Reference:
             self.groups[size] = names, rgba.view(np.uint32)[:, :, 0], rgba[:, :, 3] != 0, brightness(rgba)
 
     def match(self, image):
-        if simple(image):
-            return
         exact = self.exact.get((image.size, hashlib.sha256(image.tobytes()).digest()))
         if exact:
             return "exact", exact
+        if image.width * image.height < 32 or visible_detail(image) < 16:
+            return
         for variant in variants(image):
             if variant.width * variant.height > 65536:
                 continue

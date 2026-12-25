@@ -72,7 +72,10 @@ The scanner compares decoded pixels and repeated colour patterns, including tran
 integer nearest-neighbour scaling. For small textures it also looks for 75% identical visible pixels.
 Approximate recolours need at least 95% mask overlap and strong brightness or palette agreement.
 Fully filled squares often have similar borders, so only exact, palette and partial comparisons apply
-to them. Tiny images and single-colour silhouettes are skipped.
+to them. Exact matches require five visible pixels and at least two visible colours. Other comparisons
+require at least 16 visible pixels on a canvas of at least 32 pixels. A palette with more colours than
+half the visible pixel count needs at least four distinct colours that each repeat. The scanner does
+not search inside larger atlases or animation strips for individual copied tiles.
 
 Run `python3 -I scripts/texture_review.py path/to/package.hmod` with NumPy and Pillow. Exit 42 means
 review the matches. Other nonzero exits mean the scan was incomplete. The pinned client download

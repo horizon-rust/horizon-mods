@@ -35,6 +35,23 @@ class Textures(unittest.TestCase):
     def test_exact_after_png_decode(self):
         self.assertEqual(self.ref.match(self.image), ("exact", "block/test.png"))
 
+    def test_small_sprite_needs_five_visible_pixels_for_an_exact_match(self):
+        image = Image.new("RGBA", (4, 4))
+        for n in range(6):
+            if n:
+                image.putpixel(((n - 1) % 4, (n - 1) // 4), (n, 0, 0, 255))
+            ref = review.Reference(io.BytesIO(archive("assets/minecraft/textures/small.png", image)))
+            self.assertEqual(ref.match(image), ("exact", "small.png") if n == 5 else None)
+
+    def test_high_colour_partition_needs_four_repeated_shades(self):
+        for repeated in (0, 3, 4):
+            image = Image.new("RGBA", (8, 8))
+            image.putdata([(i % (64 - repeated), 0, 0, 255) for i in range(64)])
+            ref = review.Reference(io.BytesIO(archive("assets/minecraft/textures/detail.png", image)))
+            recoloured = image.point(lambda x: (x * 3) % 256)
+            expected = ("palette or crop", "detail.png") if repeated == 4 else None
+            self.assertEqual(ref.match(recoloured), expected)
+
     def test_recoloured_scaled_and_padded(self):
         other = self.image.point(lambda x: (x * 3) % 256)
         padded = Image.new("RGBA", (40, 40))
@@ -56,7 +73,7 @@ class Textures(unittest.TestCase):
 
     def test_coincidences(self):
         self.assertIsNone(self.ref.match(self.image.transpose(Image.Transpose.ROTATE_90)))
-        for image in (self.image.resize((4, 4)), Image.new("RGBA", (16, 16), "red")):
+        for image in (self.image.resize((2, 2)), Image.new("RGBA", (16, 16), "red")):
             ref = review.Reference(io.BytesIO(archive("assets/minecraft/textures/test.png", image)))
             self.assertIsNone(ref.match(image))
 

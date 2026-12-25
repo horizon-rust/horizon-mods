@@ -841,3 +841,5 @@ pub mod smp_switch;
 pub mod smp_teams;
 #[path = "rules/smp_trade.rs"]
 pub mod smp_trade;
+#[path = "rules/smp_trash.rs"]
+pub mod smp_trash;

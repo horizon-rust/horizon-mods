@@ -271,6 +271,11 @@ pub const TOPICS: [Topic; 11] = [
                 &["Shows how long you have played."],
             ),
             e(
+                "minecraft:lava_bucket",
+                "/trash",
+                &["Opens a menu to destroy items you don't want."],
+            ),
+            e(
                 "minecraft:item_frame",
                 "/sidebar",
                 &["Shows or hides the scoreboard."],

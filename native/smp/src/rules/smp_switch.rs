@@ -22,7 +22,7 @@ pub const COMMANDS: [&str; 1] = ["smp"];
 pub enum Part {
     /// Balances, `/pay`, `/eco` and the daily reward.
     Economy,
-    /// `/worth`, `/sell`, `/buy`, `/shop`, `/market`.
+    /// `/worth`, `/sell`, `/buy`, `/shop`, `/market`, `/trash`.
     Market,
     /// `/ah`.
     Auction,
@@ -90,7 +90,9 @@ impl Part {
     pub fn of_command(word: &str) -> Option<Part> {
         Some(match word {
             "balance" | "bal" | "pay" | "baltop" | "eco" | "money" | "chunkloader" => Part::Economy,
-            "worth" | "sell" | "buy" | "shop" | "market" | "order" | "orders" => Part::Market,
+            "worth" | "sell" | "buy" | "shop" | "market" | "order" | "orders" | "trash" => {
+                Part::Market
+            }
             "ah" => Part::Auction,
             "trade" => Part::Trades,
             "coinflip" | "lottery" | "casino" => Part::Gambling,
@@ -373,6 +375,7 @@ mod tests {
             &super::super::smp_board::COMMANDS,
             &super::super::smp_nick::COMMANDS,
             &super::super::smp_proximity::COMMANDS,
+            &super::super::smp_trash::COMMANDS,
         ];
         for word in glue.into_iter().chain(parts.into_iter().flatten().copied()) {
             assert!(Part::of_command(word).is_some(), "{word}");

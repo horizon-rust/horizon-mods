@@ -36,6 +36,7 @@ use crate::{
     smp_switch::{self, Part, Switches},
     smp_teams::{self, Teams},
     smp_trade::{self, Act, Cell, Trades},
+    smp_trash::{self, Trash},
     text::{self, Text, TextExt},
     trade_escrow::{EscrowSide, EscrowStep, MailOut, TradeEscrow},
 };
@@ -116,6 +117,8 @@ pub struct Smp {
     loaders: loaders::Loaders,
     /// The `/guide` menus open: each player's window and the topic they are reading (None: the home page).
     guide_menus: std::collections::HashMap<u128, (i32, Option<usize>)>,
+    /// The `/trash` menus open, and the stacks picked in each.
+    trash: Trash<ItemStack>,
     order_menus: HashMap<u128, orders::View>,
     quotes: HashMap<u128, HashMap<usize, orders::Button>>,
     /// When `web/market.json` was last written (ms).
@@ -272,6 +275,8 @@ mod sign_input;
 mod teams;
 #[path = "trading.rs"]
 mod trading;
+#[path = "trash_glue.rs"]
+mod trash;
 
 static STATE: StateLock = StateLock(Mutex::new(None));
 
@@ -529,6 +534,7 @@ fn open(dir: PathBuf, host: &dyn mod_api::Host) -> Smp {
         claim_menus: Default::default(),
         loaders,
         guide_menus: Default::default(),
+        trash: Default::default(),
         order_menus: Default::default(),
         quotes: Default::default(),
         market_web: 0,
@@ -885,6 +891,7 @@ pub fn commands(commands: &mut Vec<Usage>) {
         "tpdeny help",
         "rules",
         "guide",
+        "trash",
         "back",
         "rtp",
         "rtp help",
@@ -2486,6 +2493,7 @@ pub(crate) fn disabled_words(host: &mut dyn mod_api::ServerHost) -> Vec<&'static
     let claims = smp.claims.as_ref().is_ok_and(|c| c.config.enabled);
     WORDS
         .into_iter()
+        .chain(smp_trash::COMMANDS)
         .filter(|&word| {
             let part_off = Part::of_command(word).is_some_and(|p| !smp.switches.on(p));
             part_off
@@ -2526,6 +2534,7 @@ pub(crate) fn perform(
         &smp_ledger::COMMANDS,
         &smp_admin::COMMANDS,
         &smp_teams::COMMANDS,
+        &smp_trash::COMMANDS,
     ];
     if !ours.iter().any(|c| c.contains(&word)) {
         return;
@@ -2786,6 +2795,8 @@ pub(crate) fn perform(
         }
     } else if word == "guide" {
         open_guide(game, smp, &me)
+    } else if smp_trash::COMMANDS.contains(&word) {
+        trash::open(game, smp, &me)
     } else if matches!(word, "rtp" | "wild")
         && line.split_whitespace().nth(1).is_none()
         && smp
@@ -2942,6 +2953,7 @@ fn is_smp_command(word: &str) -> bool {
         &smp_switch::COMMANDS,
         &smp_ledger::COMMANDS,
         &smp_admin::COMMANDS,
+        &smp_trash::COMMANDS,
         &["pingsound"],
     ];
     ours.iter().any(|c| c.contains(&word))
@@ -4240,6 +4252,10 @@ pub(crate) fn menu_clicked(
         guide_clicked(game, smp, uuid, slot);
         return;
     }
+    if smp.trash.owns(uuid, window) {
+        trash::clicked(game, smp, uuid, slot);
+        return;
+    }
     if smp.rtp_menus.get(&uuid) == Some(&window) {
         let area = match usize::try_from(slot) {
             Ok(RTP_NEAR) => "near",
@@ -4346,6 +4362,7 @@ fn menu_part(smp: &Smp, uuid: u128, window: i32) -> Option<Part> {
             .get(&uuid)
             .is_some_and(|v| v.window == window)
         || sell::owns(smp, uuid, window)
+        || smp.trash.owns(uuid, window)
     {
         return Some(Part::Market);
     }
@@ -4591,6 +4608,10 @@ pub(crate) fn menu_closed(game: &mut Game<'_>, uuid: u128, window: i32) {
     }
     if smp.guide_menus.get(&uuid).is_some_and(|m| m.0 == window) {
         smp.guide_menus.remove(&uuid);
+        return;
+    }
+    if smp.trash.owns(uuid, window) {
+        smp.trash.forget(uuid);
         return;
     }
     if smp.rtp_menus.get(&uuid) == Some(&window) {
@@ -7232,6 +7253,7 @@ fn clear_trading_sessions(game: &mut Game<'_>, smp: &mut Smp, now: i64) {
                 .push(sleep);
         }
         smp.claim_menus.remove(&uuid);
+        smp.trash.forget(uuid);
         smp.loaders.menus.remove(&uuid);
         trading::reset(smp, uuid);
         smp.market.pending_orders.remove(&uuid);

@@ -51,6 +51,7 @@ header and footer).
 | `/rtp [near\|spread]`, `/wild` | opens a menu: near the spawn (within 500 blocks) or spread out (500 to 10,000 blocks, the default). `/rtp near` and `/rtp spread` skip the menu. Random safe spot, in the Overworld only; once every 10 seconds |
 | `/rules` | the server's rules |
 | `/guide` | a chest menu that explains the SMP: a home page of topics (economy, market, auction house, land claims, homes, teleporting, teams, trading, chat, rules and reports, getting started); the rules page lists the server's own rules, one item each. Click a topic for a page with one item per command; the arrow goes back. Read-only: a click moves nothing |
+| `/trash` | opens a chest menu to destroy items for good. Click stacks of your inventory to pick them (click one in the menu to keep it), then click the lava bucket to destroy what you picked. Nothing leaves your inventory before that, so closing the menu, leaving or dying loses nothing. A stack that changed after you picked it is kept. Worn armor and the off hand can't be picked. The server's log notes what was destroyed. `/smp off market` turns it off |
 | `/back` | back to where you died, or where your last teleport took you from (warmup and cooldown as any teleport) |
 | `/playtime [player]` | how long you (or a player who is on) have played here; AFK time doesn't count |
 | `/claim`, `/claim info`, `/unclaim` | claims the chunk you stand in (all its height), says whose it is, frees it (`smp.claims.override`: anyone's) |
@@ -511,7 +512,7 @@ The currency is earned in game only: it can't be bought with real money or cashe
 **Emergency switches.** A holder of `smp.switch` turns parts of the SMP off while the server runs: `/smp off`
 (everything but land protection), `/smp off <part> [reason]`, `/smp on [part]`, `/smp status` (what is off, by whom,
 when and why). Parts: `economy` (balances, `/pay`, `/eco`, the daily
-reward), `market` (`/worth`, `/sell`, `/buy`, `/shop`, `/market`), `auction`, `trades`, `gambling` (coinflips, the
+reward), `market` (`/worth`, `/sell`, `/buy`, `/shop`, `/market`, `/trash`), `auction`, `trades`, `gambling` (coinflips, the
 lottery, the casino), `places` (spawn, homes, warps, `/tpa`, `/tpahere`, `/back`), `claims` (land protection and
 `/claim`: only by name, `/smp off claims`), `board` (the sidebar and the Tab list's header and footer), `presence`
 (welcomes, AFK, the commands' rate limit), `nicks`, `chat` (`/pc`), `teams`. A part that is off answers its commands with "... is

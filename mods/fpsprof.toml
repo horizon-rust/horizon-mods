@@ -1,0 +1,63 @@
+id = "fpsprof"
+kind = "native-mod"
+name = "FPS Profiler"
+summary = "Measures FPS and long frames (/fps). Once a minute it sends a short FPS and ping summary to a server that asks for it; you can turn that off."
+description = """
+Measures the client's FPS and its long frames. On a server that asks for it, it also tells that server once a minute
+how the game ran, so its owner can see who lags and why.
+
+## Commands (typed in chat, run on the client)
+
+- `/fps start [seconds]`: measure (20 s, at most 120). A summary in chat, the full report in `<game folder>/fpsprof/fps-<time>.md`.
+- `/fps stop`: finish early.
+- `/fps hud`: FPS, 1% low and the longest frame in a corner of the screen.
+- `/fps report on|off`: whether the summary is sent to the server.
+- `/fps folder`: where the reports are.
+
+The texts are in Ukrainian. What a frame is spent on is shown by the game's own profiler: `/profiler start client`, then `/profiler stop`.
+
+## What it sends, and to whom
+
+**Sending is on by default. Turn it off with `/fps report off`**; the choice stays (file `config/fpsprof-report-off`).
+
+Once a minute, 37 bytes: a format version and the 18 numbers below. They go only to the Minecraft server you are
+playing on, over the game's own connection, and only if that server runs the matching mod `fpsprof_server`. On any
+other server and in single player nothing is sent. The server knows your nickname already and stores it with the numbers.
+
+| Field | What it is |
+|---|---|
+| seconds, background_s | seconds in the summary; how many of them the window was in the background (those frames don't count) |
+| fps_x10, low1_x10 | average FPS and the FPS of the slowest 1% of frames, times 10 |
+| max_ms, over50, over100, over250 | the longest frame; frames longer than 50, 100, 250 ms |
+| slow_with_chunks, chunks | frames over 50 ms in which a new chunk arrived; chunks that arrived |
+| ping, ping_max, jitter_x10 | the mod's own ping every 5 s: average, highest, mean difference between neighbours (times 10) |
+| pings_sent, pings_lost | pings sent; pings without an answer before the next one |
+| blocks, blocks_undone | blocks the player placed or broke; how many of them the server put back |
+| render_distance | the render distance setting |
+
+It does not collect coordinates, chat, inventory, file names, hardware or IP addresses. The first 10 s after joining don't count.
+
+## What it does and doesn't do
+
+- **Files:** writes reports to `fpsprof/` when you run `/fps start`, and the file `config/fpsprof-report-off`. Reads nothing else.
+- **Network:** no connections of its own; only the summary and the pings above, inside the game's connection.
+- No downloads, nothing started.
+
+MIT licensed.
+"""
+authors = ["roman25565"]
+owners = ["roman25565"]
+owner_ids = [94702486]
+license = "MIT"
+source = "https://github.com/roman25565/fpsprof-horizon"
+icon = "icons/fpsprof.png"
+categories = ["utility", "management"]
+tags = ["fps", "profiler", "performance", "progress"]
+
+[[versions]]
+version = "0.3.0"
+published = "2026-12-26"
+game = "26.4.1"
+file = "fpsprof-0.3.0.hmod"
+sha256 = "5ffbbfdda2a76da74bee5c1b6edc1168f01fd9e8eba147e8ee81807efa19ea01"
+changelog = "First registry release. For Horizon 26.4.1, mod API only (pinned to fe2aeab); checked on Nightly 2026-12-24 (ee172b7)."

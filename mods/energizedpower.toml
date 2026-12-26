@@ -37,9 +37,9 @@ categories = ["technology"]
 tags = ["energy", "solar", "cables", "battery", "port", "tech"]
 
 [[versions]]
-version = "0.3.0"
+version = "0.3.1"
 published = "2026-12-26"
 game = "26.4.1"
-file = "energizedpower-0.3.0.hmod"
-sha256 = "73f2b2cbd5374d06a3ea86c8558f95215657f26de367d2fcb5d2c97e594694c1"
+file = "energizedpower-0.3.1.hmod"
+sha256 = "92c015a8fa67ec33ab0e06a37cf7bede5108cb71f59a2721b42b3737ebaca3b1"
 changelog = "The whole mod: machines, fluids, conveyor belts, auto crafters, teleporters, the guide book and the electrician."

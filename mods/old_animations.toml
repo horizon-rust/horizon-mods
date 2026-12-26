@@ -21,8 +21,9 @@ owners = ["vtlinneverdie-max"]
 owner_ids = [284268053]
 license = "MIT"
 source = "https://github.com/vtlinneverdie-max/horizon-1.7-old-animations"
+icon = "icons/old_animations.png"
 categories = ["utility"]
-tags = ["1.7", "old-animations", "blockhit", "pvp", "animation", "first-person"]
+tags = ["mc-1-7", "old-animations", "blockhit", "pvp", "animation", "first-person"]
 
 [[versions]]
 version = "0.1.0"

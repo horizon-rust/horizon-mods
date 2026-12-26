@@ -36,12 +36,12 @@ categories = ["game-mechanics", "utility"]
 tags = ["farming", "crops", "growth", "accelerator", "plant", "agriculture", "harvest", "tick", "speed", "hopper"]
 
 [[versions]]
-version = "0.1.2"
+version = "0.1.3"
 published = "2026-12-26"
 game = "26.4.1"
-file = "seedheart-0.1.2.hmod"
-sha256 = "eb1b6f53b1d6a55ad960553f97bc93412c4c3cb1599c6c901e17b103385c9744"
-changelog = """Seed Heart 0.1.2: added lily-pad-style placement on still water sources (`level=0`) with multipart roots (heart stays standing and hides/shows roots when water changes), growth acceleration for sugar cane/cactus/bamboo (vanilla max heights, base-only ticking), item NBT persistence for Level/Progress with `max_stack_size = 1` and localized translatable item name when used, recipe fixes from 0.1.1 (`#minecraft:planks` + recipe-book unlock advancement), and expanded localization from 8 to 15 languages."""
+file = "seedheart-0.1.3.hmod"
+sha256 = "3b49f4f3b14f93ab6c139bc1fae2460bb5990caf26a32642c7164cf317b321c1"
+changelog = """Seed Heart 0.1.3: fixed water-surface placement without cancelling solid-block clicks (`use_on` only intercepts when vanilla would replace `minecraft:water`, walking up to the surface source), replaced `clear` with exact-slot decrement (`player.selected_slot` / offhand `40` + `set_inventory_slot`) verified after block placement, aligned `es_es`/`fr_fr`/`ja_jp` item names (15 languages total). Includes all 0.1.2 features (roots over water, sugar cane/cactus/bamboo growth, item NBT persistence with `max_stack_size = 1` and localized level/progress name, `#minecraft:planks` recipe + recipe-book unlock advancement)."""
 
 [[versions]]
 version = "0.1.0"

@@ -1,31 +1,30 @@
 id = "energizedpower"
 kind = "mod"
 name = "Energized Power"
-summary = "Coal engines, solar panels, cables, battery boxes, chargers and an alloy furnace. The first part of a port of JDDev0's mod."
+summary = "Generators, cables, machines, fluids, conveyor belts, auto crafters and teleporters: a port of JDDev0's mod."
 description = """
 A port of [Energized Power](https://github.com/JDDev0/EnergizedPower) by JDDev0 (MIT). JDDev0 did not make this port and does not support it.
 
 ### What is in it
 
-- **Power:** a coal engine and seven tiers of solar panels.
-- **Cables** in six tiers, which join up and share energy evenly.
-- **Storage:** battery boxes, batteries of eight tiers, and an energy analyzer.
-- **Charger and uncharger:** for any item that holds energy. The charger also makes energized copper.
-- **Alloy Furnace:** steel, redstone alloy and advanced alloy, from ordinary fuel. Hover over its arrow for the recipes.
-- **Materials:** tin ore in the overworld, plates, wires, hammers and a cutter.
+- **Power:** coal engine, solar panels, heat, thermal and lightning generators, cables, transformers, battery boxes and batteries.
+- **Machines:** crushing, pulverizing, sawing, pressing, smelting, assembling, growing crystals and plants, filtering and more, with upgrade modules. A recipe list beside each screen puts the ingredients in.
+- **Fluids and items:** tanks, pipes, pumps, conveyor belts, silos, experience storages and auto crafters.
+- **Travel and more:** teleporters, battery box minecarts, weather and time controllers, pocket charger and coal engine.
+- **World:** the guide book, an electrician villager, structures, paintings and advancements.
 
 It gives and takes FE, so it can power machines of other mods.
 
 ### Good to know
 
-- This is the first part. The other machines, fluids, transformers, conveyors and upgrades are not made yet.
-- Some numbers are estimates, because they were not found in the original's data or documents: the energy from a fuel, how solar panels follow the sun and the weather, and the wear of tools. The README lists them all.
-- JEI can't show the alloy furnace's and the charger's recipes yet.
+- Which faces of a machine give and take can't be set, and there is no config file.
+- Auto crafters make shaped, shapeless and transmute recipes only.
+- Some numbers are estimates, because they were not found in the original's data or documents, such as the price of a teleport. The README lists them all.
 - Some textures were drawn anew for this port.
 
 ### State
 
-An early version, opened for a short time in single player only. Not every machine was tried, and multiplayer was not. The server and every player need the mod. Please report problems in the source repository.
+Tried in single player only. Not every machine was tried, and multiplayer was not. The server and every player need the mod. Please report problems in the source repository.
 
 Made with AI help (Claude), from the original's data files and documents. Its Java was not read."""
 authors = ["JDDev0 (original mod)", "Igor (port)"]
@@ -38,9 +37,9 @@ categories = ["technology"]
 tags = ["energy", "solar", "cables", "battery", "port", "tech"]
 
 [[versions]]
-version = "0.1.0"
+version = "0.3.0"
 published = "2026-12-26"
 game = "26.4.1"
-file = "energizedpower-0.1.0.hmod"
-sha256 = "b3efdc44959d4f5ff31c53d010c933d8e5c400dd428d698ef3a65ee241272d78"
-changelog = "First version of the port: power, storage and the alloy furnace."
+file = "energizedpower-0.3.0.hmod"
+sha256 = "73f2b2cbd5374d06a3ea86c8558f95215657f26de367d2fcb5d2c97e594694c1"
+changelog = "The whole mod: machines, fluids, conveyor belts, auto crafters, teleporters, the guide book and the electrician."

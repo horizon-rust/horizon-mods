@@ -189,6 +189,22 @@ A missing SDK or an unverified result requires manual investigation.
 Test the package in the matching game before submitting the usual registry PR. The workflow
 has read-only permissions. It never signs, stages or publishes packages.
 
+## Rebuilding Wasm mods after an SDK change
+
+`scripts/rebuild_wasm.py` rebuilds every Wasm mod made for another SDK from its published source,
+starts the released game with the old and the new package, and writes the table. It runs authors'
+build scripts and mods, so run it on a throwaway machine with no secrets, such as a Blacksmith
+testbox, with `<out>` outside any folder that has a `.cargo/config.toml`:
+
+```sh
+sudo apt-get install -y mesa-vulkan-drivers libvulkan1 xvfb
+sudo prlimit --pid $$ --stack=unlimited:unlimited
+python3 -I scripts/rebuild_wasm.py . <sdk commit> /var/tmp/rebuild --tool path/to/cargo-horizon-mod
+```
+
+It publishes nothing. Only an entry's owners add versions, so a community mod's package and
+`source.diff` go to its author.
+
 ## Build and publication trust
 
 The old `native.yml` and `native-compat.yml`, their source-application/check/trace/package tools and mutable

@@ -18,6 +18,7 @@ owner_ids = [152797135]
 license = "MIT"
 source = "https://github.com/Reizyk/inventory-hud-next"
 icon = "icons/inventory_hud_next.png"
+categories = ["utility"]
 
 [[versions]]
 version = "1.0.0"

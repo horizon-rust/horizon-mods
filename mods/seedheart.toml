@@ -33,7 +33,7 @@ owner_ids = [204201845]
 license = "MIT"
 source = "https://github.com/glitchsnake/seedheart"
 icon = "icons/seedheart.png"
-categories = ["game-mechanics", "blocks", "utility"]
+categories = ["game-mechanics", "utility"]
 tags = ["farming", "crops", "growth", "accelerator", "plant", "agriculture", "harvest", "tick", "speed", "hopper"]
 
 [[versions]]

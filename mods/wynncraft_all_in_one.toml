@@ -9,7 +9,8 @@ One mod for [Wynncraft](https://wynncraft.com), in place of a folder full of the
 
 ## Features
 
-- **Map and minimap** with quests, services, caves, gathering nodes, guild territories and waypoints
+- **Map and minimap** with quests, services, caves, gathering nodes, guild territories and waypoints; towns with the level they are for
+- **Party and guild:** health of party members, and a beacon where party and guild members are
 - **Quests:** what to do next for the tracked activity, a marker to it, daily and weekly objectives
 - **Items:** roll percentages and ranges, reroll chances, comparing, an item guide, a crafter, a build planner and ability trees
 - **Inventory:** locked slots, favourites, tiers and uses on icons, search in banks, a memory of the bank pages you have opened
@@ -33,10 +34,12 @@ This mod is made for a multiplayer server. **Some of its features may not be all
 - holding back healing potions while your health is high
 - the click guard in guild raids
 
+The **party and guild beacons** (on by default) can be seen through walls, as markers on the screen. They only show players whose place Wynncraft itself tells you, through its public API or as members of your own party, and no other players, mobs or blocks.
+
 ## Network
 
 - `audio.voicesofwynn.com`: the recording of each line of dialogue, as an NPC says it. **On by default**, so that server sees your address and which lines you hear. Turn it off under Settings, Chat, Voices.
-- `api.wynncraft.com`: when you look something up.
+- `api.wynncraft.com`: when you look something up, and every 15 seconds while you play on Wynncraft, to ask where the party and guild members are who share their place with you. **On by default.** Wynncraft knows you by your address. Turn off the party and guild beacons and the party bars under Settings, Overlays, and it stops.
 - `api.wynnpool.com`: item weights, off by default.
 
 It sends nothing else. There is no telemetry.
@@ -62,6 +65,14 @@ icon = "icons/wynncraft_all_in_one.png"
 categories = ["utility"]
 tags = ["wynncraft", "map", "minimap", "quests", "hud", "tooltips", "port"]
 screenshots = ["screenshots/wynncraft_all_in_one/tracker.jpg", "screenshots/wynncraft_all_in_one/content-book.jpg", "screenshots/wynncraft_all_in_one/market.jpg", "screenshots/wynncraft_all_in_one/seaskipper.jpg", "screenshots/wynncraft_all_in_one/quests.jpg", "screenshots/wynncraft_all_in_one/spells.jpg"]
+
+[[versions]]
+version = "0.20.0"
+published = "2026-12-26"
+game = "26.4.1"
+file = "wynncraft_all_in_one.hmod"
+sha256 = "dbd35bc8d82898854fe92c5d516ef86c3f35efbe71afe81512c993dacdf1733c"
+changelog = "Health of party members, beacons on party and guild members, town levels on the map and names you can press to mark a place, and a better level search for items."
 
 [[versions]]
 version = "0.19.1"

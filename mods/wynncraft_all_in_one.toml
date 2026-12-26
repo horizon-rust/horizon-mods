@@ -45,6 +45,10 @@ The **party and guild beacons** (on by default) can be seen through walls, as ma
 
 It sends nothing else. There is no telemetry.
 
+## Support
+
+The mod is free, with nothing locked. If you like it, you can [buy its maker a coffee on Ko-fi](https://ko-fi.com/csanad213_wynncraft_all_in_one). The mod has a button for it in the main menu (it can be turned off under Settings, Overlays), and in its own menu; the game asks before it opens the page.
+
 ## Credits
 
 - [Wynntils](https://github.com/Wynntils/Wynntils) (LGPL-3.0): map, waypoint, quest, party, inventory, tooltip and overlay features ported to Rust; icons and map borders
@@ -66,6 +70,14 @@ icon = "icons/wynncraft_all_in_one.png"
 categories = ["utility"]
 tags = ["wynncraft", "map", "minimap", "quests", "hud", "tooltips", "port"]
 screenshots = ["screenshots/wynncraft_all_in_one/tracker.jpg", "screenshots/wynncraft_all_in_one/content-book.jpg", "screenshots/wynncraft_all_in_one/market.jpg", "screenshots/wynncraft_all_in_one/seaskipper.jpg", "screenshots/wynncraft_all_in_one/quests.jpg", "screenshots/wynncraft_all_in_one/spells.jpg"]
+
+[[versions]]
+version = "0.22.0"
+published = "2026-12-26"
+game = "26.4.1"
+file = "wynncraft_all_in_one.hmod"
+sha256 = "af3957ad8abccff68c89c7ac9dbf13403af7fd496982245015ba735759f612d9"
+changelog = "A support page and buttons for Ko-fi. The mod stays free, with nothing locked."
 
 [[versions]]
 version = "0.21.0"

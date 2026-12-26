@@ -37,9 +37,9 @@ categories = ["technology", "game-mechanics"]
 tags = ["crafting", "automation", "singularity", "port", "tech", "recipes"]
 
 [[versions]]
-version = "0.1.0"
+version = "0.1.1"
 published = "2026-12-26"
 game = "26.4.1"
-file = "extendedcrafting-0.1.0.hmod"
-sha256 = "32c9caafc692e14d57c10ae70791fd2f49eb9156b5369dcc81168c5a68c47db3"
+file = "extendedcrafting-0.1.1.hmod"
+sha256 = "aabfa7a83741f83bd208779502a76d5388cf8b9dacf2ca396ee24565ab112672"
 changelog = "First version of the port."

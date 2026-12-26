@@ -30,9 +30,9 @@ categories = ["technology", "magic", "equipment"]
 tags = ["emc", "transmutation", "alchemy", "tools", "port"]
 
 [[versions]]
-version = "1.0.0"
-published = "2026-12-26"
+version = "1.0.1"
+published = "2026-12-27"
 game = "26.4.1"
 file = "transmuta.hmod"
-sha256 = "55a8de9c25643b846e082fd530adfbe3c1d5b93d601df7506de25202f8f0470f"
+sha256 = "f96d13817fc293a4fbe0d9cd72e47572c68b81af262c493ba8783f5aaa434e6d"
 changelog = "First release."

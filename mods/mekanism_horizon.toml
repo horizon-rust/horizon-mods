@@ -5,7 +5,7 @@ summary = "All of Mekanism for Horizon: machines, ore processing, chemicals, ene
 description = """
 A native Rust port of [Mekanism](https://github.com/mekanism/Mekanism) (10.8) for Horizon on Minecraft 26.4.1 (version 0.2.1 for 26.3), by Aidan C. Brady and the Mekanism contributors, with all four modules in one mod: **Mekanism**, **Generators**, **Additions** and **Tools**. Mekanism's own textures, models, sounds, translations, recipes and loot tables are converted from its source, and everything keeps Mekanism's ids (`mekanism:`, `mekanismgenerators:`, `mekanismadditions:`, `mekanismtools:`).
 
-**Testing wanted.** Version 0.6.0 matches Mekanism's code on 412 of the 427 audited features (13 wait for Horizon's mod API) and passes 91 in-game tests, but this is a large port and it is still being tested, and nobody has tried it with two players yet: please play it and [report what breaks](https://github.com/thomasxd24/horizon-mekanism/issues/new/choose) on GitHub, not to the Mekanism team.
+**Testing wanted.** Version 0.6.1 matches Mekanism's code on 412 of the 427 audited features (13 wait for Horizon's mod API) and passes 92 in-game tests, but this is a large port and it is still being tested, and nobody has tried it with two players yet: please play it and [report what breaks](https://github.com/thomasxd24/horizon-mekanism/issues/new/choose) on GitHub, not to the Mekanism team.
 
 ### What's ported
 
@@ -20,7 +20,7 @@ The port's [parity audit](https://github.com/thomasxd24/horizon-mekanism/blob/ma
 
 ### Not there yet
 
-Machines, personal chests and plastic fence gates can't hold water or lava ([#69](https://github.com/thomasxd24/horizon-mekanism/issues/69)). A few features wait for Horizon's mod API ([API gaps](https://github.com/thomasxd24/horizon-mekanism/blob/main/docs/API_GAPS.md)): voice chat on the walkie-talkies, the MekaSuit's boots on powder snow, and the enchantment glint of gear on armour stands.
+Machines, personal chests, cables, pipes and plastic fence gates can't hold water or lava ([#69](https://github.com/thomasxd24/horizon-mekanism/issues/69)). A few features wait for Horizon's mod API ([API gaps](https://github.com/thomasxd24/horizon-mekanism/blob/main/docs/API_GAPS.md)): voice chat on the walkie-talkies, the MekaSuit's boots on powder snow, and the enchantment glint of gear on armour stands.
 
 ### Good to know
 
@@ -42,6 +42,19 @@ screenshots = ["screenshots/mekanism_horizon/1.jpg", "screenshots/mekanism_horiz
 categories = ["technology"]
 tags = ["mekanism", "port", "machines", "energy", "ore-processing", "chemicals", "generators", "multiblock", "automation", "testing"]
 key = "RWQE/aH0Z+eq1xhK0sU6Pgxu5QVgPXPMCST8ZVeMSIMYeZ5vzSuXQ0tH"
+
+[[versions]]
+version = "0.6.1"
+published = "2026-12-26"
+game = "26.4.1"
+file = "mekanism_horizon-0.6.1.hmod"
+sha256 = "f5c43801730fdc2a4b4aaeee1ed665a92844263be5a12025035b457698b7857b"
+signature = """
+untrusted comment: signature from minisign secret key
+RUQE/aH0Z+eq1xyR/jjOZ4OiRrsaJiWorwGTtL3vTQVFaBLhXsIMDiTV93QsrVZkCQEBPF8JVo9nZmYsDK3sRbvCv+a6tjzz+g4=
+trusted comment: mekanism_horizon 0.6.1 (thomasxd24/horizon-mekanism@864924e)
+I/DRs7OmO4B3G8eOW/pAE62WC4uUFIVMkdyj0nxyih8wL+ITelrkj48i9euboqqc0weuMmKYGs8xCnb5/tHkDg=="""
+changelog = """Fixed: machine sounds that kept playing after the machine was broken or you left its area. Fixed: machine screens that flickered while a pressurized tube filled the machine. Fixed: baby wither skeletons that filled the log with errors; the sword a baby mob holds now counts in its attacks. Worlds, items and settings stay the same. Known limits: machines and other blocks can't hold water or lava yet (water waits for a fix in Horizon), walkie-talkies have no voice chat, gear on armour stands has no glint, and it hasn't been tried with two players. Built by CI from thomasxd24/horizon-mekanism@864924e (Horizon 4d72ee1)."""
 
 [[versions]]
 version = "0.6.0"

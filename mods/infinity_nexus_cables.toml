@@ -93,6 +93,14 @@ categories = ["technology"]
 tags = ["cables", "technology", "infinity-nexus"]
 
 [[versions]]
+version = "1.0.2"
+published = "2026-12-26"
+game = "26.4.1"
+file = "infinity_nexus_cables.hmod"
+sha256 = "f4def2ba70a93df90337a73c5bfdc65524c5b24d45e76999ce9f87a694506a24"
+changelog = "Code polish and minimal fixes."
+
+[[versions]]
 version = "1.0.1"
 published = "2026-12-24"
 game = "26.4.1"

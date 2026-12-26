@@ -93,6 +93,14 @@ categories = ["library"]
 tags = ["library", "infinity-nexus"]
 
 [[versions]]
+version = "1.0.2"
+published = "2026-12-26"
+game = "26.4.1"
+file = "infinity_nexus_core.hmod"
+sha256 = "015f388ae694bba7ca30123d6a6e6a059b5ec66462af0b53877322ab273f8a3f"
+changelog = "Code polish and minimal fixes."
+
+[[versions]]
 version = "1.0.1"
 published = "2026-12-24"
 game = "26.4.1"

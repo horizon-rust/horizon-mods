@@ -107,6 +107,14 @@ categories = ["technology"]
 tags = ["miner", "technology", "infinity-nexus"]
 
 [[versions]]
+version = "1.0.3"
+published = "2026-12-26"
+game = "26.4.1"
+file = "infinity_nexus_miner.hmod"
+sha256 = "f274f6c20129a7b8d9b1377a42be75827c8b4654420014ff9bf9576d78c5f7db"
+changelog = "Code polish and minimal fixes."
+
+[[versions]]
 version = "1.0.2"
 published = "2026-12-24"
 game = "26.4.1"

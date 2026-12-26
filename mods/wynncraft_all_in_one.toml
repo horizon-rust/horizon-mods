@@ -73,11 +73,11 @@ tags = ["wynncraft", "map", "minimap", "quests", "hud", "tooltips", "port"]
 screenshots = ["screenshots/wynncraft_all_in_one/tracker.jpg", "screenshots/wynncraft_all_in_one/content-book.jpg", "screenshots/wynncraft_all_in_one/market.jpg", "screenshots/wynncraft_all_in_one/seaskipper.jpg", "screenshots/wynncraft_all_in_one/quests.jpg", "screenshots/wynncraft_all_in_one/spells.jpg"]
 
 [[versions]]
-version = "0.25.0"
+version = "0.25.1"
 published = "2026-12-26"
 game = "26.4.1"
 file = "wynncraft_all_in_one.hmod"
-sha256 = "9e68002f2dc7aac40408c1cb0ef7a0445cfb500002b1601c36c7710544b8336c"
+sha256 = "246f8a9a46ac1b5f092b1e876856424d3b6c8d3ceff0881ffa31e414138a1b5c"
 changelog = "Voices of Wynn recognizes Wynncraft's dialogue, only one beam for the tracked activity, a waypoint editor that keeps the icon in the middle of the map, and a sound for placed markers."
 
 [[versions]]

@@ -1,7 +1,7 @@
 id = "progress"
 kind = "native-mod"
 name = "Progress"
-summary = "One install for the Progress server: brings its 9 client mods (login check, keys and perk screens, stack sizes, building, schematics, Create, map, FPS profiler)."
+summary = "One install for the Progress server: its 9 client mods (login check, keys and perk screens, stack sizes, building, schematics, Create, map, FPS profiler)."
 description = """
 The mod to install for players of the Progress server. It has no code of its own: it lists the server's client mods as dependencies, pinned by version, so the launcher installs all of them with it. The same set also comes as the modpack **Progress: Server Pack** (`hub_pack`).
 

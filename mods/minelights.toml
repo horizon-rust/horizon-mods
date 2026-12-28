@@ -5,7 +5,7 @@ summary = "MineLights brings RGB lighting integrations to Horizon."
 description = """
 MineLights is a Minecraft Fabric, Quilt, Forge, NeoForge and [Horizon](https://playhorizon.dev/mods/minelights) mod that brings your world to life with dynamic RGB lighting effects for your peripherals. It targets Minecraft versions from 1.14.3 onward on Fabric, 1.14.4 onward on Quilt, Forge releases from 1.7.2 onward, NeoForge releases from 1.20.2 onward and Horizon releases from 26.3 onward.
 
-Supported versions: Horizon `26.3 - 26.4.1` (latest `2.4.3-26.4.1` targets Minecraft `26.4.1` on Horizon commit `0ee5716f88bfaa425dfff7755b64244b5e99f17d`; older `26.3` is covered by `2.4.1`). Horizon Launcher compiles it for the pinned build. Native code runs with your account permissions and requires enabling native-code trust in the launcher.
+Supported versions: Horizon `26.3 - 26.4.1` (latest `2.4.3` targets Minecraft `26.4.1` on Horizon commit `0ee5716f88bfaa425dfff7755b64244b5e99f17d`; older `26.3` is covered by `2.4.1`). Horizon Launcher compiles it for the pinned build. Native code runs with your account permissions and requires enabling native-code trust in the launcher.
 
 *Also available for Java Minecraft (Fabric, Quilt, Forge, and NeoForge) on [Modrinth](https://modrinth.com/mod/minelights).*
 
@@ -72,28 +72,28 @@ Supported versions: Horizon `26.3 - 26.4.1` (latest `2.4.3-26.4.1` targets Minec
 
 ```text
 /minelights
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ help
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ list
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ get <setting|all>
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ set <setting> <value>
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ toggle <setting>
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ confirm
-Ã¢â€â€š   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ server-autostart
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ devices [clear]
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ device <number> <on|off>
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ refresh
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ check-update
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ server
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ status
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ list
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ import <path>
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ remove <server-id>
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ stop [server-id]
-Ã¢â€â€š   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ check-update
-Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ openrgb
-    Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ list
-    Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ add <host> <port>
-    Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ remove <number>
+├── help
+├── list
+├── get <setting|all>
+├── set <setting> <value>
+├── toggle <setting>
+├── confirm
+│   └── server-autostart
+├── devices [clear]
+├── device <number> <on|off>
+├── refresh
+├── check-update
+├── server
+│   ├── status
+│   ├── list
+│   ├── import <path>
+│   ├── remove <server-id>
+│   ├── stop [server-id]
+│   └── check-update
+└── openrgb
+    ├── list
+    ├── add <host> <port>
+    └── remove <number>
 ```
 
 - **Examples**:
@@ -117,7 +117,6 @@ Supported versions: Horizon `26.3 - 26.4.1` (latest `2.4.3-26.4.1` targets Minec
 """
 authors = ["MegaBytesMe"]
 owners = ["megabytesme"]
-owner_ids = [57240557]
 license = "CC-BY-NC-SA-4.0"
 source = "https://github.com/megabytesme/MineLights/tree/71de1c7d3a52cdc071127cacd693c730ed6d899f/horizon"
 icon = "icons/minelights.png"
@@ -164,7 +163,7 @@ rUqRC4axC7MMeI9iKmtHFhH3/TI5p23BxJmWaMS0bRBiyMutBKZAaZgQLyZvgxQB50AQ30FfzwFiMoSr
 changelog = "Update MineLights 2.4.2-26.4.1 for Horizon 26.4.1 (ee172b7) with Ice Caves biome theme, freezing health bar effect, default outside-world lighting off, and the 6-argument ContextualBar::next mixin fix."
 
 [[versions]]
-version = "2.4.3-26.4.1"
+version = "2.4.3"
 published = "2026-12-28"
 game = "26.4.1"
 file = "minelights-2.4.3-26.4.1.hmod"

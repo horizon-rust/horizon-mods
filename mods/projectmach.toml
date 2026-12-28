@@ -16,7 +16,7 @@ An unofficial port of ProjecT MACH 1.1.11 (Forge 1.20.1) to Horizon, rebuilt in 
 
 Craft the Mach Drive Unit (a nether star in the middle, diamond blocks on its four sides, netherite ingots in the corners) or take it from the creative tab, and wear it as a chestplate. Jump twice to hover, V to go faster.
 
-**Multiplayer:** the mod gives survival flight. The drive is an item of this mod, so it exists only on servers whose host installed the mod. Some servers don't allow flight mods: check the rules first. Flying together with other players hasn't been tested yet.
+**Multiplayer:** the mod gives survival flight. The drive is an item of this mod, so it exists only on servers whose host installed the mod. The setting that allows flight without the drive (`requireDriveUnit`, on by default) can be turned off only in your own world and on those servers. Some servers don't allow flight mods: check the rules first. Flying together with other players hasn't been tested yet.
 
 **Known problems:** the overdrive is heavy on built-in graphics. Diving into the ground while CHUNK SKIP is on drops you through it and puts you back on the surface a moment later, as in the original.
 
@@ -26,7 +26,7 @@ authors = ["Spiral", "YppahnU982"]
 owners = ["CGSpiral"]
 owner_ids = [189662311]
 license = "MIT AND CC-BY-NC-SA-4.0 AND OFL-1.1"
-source = "https://github.com/CGSpiral/projectmach-horizon/tree/66072718adc7bceddba5910f12538320c9df73be"
+source = "https://github.com/CGSpiral/projectmach-horizon/tree/a68910a6d27ff5bb06ee8ee420030e5679690656"
 icon = "icons/projectmach.png"
 categories = ["transportation", "equipment"]
 tags = ["flight", "jetpack", "supersonic", "speed", "port"]
@@ -36,5 +36,5 @@ version = "1.1.11"
 published = "2026-12-28"
 game = "26.4.1"
 file = "ProjecT.MACH.hmod"
-sha256 = "c2991b31d544e2f01aea8b0d10da748445a68354f8e196cbaae8277804784a0b"
+sha256 = "847044e30fe865b1ed5c6ecdd9fd422cf0978c2d1778141aa91c4cab5ee89efa"
 changelog = "First version for Horizon, from ProjecT MACH 1.1.11 for Forge 1.20.1."

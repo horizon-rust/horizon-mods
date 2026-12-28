@@ -25,7 +25,7 @@ description = """Pure server-side native mod (`side = "server"`, `api = "0.2"`) 
   - **Classic slow regen**: food pinned at `20` with `0.0` saturation (full bar, infinite sprint, slow `4s / 0.5-heart` vanilla regen, no fast saturation regen).
   - **3D A* Steve AI bots**: `minecraft:mannequin` models with role-based AI (`Rusher`/`Defender`/`Collector`/`Balanced`), flank-biased pathfinding, Defender patrol 3 blocks ahead of beds, zero equipment drops, and full kill attribution + XP credit to human players.
 
-Pinned to Horizon `0342a42bd8279d6d5ba4b06ef6f3271b797f5667`, horizon-mixins `4b21053b491513f3991272cca1898e39889de06c`, game `26.4.1`, mod API `0.2`.
+Pinned to Horizon `0ee5716f88bfaa425dfff7755b64244b5e99f17d` (`nightly-2026-12-28-0ee5716`), horizon-mixins `4b21053b491513f3991272cca1898e39889de06c`, game `26.4.1`, mod API `0.2`.
 
 Licence: MIT (code and both embedded original maps, with map pack attribution in root `LICENSE`).
 Source: https://github.com/zhuimeng1233/BedWars-for-RustMC
@@ -40,12 +40,12 @@ categories = ["game-mechanics", "social"]
 tags = ["bedwars", "minigame", "server", "hub", "pvp", "horizon"]
 
 [[versions]]
-version = "0.2.0"
+version = "0.2.1"
 published = "2026-12-28"
 game = "26.4.1"
-file = "horizon_bedwars-0.2.0.hmod"
-sha256 = "bac659b9b3d8786d708c34ca31f952f2363f960e0d19afb7cccd2949a4b76089"
-changelog = "Upgrade autumn_garden_4x5 to v3.1 with dual symmetric 2F pavilion emerald gens (6 total), add void_y=-31 and symmetric team/ender chests to both maps, add data-driven Lobby Hub with Showcase Plaza (champion statues + Top 5 leaderboards) and 2-level Mode Selector, add Netherite Sword (96 XP) & permanent Netherite Armor (128 XP), unbreakable team-dyed gear, real Sharpness I-II / Protection I-IV upgrades, configurable time-scaled base generator output, team-size AI fill formula, bot kill attribution with zero equipment drops, role-based Defender patrol, fixed Bridge Egg launch elevation, silent internal commands, NPC drift recovery, OP 4 admin commands (/hub help, /bw forcestart, /bw restart, /bw forceend, /bw genrate, /bw voidy), and map pack credit in LICENSE."
+file = "horizon_bedwars-0.2.1.hmod"
+sha256 = "e645f1a0c866865627b731d2b9f597fe298465e9e3e4b32ecdad2f8fd08f6aea"
+changelog = "Retarget native SDK pin to Horizon nightly-2026-12-28-0ee5716 (0ee5716f88bfaa425dfff7755b64244b5e99f17d), keeping horizon-mixins 4b21053b491513f3991272cca1898e39889de06c and mod API 0.2. Zero gameplay/source changes from 0.2.0; verified clean build and dedicated server startup."
 
 [[versions]]
 version = "0.1.2"

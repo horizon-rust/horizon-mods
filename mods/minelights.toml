@@ -41,7 +41,7 @@ Supported versions: Horizon `26.3 - 26.4.1` (latest `2.4.3-26.4.1` targets Minec
 
 ### 1. Before Launching
 
-- **Native-code trust**: In Horizon Launcher, allow **native-code trust** when prompted so Horizon can compile MineLights for the pinned build (`ee172b7`).
+- **Native-code trust**: In Horizon Launcher, allow **native-code trust** when prompted so Horizon can compile MineLights for the pinned build (`0ee5716`).
 - **OpenRGB users**: Open OpenRGB, go to the **SDK Server** tab, and click **Start Server** (`127.0.0.1:6742` by default). Keep OpenRGB running while Horizon is open.
 - **Other RGB software (Windows)**: Make sure your hardware's companion app (iCUE, G HUB, Synapse, MSI Center, Armoury Crate, SteelSeries GG, or Wootility) is running.
 
@@ -72,28 +72,28 @@ Supported versions: Horizon `26.3 - 26.4.1` (latest `2.4.3-26.4.1` targets Minec
 
 ```text
 /minelights
-â”œâ”€â”€ help
-â”œâ”€â”€ list
-â”œâ”€â”€ get <setting|all>
-â”œâ”€â”€ set <setting> <value>
-â”œâ”€â”€ toggle <setting>
-â”œâ”€â”€ confirm
-â”‚   â””â”€â”€ server-autostart
-â”œâ”€â”€ devices [clear]
-â”œâ”€â”€ device <number> <on|off>
-â”œâ”€â”€ refresh
-â”œâ”€â”€ check-update
-â”œâ”€â”€ server
-â”‚   â”œâ”€â”€ status
-â”‚   â”œâ”€â”€ list
-â”‚   â”œâ”€â”€ import <path>
-â”‚   â”œâ”€â”€ remove <server-id>
-â”‚   â”œâ”€â”€ stop [server-id]
-â”‚   â””â”€â”€ check-update
-â””â”€â”€ openrgb
-    â”œâ”€â”€ list
-    â”œâ”€â”€ add <host> <port>
-    â””â”€â”€ remove <number>
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ help
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ list
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ get <setting|all>
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ set <setting> <value>
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ toggle <setting>
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ confirm
+Ã¢â€â€š   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ server-autostart
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ devices [clear]
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ device <number> <on|off>
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ refresh
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ check-update
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ server
+Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ status
+Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ list
+Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ import <path>
+Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ remove <server-id>
+Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ stop [server-id]
+Ã¢â€â€š   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ check-update
+Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ openrgb
+    Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ list
+    Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ add <host> <port>
+    Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ remove <number>
 ```
 
 - **Examples**:
@@ -117,10 +117,12 @@ Supported versions: Horizon `26.3 - 26.4.1` (latest `2.4.3-26.4.1` targets Minec
 """
 authors = ["MegaBytesMe"]
 owners = ["megabytesme"]
+owner_ids = [57240557]
 license = "CC-BY-NC-SA-4.0"
 source = "https://github.com/megabytesme/MineLights/tree/71de1c7d3a52cdc071127cacd693c730ed6d899f/horizon"
 icon = "icons/minelights.png"
-categories = ["utility", "technology"]
+categories = ["utility", "technology", "atmosphere"]
+tags = ["rgb", "lighting", "openrgb", "peripherals", "client-side", "hud", "effects", "yeelight"]
 key = "RWQXM9P921f9AnO4kAKnVMu+2UdAr6BeAdM70P6PjbT7xxxmJbVb/qlN"
 screenshots = [
   "screenshots/minelights/1-plains.jpg",

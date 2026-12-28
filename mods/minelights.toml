@@ -72,28 +72,28 @@ Supported versions: Horizon `26.3 - 26.4.1` (latest `2.4.3-26.4.1` targets Minec
 
 ```text
 /minelights
-├── help
-├── list
-├── get <setting|all>
-├── set <setting> <value>
-├── toggle <setting>
-├── confirm
-│   └── server-autostart
-├── devices [clear]
-├── device <number> <on|off>
-├── refresh
-├── check-update
-├── server
-│   ├── status
-│   ├── list
-│   ├── import <path>
-│   ├── remove <server-id>
-│   ├── stop [server-id]
-│   └── check-update
-└── openrgb
-    ├── list
-    ├── add <host> <port>
-    └── remove <number>
+â”œâ”€â”€ help
+â”œâ”€â”€ list
+â”œâ”€â”€ get <setting|all>
+â”œâ”€â”€ set <setting> <value>
+â”œâ”€â”€ toggle <setting>
+â”œâ”€â”€ confirm
+â”‚   â””â”€â”€ server-autostart
+â”œâ”€â”€ devices [clear]
+â”œâ”€â”€ device <number> <on|off>
+â”œâ”€â”€ refresh
+â”œâ”€â”€ check-update
+â”œâ”€â”€ server
+â”‚   â”œâ”€â”€ status
+â”‚   â”œâ”€â”€ list
+â”‚   â”œâ”€â”€ import <path>
+â”‚   â”œâ”€â”€ remove <server-id>
+â”‚   â”œâ”€â”€ stop [server-id]
+â”‚   â””â”€â”€ check-update
+â””â”€â”€ openrgb
+    â”œâ”€â”€ list
+    â”œâ”€â”€ add <host> <port>
+    â””â”€â”€ remove <number>
 ```
 
 - **Examples**:
@@ -122,6 +122,16 @@ source = "https://github.com/megabytesme/MineLights/tree/71de1c7d3a52cdc071127ca
 icon = "icons/minelights.png"
 categories = ["utility", "technology"]
 key = "RWQXM9P921f9AnO4kAKnVMu+2UdAr6BeAdM70P6PjbT7xxxmJbVb/qlN"
+screenshots = [
+  "screenshots/minelights/1-plains.jpg",
+  "screenshots/minelights/2-day-night.jpg",
+  "screenshots/minelights/3-rain.jpg",
+  "screenshots/minelights/4-nether-portal.jpg",
+  "screenshots/minelights/5-on-fire.jpg",
+  "screenshots/minelights/6-poison.jpg",
+  "screenshots/minelights/7-wither.jpg",
+  "screenshots/minelights/8-freezing.jpg",
+]
 
 [[versions]]
 version = "2.4.1"

@@ -1,8 +1,8 @@
 # Horizon mods
 
 The registry of what is made for [Horizon](https://github.com/horizon-rust/horizon): mods (`.hmod`), modpacks (`.hpack`)
-and resource packs. New projects and mod versions are reviewed before publication, except eligible automated owner updates described below. Browse them at
-[playhorizon.dev/mods](https://playhorizon.dev/mods) or in the launcher (Mods, then Horizon beside Modrinth).
+and resource, data and shader packs. Reviewers check new projects and versions, with the owner-update exceptions below.
+Browse them at [playhorizon.dev/mods](https://playhorizon.dev/mods) or in the Mods tab of a Horizon instance.
 
 Players install through the launcher, which verifies each reviewed package's SHA-256 and, when the project has a
 minisign key, its signature. `kind = "mod"` includes content and sandboxed wasm `.hmod` packages. Wasm is not a

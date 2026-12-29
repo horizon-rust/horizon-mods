@@ -22,7 +22,7 @@ An unofficial Horizon (Rust/WASM, API 0.2, Minecraft 26.3) port of [Agritech (AT
 ### Credits and licenses
 Original **Agritech (AT2)** (4.0.0.4) by **MisterD Modding**, licensed under **MIT** ([deonjonker123/AgritechTwo](https://github.com/deonjonker123/AgritechTwo)).
 
-This port (`agritechtwo`) is licensed under **MIT**.
+This port (`agritechtwo`) is licensed under **MIT**. The original MIT copyright and permission notice (`LICENSE`) and attribution (`NOTICE`) are preserved in both the source repository and the release `.hmod` package.
 """
 authors = ["MisterD Modding", "markinhozz1"]
 owners = ["markinhozz1"]
@@ -38,5 +38,5 @@ version = "4.0.0"
 published = "2026-12-29"
 game = "26.3"
 file = "agritechtwo.hmod"
-sha256 = "9f1c1d18ddce27eae644167bcbed0679f79c65baaea5b8a21c8ee6dee9627f08"
+sha256 = "4d04c95aa3268136018de067d493c16edb1a1d4a3bd9f1160feff7bf9270f33d"
 changelog = "Initial registry release: 30 Planters, 13 Raised Beds, 13 vacuum Crates, Cloche Dome, 844 growth recipes, full Mystical Agriculture integration, real-time progress GUIs, 3D world displays, and durability farmland recipes."

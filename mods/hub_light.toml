@@ -1,0 +1,40 @@
+id = "hub_light"
+kind = "native-mod"
+name = "Progress: Light"
+summary = "Turns on Horizon's own Dynamic lights once, so torches in players' hands light up what is around them."
+description = """
+Part of **Progress**, the client mods of the Progress server. It works in any world and on any server.
+
+Horizon already has Dynamic lights (Options › Video Settings › Quality › Lighting), off by default. This mod switches that setting on **once**, the first time you enter a world with it. Torches, lanterns and other light sources that you, other players and mobs hold then light up what is around them.
+
+After that the setting is yours: switch it off and it stays off. The mod draws nothing itself and has no settings.
+
+- **Client side only.** The server needs nothing, and players without the mod can play beside you.
+- **The light is only seen.** Light levels, mob spawning and crops don't change.
+
+## What it does and doesn't do
+- **Files:** one small marker in the mod's own data folder (`horizon-mod-data/hub_light/applied`), and the game's own settings file, saved by the game's code when the switch is turned on.
+- **Network:** none. No telemetry, no downloads, nothing started.
+- **Game code:** one mixin, at the start of `gather_dynamic_lights`, because the mod API doesn't offer this setting. So each version is made for one Horizon build.
+
+## Multiplayer warning
+Some servers may not allow lighting tweaks: check a server's rules before you use it there. The mod doesn't hide itself from a server.
+
+MIT licensed.
+"""
+authors = ["roman25565"]
+owners = ["roman25565"]
+owner_ids = [94702486]
+license = "MIT"
+source = "https://github.com/roman25565/hub-light-horizon"
+icon = "icons/hub_light.png"
+categories = ["utility"]
+tags = ["light", "torch", "dynamic-lights", "client", "progress"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-29"
+game = "26.4.1"
+file = "hub_light-1.0.0.hmod"
+sha256 = "03eb014ff7a779a51094e72981faa8e4fafe6d59c0a67d4ccc1b7df84fd91920"
+changelog = "First release, for Horizon Nightly 2026-12-28 (a397cae)."

@@ -608,8 +608,21 @@ cargo test --locked
 horizon-launcher native-build . --instance "SMP" --trust-native-code
 ```
 
-`proof.py` and `proof_casino.py` drive a game built with the mod and two clients using `horizon-ctl`. They exercise
-a dedicated server with fresh temporary worlds.
+Use a [standalone server export](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/native-mods/12-standalone-server-export.md)
+with SMP. Keep the engine in its export directory beside the native libraries and provenance. Use the same game
+build for the client and server, with `horizon-client` beside `horizon-ctl` and prepared resources for that build.
+From the repository root, run:
+
+```sh
+python3 native/smp/proof.py --ctl /path/to/horizon-ctl --engine /path/to/export/horizon-engine --resources /path/to/resources --out /path/to/proof-output
+SMP_PROOF=casino python3 native/smp/proof.py --ctl /path/to/horizon-ctl --engine /path/to/export/horizon-engine --resources /path/to/resources --out /path/to/casino-output
+```
+
+The main proof covers SMP alone. To include the staff integration checks for reports, last positions, inventory
+inspection and vanish (including SMP's hiding behavior), run the main proof again with `SMP_PROOF_STAFF=1` and
+an engine containing both SMP and staff-tools. The casino proof needs SMP only. `SMP_PROOF=rtp` and
+`SMP_PROOF=claims` select the other focused proofs. The clients run offscreen in fresh temporary worlds and
+logs and screenshots go in the requested output directory. These commands do not build either binary.
 
 ## The official server's engine
 

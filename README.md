@@ -1,7 +1,7 @@
 # Horizon mods
 
 The registry of what is made for [Horizon](https://github.com/horizon-rust/horizon): mods (`.hmod`), modpacks (`.hpack`)
-and resource packs. Every new project and every mod version is reviewed before it is published. Browse them at
+and resource packs. New projects and mod versions are reviewed before publication, except eligible automated owner updates described below. Browse them at
 [playhorizon.dev/mods](https://playhorizon.dev/mods) or in the launcher (Mods, then Horizon beside Modrinth).
 
 Players install through the launcher, which verifies each reviewed package's SHA-256 and, when the project has a
@@ -14,10 +14,6 @@ build**, host target, side and Rust toolchain; it does not rebuild a game per mo
 code runs with the player's permissions. Registry checks inspect packages without compiling or executing submitted
 Rust, build scripts, proc macros or wasm. Reviewers must examine sources and the author's exact-SDK build proof.
 Registry-built native binaries and combined-game sets are not needed by this launcher.
-
-**Cutover activation gate:** do not merge/activate this catalogue removal, change `.github/horizon-rev`, or deploy the new
-submission service for public use until the matching signed game, SDK and launcher are published and real native
-and wasm staging/index/install canaries pass. The current published Nightly is not proof of that gate.
 
 **Who is responsible.** Except the projects marked Official (made by the Horizon project), everything here is made and
 owned by its own authors, not by the Horizon project or its maintainers. A listing is not an endorsement. See the
@@ -33,14 +29,18 @@ Start a new code mod (native or WebAssembly `.hmod`) from the official
 
 ## Submit
 
-Submit with a pull request:
+Submit a new package or version with a pull request:
 
 1. Attach the file to a GitHub release of your own repository, under the name the entry gives it.
 2. Open a pull request that adds or updates `mods/<id>.toml` with a new `[[versions]]` record: its `version`, `file`
    name and the file's `sha256` (`sha256sum <file>`). Link the release's file in the pull request's description:
    `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>`.
 
-Then:
+For a page-only correction, open a pull request editing the metadata without adding a version or uploading a file.
+The staging workflow reports that there is nothing to stage; the registry check still runs and a reviewer reads the
+change. A non-owner edit is noted for review.
+
+Then, for a new file:
 
 1. The `stage` workflow downloads each linked file, makes sure its name and SHA-256 are a new record's, runs the
    checker on it and puts it in the `staging` prerelease as `<sha256>.<extension>`. If the check failed because the
@@ -51,12 +51,13 @@ Then:
 3. A reviewer (see [`.github/CODEOWNERS`](.github/CODEOWNERS)) reads the entry, the source and the report (a native
    mod's source also gets a security review), and merges it unless one of the blocking reasons in
    [REVIEWING.md](REVIEWING.md) applies. Bugs get a comment, not a hold, and small problems in the submission are
-   fixed by the reviewer in the pull request. An owner's update of a pack skips this step (see Updates below).
+   fixed by the reviewer in the pull request. Eligible owner updates can skip this step (see Updates below).
 4. Merging publishes it: the file becomes a release, the project appears on the site and in the launcher within
    minutes.
 
-The form at [playhorizon.dev/mods/submit](https://playhorizon.dev/mods/submit) is legacy: it can't take current
-packages ([#1289](../../issues/1289)).
+The form at [playhorizon.dev/mods/submit](https://playhorizon.dev/mods/submit) is legacy. Use a pull request
+for `.hmod` and `.hshader` files ([#1289](https://github.com/horizon-rust/horizon-mods/issues/1289)). The form
+still accepts `.hpack` modpacks and resource, data or shader packs in `.zip` files.
 
 Accepted kinds include content/wasm mods, native source mods, modpacks of current registry mods, resource/data packs
 and shader packs supported by the checker. Before submitting, use the checker for the reviewed engine revision:
@@ -76,7 +77,8 @@ reviewer once its checks pass (`owner-update.yml`); a `"shaderpack"` (a zip) is 
 by an account in the entry's `owner_ids` and only adds `[[versions]]` records to that one live entry, every other
 field unchanged, and the project is not taken down. A new record goes above any record with the same `published`
 day: the index keeps a same-day tie in the entry's order, and the launcher takes the first as the newest. New
-projects, page changes and every mod version still get a person. A published file never changes: publish a new
+projects and page changes still get a person; eligible native owner updates have a separate exception described in
+[CONTRIBUTING.md](CONTRIBUTING.md). A published file never changes: publish a new
 version.
 
 The checker reads a resource or data pack's `pack.mcmeta` and paths, so other files in it, `.wasm` or Rust sources
@@ -97,7 +99,8 @@ entry, and every later version must be signed with it, so nobody else can publis
 ## Staging by hand
 
 A file `stage` doesn't take (a GitHub release download linked outside the pull request's description, or more than 3
-files) is staged by a maintainer, as is any file once `staging` holds 900 (a release takes 1000; `cleanup.yml` makes room). From a checkout of main they trust, signed in to `gh` as a maintainer, they run
+files) is staged by a maintainer. If automatic staging would exceed 900 files, a maintainer stages it after
+`cleanup.yml` makes room (a release holds at most 1000 files). From a checkout of main they trust, signed in to `gh` as a maintainer, they run
 `scripts/stage.sh <pull request> <base sha> <head sha> <link>` with the head they reviewed and
 `git merge-base origin/main <head sha>`. To have both commits without checking the pull request out, first run
 `git fetch origin main refs/pull/<pull request>/head`. The script reads the pull request as data and runs none of its
@@ -137,17 +140,23 @@ Checks and publishing use `cargo horizon-mod` from **the exact reviewed 40-chara
 pull request), so fork pull requests get the same tool. Changing the pin is a reviewed commit to main. A live project leaves the index only by a move listed in
 `.github/archive-moves.txt` on main.
 Missing, abbreviated or floating revisions fail closed; there is no `main` fallback.
-Deploy `horizon-mod-registry` from that coordinated engine release too: an old deployed service does not understand
-the new package contract. First land `scripts/catalogue.py` and its unit tests alone as inert, reviewed tooling,
-without changing workflows or the catalogue. The cutover PR can then use that trusted base script normally;
-never execute the pull request's copy or bypass required checks to bootstrap the change.
+Deploy `horizon-mod-registry` from the coordinated engine release: an old deployed service does not understand
+the new package contract. Validation uses the trusted base scripts; never execute a pull request's copy or bypass
+required checks.
 
 The index: `https://horizon-rust.github.io/horizon-mods/index.json`.
 
 ## Frozen native-v1 history
 
+The original migration introduced `scripts/catalogue.py` and its tests on the trusted base before switching the
+workflows and catalogue. Those bootstrap steps do not apply to ordinary submissions.
+
+**Service compatibility:** Before activating a catalogue or submission-service cutover, maintainers must verify that
+the matching signed game, SDK and launcher are published and that real native and wasm staging, indexing and install
+canaries pass. A published Nightly alone is not proof. Verify outstanding service work before treating this gate as met.
+
 The pre-SDK catalogue is preserved byte-for-byte in `archive/native-v1/mods/`, including original owners, signing
-keys, hashes, signatures, source links and mixed `.hmod`/`.hnmod` version histories. All 137 old native projects and Atomic Industry (both published modpack
+keys, hashes, signatures, source links and mixed `.hmod`/`.hnmod` version histories. All 136 old native projects and the Atomic Industry modpack (both published modpack
 versions require old native bundles) are outside the live index. Shader packs that need shader API 0.1 and content
 mods whose manifest predates the SDK are frozen the same way in `archive/api-0.1/mods/`, with their own
 [historical catalogue](https://horizon-rust.github.io/horizon-mods/archive/api-0.1/). This is an explicit clean-break incompatibility, **not completed ports**. No `.hnmod`
@@ -177,6 +186,10 @@ submission form refuses them, because it accepts only an owner's own account. Th
 owners until it is changed, or name the new login and id together. The one kind change allowed is a legacy
 `native-mod` coming back as a `mod` (content or sandboxed wasm), which can do less than native code. The frozen entry stays unchanged. That review checks the port, its source and
 exact-SDK proof, and the normal package/index checks still run. Consumer-mod ports are not part of this cutover.
+
+The active official Wasm catalogue includes Zoom, FPS Counter, Keystrokes and Coordinates HUD. The original
+Minimap and Recipes are legacy projects, not active entries under those IDs; see the
+[port tracker](https://github.com/horizon-rust/horizon-mods/issues/1214).
 
 ## Nightly Wasm rebuild candidates
 

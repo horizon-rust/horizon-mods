@@ -1,0 +1,48 @@
+id = "rustpower_2"
+kind = "native-mod"
+name = "RustPower 2"
+summary = "Modular automation, red alloy & bundled wiring, integrated logic gates, pneumatic tubes, frames, blutricity, microblocks, and 6502 computing."
+description = """
+# RustPower 2
+
+Clean-room Rust implementation for the Horizon engine inspired by classic **RedPower 2** (originally by Eloraam). Written from scratch in Rust with newly created original assets — contains no code, textures, models, sounds, icons, or language files from the original Java mod or Minecraft.
+
+## Features
+- **Core & Microblocks**: 1/8th fractional slabs, panels, covers, hollow covers, strips, corners, and Alloy Furnace metallurgy.
+- **Logic & Wiring**: Red Alloy Wire (255-step loss-free up to 256 blocks), 16-color Insulated Wire, 16-channel Bundled Cable, and 20 integrated Logic Gates.
+- **Pneumatic Tubes & Machines**: Shortest-path destination routing, Restrictor Tubes, Transposer, Filter, Sorting Machine, Block Breaker, and Deployer.
+- **Frames & Blutricity**: Contiguous rigid Frame Motor translation and 100V DC Blutricity power grid.
+- **Control (6502)**: Emulated 6502 microprocessor with 64 KB RAM, 80x25 Monitor, Disk Drive, and 16-bit Bundled Cable I/O Expander.
+
+## Files & Multiplayer
+- Server + client mod (`side = "both"`); all machines, wiring, and automation run where the host installs the mod.
+- No runtime file I/O (only unit tests touch temp files), no network access, no subprocesses, and no `unsafe` code.
+"""
+authors = ["Rekkit Contributors"]
+owners = ["JonathanLStoff"]
+owner_ids = [94483749]
+license = "MIT"
+source = "https://github.com/JonathanLStoff/rekkit"
+icon = "icons/rustpower_2.png"
+screenshots = ["screenshots/rustpower_2/01_overview.jpg", "screenshots/rustpower_2/02_machines_and_ores.jpg", "screenshots/rustpower_2/03_frames_and_covers.jpg"]
+key = "RWSnKDTLhdxmTapChKxH2f9JUbqpW+gJfH+QqrVcnVYq822xUpJB3G9Z"
+categories = ["technology", "decoration", "utility"]
+tags = ["logic", "tubes", "frames", "microblocks", "6502", "port", "horizon", "rekkit"]
+
+[[versions]]
+version = "0.1.16"
+published = "2026-12-29"
+game = "26.4.1"
+file = "rustpower_2-0.1.16.hmod"
+sha256 = "b2472444e9f08ae098f45aa34ec4a0c029de05d023274d3016b2d1d09a5c3fe2"
+changelog = """
+- fix(rustpower_2): refresh flattened runtime.rs and fix existing PR lookup in publish_registry_pr.py
+
+Pinned to Horizon `fbf1ec3bd1fa` / mixins `4b21053b` for Minecraft 26.4.1 (sha256 `b2472444e9f08ae098f45aa34ec4a0c029de05d023274d3016b2d1d09a5c3fe2`).
+"""
+signature = """
+untrusted comment: signature from minisign secret key
+RUSnKDTLhdxmTbYAUbKUNvOGPVgnoft+3vb44vxNw6J2b5wb4rqW/C6rg2X//IlAwZx6MxWpOLmCwvAsaTY5c3yEbqiJIWYyEA0=
+trusted comment: rustpower_2 0.1.16 rustpower_2-0.1.16.hmod
+VCfm/SKlpgfytfQ3mXKfXF5VGA4lbzT3Wk4vRcv+ra0zPweAZoJcB8d9hYS8AlInKis3XGxSffz0bFnSvTuRDg==
+"""

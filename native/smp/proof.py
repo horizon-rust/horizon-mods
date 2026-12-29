@@ -563,22 +563,30 @@ def claims(server, alex, steve):
     return r
 
 
+def saved_positions(path):
+    if not path.is_file():
+        return {}
+    return {v["name"]: v for v in json.loads(path.read_text()).values()}
+
+
 def smpadmin(alex, steve, staff_data, port, ctl, resources, root):
     """SMP homes and claims, plus staff-tools last positions when requested."""
     r = {}
     dim, at, _ = where(steve)
+    if staff_data is not None:
+        path = staff_data / "last_positions.json"
+        previous = saved_positions(path).get("Steve", {}).get("at", -1)
     steve.quit()
     if staff_data is not None:
-        path, kept = staff_data / "last_positions.json", {}
         for _ in range(40):
             time.sleep(0.5)
-            if path.is_file():
-                kept = {v["name"]: v for v in json.loads(path.read_text()).values()}
-                if "Steve" in kept:
-                    break
+            kept = saved_positions(path)
+            steve_kept = kept.get("Steve")
+            if steve_kept and steve_kept["at"] > previous:
+                break
         r["kept"] = kept
-        steve_kept = kept.get("Steve")
-        assert steve_kept and steve_kept["dimension"] == dim, (r, dim)
+        assert steve_kept and steve_kept["at"] > previous, (r, previous)
+        assert steve_kept["dimension"] == dim, (r, dim)
         assert near([steve_kept["x"], steve_kept["y"], steve_kept["z"]], at), (r, at)
     r["homes"] = alex.say("/smpadmin homes Steve")
     assert any("Steve's homes (1 of 1):" in l for l in r["homes"]), r

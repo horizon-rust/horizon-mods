@@ -28,7 +28,7 @@ owner_ids = [38191703]
 license = "MIT"
 source = "https://github.com/markinhozz1/mysticalagriculture-horizon"
 icon = "icons/essence_crops.png"
-categories = ["gameplay", "magic", "equipment"]
+categories = ["game-mechanics", "magic", "equipment"]
 tags = ["essence-crops", "farming", "crops", "essence", "augments", "altar", "enchanter"]
 
 [[versions]]

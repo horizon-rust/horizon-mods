@@ -605,11 +605,11 @@ tickets and protection hooks. The rules use the same world-side `horizon-smp/` d
 cd native/smp
 cargo horizon-mod check
 cargo test --locked
-horizon-launcher native-build . --instance "SMP" --trust-native-code
+horizon-launcher native-build . --server-output /path/to/export --version TAG --trust-native-code
 ```
 
-Use a [standalone server export](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/native-mods/12-standalone-server-export.md)
-with SMP. Keep the engine in its export directory beside the native libraries and provenance. Use the same game
+Replace `TAG` with the installed build that matches the mod. This creates a [standalone server export](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/native-mods/12-standalone-server-export.md)
+with SMP. Choose a new output directory outside the mod source tree. Keep the engine in its export directory beside the native libraries and provenance. Use the same game
 build for the client and server, with `horizon-client` beside `horizon-ctl` and prepared resources for that build.
 From the repository root, run:
 
@@ -632,7 +632,7 @@ The server runs `horizon-server` as usual, with `[engine] path` pointing at a ga
 horizon-launcher native-build native/smp --server-output ./smp-engine --trust-native-code
 ```
 
-exports a standalone dedicated-server engine into `./smp-engine` (point `[engine] path` there), built against the
+exports a standalone dedicated-server engine into `./smp-engine` (set `[engine] path` to the absolute path of its `horizon-engine` executable), built against the
 prebuilt game of the commit `horizon-mod.toml` pins. It reads and changes no instance; `--instance` is the other
 route, for a client instance's build, and the two flags can't be combined. When to deploy it on the official
 server is the owners' decision.

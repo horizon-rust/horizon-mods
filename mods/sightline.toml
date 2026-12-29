@@ -33,6 +33,9 @@ An original Rust/WASM HUD tooltip mod for Horizon (`api = "0.2"`, Minecraft 26.3
 - `/sightline status` — Show server enrichment status
 - `/sightline inspect <pos>` — Inspect block entity data at coordinates
 
+### Multiplayer notice
+Some servers may disallow HUD overlays like this one or flag them through anticheat checks. Check the server rules before use.
+
 ### License
 MIT — original code and icon by `markinhozz1`.
 """

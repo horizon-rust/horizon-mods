@@ -68,19 +68,20 @@ cargo install --locked --git https://github.com/horizon-rust/horizon --rev "$(ca
 cargo horizon-mod check target/horizon-mod/my_mod.hmod
 ```
 
-**Updates** come the same way: a pull request adds a version to your entry, and a reviewer reads it before it is
-published, except an owner's update of a pack (below). Only an entry's `owners` can add versions (Horizon's own former
-extras are the exception, see the archive section below), and every version
-of a mod, native or not, is reviewed, owner or not: a native mod's code runs with the player's account permissions.
+**Updates** also go through a pull request. Only an entry's `owners` can add versions, with an exception for
+Horizon's former extras (see the archive section below). A person reviews each version unless it qualifies for
+automatic publication as an owner update of a pack or a native mod.
+
+A native mod runs with the player's account permissions. Its owner update can publish automatically only when
+`NATIVE_AUTO_MERGE` is `on` and the whole new package passes the [stricter inspection](CONTRIBUTING.md).
+In `shadow` mode the workflow reports the result and leaves the decision to a reviewer.
 
 An owner's update of a `kind = "resourcepack"`, `"shader"` (`.hshader`) or `"datapack"` entry publishes without a
 reviewer once its checks pass (`owner-update.yml`); a `"shaderpack"` (a zip) is reviewed. The pull request is opened
 by an account in the entry's `owner_ids` and only adds `[[versions]]` records to that one live entry, every other
 field unchanged, and the project is not taken down. A new record goes above any record with the same `published`
 day: the index keeps a same-day tie in the entry's order, and the launcher takes the first as the newest. New
-projects and page changes still get a person; eligible native owner updates have a separate exception described in
-[CONTRIBUTING.md](CONTRIBUTING.md). A published file never changes: publish a new
-version.
+projects and page changes always get a human review. To change a published file, publish a new version.
 
 The checker reads a resource or data pack's `pack.mcmeta` and paths, so other files in it, `.wasm` or Rust sources
 included, are accepted but never loaded (a shader pack holding them is refused). In

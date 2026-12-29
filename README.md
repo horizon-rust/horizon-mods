@@ -37,8 +37,9 @@ Submit a new package or version with a pull request:
    `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>`.
 
 For a page-only correction, open a pull request editing the metadata without adding a version or uploading a file.
-The staging workflow reports that there is nothing to stage; the registry check still runs and a reviewer reads the
-change. A non-owner edit is noted for review.
+No file needs staging. The registry check still runs and a reviewer reads the change. For an active project with
+an archived ID, even a page edit fails the final owner check if the author is not a recorded owner. A maintainer
+must verify ownership by hand and every other check must pass on that exact commit.
 
 Then, for a new file:
 
@@ -151,9 +152,9 @@ The index: `https://horizon-rust.github.io/horizon-mods/index.json`.
 The original migration introduced `scripts/catalogue.py` and its tests on the trusted base before switching the
 workflows and catalogue. Those bootstrap steps do not apply to ordinary submissions.
 
-**Service compatibility:** Before activating a catalogue or submission-service cutover, maintainers must verify that
-the matching signed game, SDK and launcher are published and that real native and wasm staging, indexing and install
-canaries pass. A published Nightly alone is not proof. Verify outstanding service work before treating this gate as met.
+**Service compatibility.** Before changing `.github/horizon-rev`, activating a catalogue migration or deploying
+the new submission service for public use, verify that the matching signed game, SDK and launcher are published
+and that real native and Wasm staging, indexing and install canaries pass. A published Nightly alone is insufficient.
 
 The pre-SDK catalogue is preserved byte-for-byte in `archive/native-v1/mods/`, including original owners, signing
 keys, hashes, signatures, source links and mixed `.hmod`/`.hnmod` version histories. All 136 old native projects and the Atomic Industry modpack (both published modpack

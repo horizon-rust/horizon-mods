@@ -15,8 +15,9 @@ Submit a new package or version with a pull request:
    `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>`.
 
 For a page-only correction, open a pull request editing the metadata without adding a version or uploading a file.
-The staging workflow reports that there is nothing to stage; the registry check still runs and a reviewer reads the
-change. A non-owner edit is noted for review.
+No file needs staging. The registry check still runs and a reviewer reads the change. For an active project with
+an archived ID, even a page edit fails the final owner check if the author is not a recorded owner. A maintainer
+must verify ownership by hand and every other check must pass on that exact commit.
 
 Then, for a new file:
 

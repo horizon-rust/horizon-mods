@@ -27,6 +27,7 @@ The functions are the ones in the [original's documentation](https://docs.advanc
 - There is no config file: the numbers are the original's defaults.
 - A few behaviours are guesses, where the original's pages don't say. The README lists them.
 - Programs can see where the players of a server are, and read its public chat, as in the original.
+- On a server, check its rules before using it: some don't allow finding players or ores, or automation, and an anticheat may react to it.
 
 **State**
 

@@ -1,0 +1,45 @@
+id = "equivalent_rust_2"
+kind = "native-mod"
+name = "Equivalent Rust 2"
+summary = "EMC, transmutation tablets, collectors, relays, condensers, dark and red matter tools and armor, rings and stones."
+description = """
+# Equivalent Rust 2
+
+Clean-room Rust implementation for the Horizon engine inspired by classic **Equivalent Exchange 2** (originally by x3n0ph0b3 and Pahimar). Written from scratch in Rust with newly created original assets — contains no code, textures, models, sounds, icons, or language files from the original Java mod or Minecraft.
+
+## Features
+- **Alchemy & EMC**: Energy-Matter Covalence (EMC) conversion, Transmutation Tablet, Energy Collectors (Mk1–Mk3), Antimatter Relays (Mk1–Mk3), Energy Condenser, and Alchemical Chests/Bags.
+- **Matter Gear & Artifacts**: Dark Matter and Red Matter tools, weapons, armor, Klein Stars, Philosopher's Stone, Divining Rod, and classic rings/amulets.
+
+## Files & Multiplayer
+- Server + client mod (`side = "both"`); all items, flight/mobility rings, and transmutation mechanics only function in worlds/servers where the host installs the mod.
+- No file I/O, no network access, no subprocesses, and no `unsafe` code.
+"""
+authors = ["Rekkit Contributors"]
+owners = ["JonathanLStoff"]
+owner_ids = [94483749]
+license = "MIT"
+source = "https://github.com/JonathanLStoff/rekkit"
+icon = "icons/equivalent_rust_2.png"
+screenshots = ["screenshots/equivalent_rust_2/01_overview_front.png", "screenshots/equivalent_rust_2/02_overview_back.jpg", "screenshots/equivalent_rust_2/03_close_up.png"]
+key = "RWSnKDTLhdxmTapChKxH2f9JUbqpW+gJfH+QqrVcnVYq822xUpJB3G9Z"
+categories = ["magic", "technology", "equipment"]
+tags = ["emc", "alchemy", "transmutation", "condenser", "port", "horizon", "rekkit"]
+
+[[versions]]
+version = "0.1.2"
+published = "2026-12-29"
+game = "26.4.1"
+file = "equivalent_rust_2-0.1.2.hmod"
+sha256 = "471038b511a365ccc549847238d130375e3839582064158ad588cb207c9d83b1"
+changelog = """
+Initial Horizon registry release.
+
+Pinned to Horizon `fbf1ec3bd1fa` / mixins `4b21053b` for Minecraft 26.4.1 (sha256 `471038b511a365ccc549847238d130375e3839582064158ad588cb207c9d83b1`).
+"""
+signature = """
+untrusted comment: signature from minisign secret key
+RUSnKDTLhdxmTW42X34wt11kEK/ggP3oKsa3LUFjBVeYyCxLk4tvv+xNaCgENFi8lYyvZ+NM3Ze45jf0mLf3zHv7kT0ZmyQ74Q0=
+trusted comment: equivalent_rust_2 0.1.2 equivalent_rust_2-0.1.2.hmod
+HG/lVqWh7OCrczh4bUIoNzkWcE7PC1+j/W8Py1FsnPYwwuNlja43agtwZ6N/v1AURXCF0K/65Yw+CM7fI+9zAg==
+"""

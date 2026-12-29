@@ -28,6 +28,11 @@ An original Rust/WASM vein-mining and shape-excavation mod for Horizon (`api = "
 - `/veinbreaker collect <true|false>` — Deliver drops directly into inventory
 - `/veinbreaker exhaustion <0.0..4.0>` — Set hunger exhaustion per extra block
 
+### Multiplayer notice
+Some servers may disallow these features or flag them through anticheat checks. Check the server rules before use.
+
+Veinbreaker runs with `side = "both"`: excavation runs authoritatively on the server, and the through-wall 3D block preview is automatically suppressed whenever the server disables the mod (`/veinbreaker toggle`, synced to clients via `veinbreaker:config`).
+
 ### License
 MIT — original code and icon by `markinhozz1`.
 """

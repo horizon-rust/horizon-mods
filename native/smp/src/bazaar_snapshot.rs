@@ -133,6 +133,7 @@ fn fixture() -> Smp {
         team_trust_on: false,
         nicks_shown: Default::default(),
         shows: Default::default(),
+        partners: Default::default(),
         switches: Default::default(),
         nicks_checked: false,
         host_recipes_loaded: 0,
@@ -160,6 +161,8 @@ struct MenuHost {
     maps: Vec<Vec<u8>>,
     admin: bool,
     creative: bool,
+    /// A player a staff mod hides from everyone.
+    hidden: Option<u128>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -225,8 +228,15 @@ impl PlayersBackend for MenuHost {
     fn player_level(&self, _: PlayerRef) -> Option<mod_api::LevelRef> {
         None
     }
-    fn player_hidden(&self, _: PlayerRef) -> Option<Option<u8>> {
-        Some(None)
+    fn player_hidden(&self, player: PlayerRef) -> Option<Option<u8>> {
+        Some((self.hidden == Some(player.uuid())).then_some(2))
+    }
+    fn player_sees(
+        &self,
+        _: PlayerRef,
+        target: PlayerRef,
+    ) -> Result<bool, mod_api::PlayerWorldRefusal> {
+        Ok(self.hidden != Some(target.uuid()))
     }
     fn player_container_menu(&self, player: PlayerRef) -> Option<mod_api::MenuRef> {
         self.chest.as_ref()?;
@@ -4352,6 +4362,118 @@ fn a_rejected_sign_update_is_not_activity() {
     let flow = crate::Mod.serverbound_packet_body(&mut host, &mut event);
     assert!(!matches!(flow, mod_api::Flow::Cancel));
     assert!(!interacted(who));
+}
+
+#[test]
+fn a_reply_is_addressed_in_its_packet_and_told_as_a_whisper() {
+    use mod_api::__private::{ModPhase, PhaseOwner};
+    use mod_api::text::TextContent;
+    mod_api::__private::initialize().unwrap();
+    let _phase = PhaseOwner::scope(ModPhase::World);
+    let _serial = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let smp = fixture();
+    let mut host = MenuHost::new(&smp);
+    let _restore = RestoreState {
+        previous: STATE.lock().unwrap_or_else(|e| e.into_inner()).replace(smp),
+        busy: BUSY.load(Ordering::Acquire),
+    };
+    host.inner.join(MOTCH, 2).name = "Motch".into();
+    // What the server reads after the packet's hook.
+    let sent = |host: &mut MenuHost, command: &str| {
+        let id = Identifier::parse("minecraft:chat_command").unwrap();
+        let packet = mod_api::ClientPacket::new(id, None);
+        let mut body = smp_reply::body_with(command, &[]);
+        let mut event = mod_api::ServerboundPacketBodyEvent {
+            player: DUCKY,
+            packet: &packet,
+            body: &mut body,
+            cancelled: false,
+        };
+        let flow = crate::Mod.serverbound_packet_body(host, &mut event);
+        assert!(matches!(flow, mod_api::Flow::Continue));
+        smp_reply::command_in(&body).unwrap().0.to_owned()
+    };
+    // The translation and its words of the last line Ducky was sent.
+    let last = |host: &MenuHost| match &host.chat.last().unwrap().content {
+        TextContent::Translatable { key, arguments, .. } => {
+            let words: Vec<String> = arguments.iter().map(Text::plain).collect();
+            (key.clone(), words.join("|"))
+        }
+        other => panic!("{other:?}"),
+    };
+    let said = |host: &MenuHost| host.chat.last().unwrap().plain();
+
+    assert_eq!(sent(&mut host, "r hi"), "r");
+    host.run("r");
+    assert!(said(&host).starts_with("Nobody to reply to yet"));
+
+    // Motch whispers to Ducky, who answers without a name.
+    let players = Game::new(&mut host).native_server_players();
+    replies::talked(
+        &Game::new(&mut host),
+        &players,
+        &[(MOTCH, "ducky".to_owned())],
+        0,
+    );
+    assert_eq!(sent(&mut host, "msg Motch hi"), "msg Motch hi");
+    assert_eq!(sent(&mut host, "r hello there"), "r Motch hello there");
+    host.run("r Motch hello there");
+    let outgoing = "commands.message.display.outgoing".to_owned();
+    assert_eq!(last(&host), (outgoing, "Motch|hello there".to_owned()));
+
+    // A search being typed stays open.
+    host.run("market search");
+    host.run("r Motch one sec");
+    assert!(with_smp(|s| s.navigation.prompts.contains_key(&DUCKY)));
+    // Motch vanishes: nobody to address, and even a line that names Motch sends nothing.
+    host.hidden = Some(MOTCH);
+    assert_eq!(sent(&mut host, "r where are you"), "r");
+    for line in ["r", "r Motch where are you"] {
+        host.run(line);
+        assert_eq!(said(&host), "Motch isn't online.");
+    }
+    host.hidden = None;
+
+    // Motch's answer reaches Ducky, with the `<Name>` by which the game hides a blocked player's line.
+    {
+        let mut game = Game::new(&mut host);
+        game.acting = Some(MOTCH);
+        let motch = game.player_info(MOTCH).unwrap();
+        let line = "reply Ducky hey";
+        perform(&mut game, &motch, Grants::NONE, line, &mut false);
+    }
+    let incoming = "commands.message.display.incoming".to_owned();
+    assert_eq!(last(&host), (incoming, "<Motch>|hey".to_owned()));
+
+    // Motch leaves: nothing is sent, and Ducky is told why.
+    host.inner.players = Default::default();
+    host.inner.join(DUCKY, 1).name = "Ducky".into();
+    assert_eq!(sent(&mut host, "reply still there?"), "reply");
+    host.run("reply");
+    assert_eq!(said(&host), "Motch isn't online.");
+
+    // Switched off, the word is left alone.
+    with_smp(|s| {
+        let op = Player {
+            uuid: MOTCH,
+            name: "Motch".into(),
+            may: Grants::at_level(3),
+        };
+        s.switches.command(&op, 0, "smp off chat");
+    });
+    assert_eq!(sent(&mut host, "r hello"), "r hello");
+}
+
+#[test]
+fn commands_are_heard_after_the_mods_that_refuse_them() {
+    // Chat Guard listens at -100, Punishments at 0: what they refuse starts no conversation and pings nobody.
+    let hears = |l: &&mod_api::Listener| {
+        l.hook
+            .is_some_and(|h| h as usize == mod_api::HookId::PlayerCommand as usize)
+    };
+    let listeners = crate::Mod.listeners();
+    let commands = listeners.iter().find(hears).expect("a priority of its own");
+    assert!(commands.priority < -100);
 }
 
 #[test]

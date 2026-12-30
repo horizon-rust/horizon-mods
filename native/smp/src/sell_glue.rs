@@ -1550,6 +1550,7 @@ mod tests {
                 team_trust_on: false,
                 nicks_shown: Default::default(),
                 shows: Default::default(),
+                partners: Default::default(),
                 switches: crate::smp_switch::Switches::open(&dir).0,
                 nicks_checked: false,
                 host_recipes_loaded: 0,

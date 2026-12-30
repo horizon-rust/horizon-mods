@@ -1,4 +1,4 @@
-//! `whispers.log`: opt-in passive log of private messages (`/msg`, `/tell`, `/w`), one JSON
+//! `whispers.log`: opt-in passive log of private messages (`/msg`, `/tell`, `/w`, `/reply`), one JSON
 //! object a line (timestamp, sender, recipient, message — never player IPs), kept owner-only
 //! (`0600` on Unix) inside the mod's data folder when `[socialspy] log_whispers = true`.
 

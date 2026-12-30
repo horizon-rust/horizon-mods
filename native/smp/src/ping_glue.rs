@@ -82,12 +82,16 @@ pub(crate) fn perform(
 /// A command a player typed (`native_player_command`): a whisper is noted
 /// for the tick's pings.
 pub(crate) fn command_heard(player: u128, command: &str) {
-    let Some(name) = smp_ping::whisper_to(command) else {
-        return;
-    };
+    if let Some(name) = smp_ping::whisper_to(command) {
+        whispered(player, name);
+    }
+}
+
+/// `sender` whispered to the player `name`: heard at the end of the tick.
+pub(crate) fn whispered(sender: u128, name: &str) {
     let mut w = WHISPERS.lock().unwrap_or_else(|e| e.into_inner());
     if w.len() < MAX {
-        w.push((player, name.to_owned()));
+        w.push((sender, name.to_owned()));
         WHISPERED.store(true, Relaxed);
     }
 }
@@ -106,6 +110,7 @@ pub(crate) fn tick(game: &mut Game<'_>) {
     let players = game.native_server_players();
     let online: Vec<(u128, String)> = players.iter().map(|p| (p.uuid, p.name.clone())).collect();
     let now = crate::now_ms();
+    crate::glue::replies::talked(game, &players, &whispers, now);
     let said = chat
         .into_iter()
         .map(|(s, line)| (s, Said::Chat(line)))

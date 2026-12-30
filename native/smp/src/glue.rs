@@ -29,7 +29,7 @@ use crate::{
     smp_perm::{Grants, May},
     smp_places::{self, Body, Place, Places},
     smp_presence::{self, Presence},
-    smp_proximity,
+    smp_proximity, smp_reply,
     smp_report::{self, Report},
     smp_shop::{self, Shop},
     smp_store, smp_style,
@@ -152,6 +152,8 @@ pub struct Smp {
     nicks_shown: std::collections::HashSet<u128>,
     /// `/claim show`: the players who have their chunk border drawn, until they toggle it off.
     shows: std::collections::HashSet<u128>,
+    /// Who each player's `/reply` goes to (this run).
+    partners: smp_reply::Partners,
     /// The parts operators turned off (`/smp off`).
     switches: Switches,
     /// Whether the nicknames were checked against today's rules: done at
@@ -264,6 +266,8 @@ mod listing;
 pub(crate) mod loaders;
 #[path = "order_glue.rs"]
 mod orders;
+#[path = "reply_glue.rs"]
+pub(crate) mod replies;
 #[path = "sell_glue.rs"]
 mod sell;
 #[path = "sign_input.rs"]
@@ -548,6 +552,7 @@ fn open(dir: PathBuf, host: &dyn mod_api::Host) -> Smp {
         team_trust_on: false,
         nicks_shown: Default::default(),
         shows,
+        partners: Default::default(),
         switches,
         nicks_checked: false,
         host_recipes_loaded,
@@ -928,6 +933,10 @@ pub fn commands(commands: &mut Vec<Usage>) {
         "realname <nick:word>",
         "pc",
         "pc <message:text>",
+        "reply",
+        "reply <message:text>",
+        "r",
+        "r <message:text>",
         "ah",
         "ah help",
         "ah search",
@@ -2419,9 +2428,11 @@ fn heads() -> bool {
 /// The command words that do nothing in this world: a part an operator switched off (`/smp off`),
 /// or one `config.json` leaves off (gambling is off until the owner turns it on).
 pub(crate) fn disabled_words(host: &mut dyn mod_api::ServerHost) -> Vec<&'static str> {
-    const WORDS: [&str; 51] = [
+    const WORDS: [&str; 53] = [
         "chunkloader",
         "pc",
+        "reply",
+        "r",
         "playtime",
         "rtp",
         "wild",
@@ -2522,6 +2533,7 @@ pub(crate) fn perform(
         &smp_board::COMMANDS,
         &smp_nick::COMMANDS,
         &smp_proximity::COMMANDS,
+        &smp_reply::COMMANDS,
         &smp_switch::COMMANDS,
         &smp_ledger::COMMANDS,
         &smp_admin::COMMANDS,
@@ -2554,7 +2566,9 @@ pub(crate) fn perform(
     let smp = guard.as_mut().expect("opened");
     let menu_input =
         matches!(word, "market" | "ah") && line.split_whitespace().nth(1) == Some("input");
-    if !menu_input && smp.navigation.prompts.contains_key(&me.uuid) {
+    // Answering a friend leaves a trading prompt open, as `/msg` does.
+    let keeps_prompt = menu_input || smp_reply::COMMANDS.contains(&word);
+    if !keeps_prompt && smp.navigation.prompts.contains_key(&me.uuid) {
         trading::restore_sign(game, smp, me.uuid);
         smp.navigation.clear(me.uuid);
         trading::feedback(
@@ -2721,6 +2735,8 @@ pub(crate) fn perform(
             }
             None => vec![Out::Error("You are not in the world.".into())],
         }
+    } else if smp_reply::COMMANDS.contains(&word) {
+        replies::command(game, smp, &me, &players, &hidden, line)
     } else if smp_board::COMMANDS.contains(&word) {
         match &mut smp.board {
             Ok(b) => {

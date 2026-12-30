@@ -33,7 +33,7 @@ owner_ids = [38191703]
 license = "MIT"
 source = "https://github.com/markinhozz1/compasses-horizon"
 icon = "icons/explorers_compass.png"
-categories = ["utility", "world"]
+categories = ["utility", "adventure"]
 tags = ["compass", "structure", "exploration", "navigation", "search", "utility"]
 
 [[versions]]

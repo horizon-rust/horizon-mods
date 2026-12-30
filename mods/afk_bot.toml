@@ -16,7 +16,6 @@ owners = ["issa12sharabash-rgb"]
 owner_ids = [368700625]
 license = "MIT"
 source = "https://github.com/issa12sharabash-rgb/afk-bot-horizon/tree/v1.7.1"
-homepage = "https://github.com/issa12sharabash-rgb/afk-bot-horizon"
 categories = ["utility", "game-mechanics"]
 tags = ["afk", "bots", "farms", "port"]
 

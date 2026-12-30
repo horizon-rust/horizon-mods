@@ -3,7 +3,7 @@ kind = "mod"
 name = "Explorer's Compass"
 summary = "Locate any vanilla or modded structure in your current dimension with a live search GUI, directional needle, and HUD overlay."
 description = """
-A Rust/WASM port of **Explorer's Compass** for Horizon (`api = "0.2"`, Minecraft 26.3).
+A Rust/WASM remake of **Explorer's Compass** for Horizon (`api = "0.2"`, Minecraft 26.3).
 
 ### Features
 - **Dynamic structure discovery**: Lists every registered structure (`minecraft:worldgen/structure`) in the world, including modded structures.
@@ -25,7 +25,7 @@ A Rust/WASM port of **Explorer's Compass** for Horizon (`api = "0.2"`, Minecraft
 - `/ec status`
 
 ### License
-MIT — original Horizon implementation and assets by `markinhozz1`. Inspired by Explorer's Compass by Chaosyr.
+MIT — original Horizon implementation and assets by `markinhozz1`. Inspired by [Explorer's Compass](https://github.com/MattCzyr/ExplorersCompass) by Chaosyr.
 """
 authors = ["markinhozz1"]
 owners = ["markinhozz1"]

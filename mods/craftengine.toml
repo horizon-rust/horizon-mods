@@ -1,7 +1,7 @@
 id = "craftengine"
 kind = "native-mod"
 name = "CraftEngine-rs"
-summary = "Horizon 26.3 native port of CraftEngine Client: custom blocks, visual block-state remapping, CraftEngine custom channels, creative tab, YAML config & settings page."
+summary = "Horizon 26.3 native port of CraftEngine Client: custom blocks, visual state remapping, CraftEngine channels, creative tab and config."
 description = """
 Native Rust port of the CraftEngine client mod for Horizon (Minecraft 26.3, `native-mod`). Ported from [Xiao-MoMi/craft-engine-client-mod](https://github.com/Xiao-MoMi/craft-engine-client-mod) branch `fabric/26.3` (`0fbbcf8bf9`, `project_version=26.9`) by **jhqwqmc** / **Xiao-MoMi**. Upstream and this derivative are **GPL-3.0-only** with `LICENSE`, `NOTICE`, `PORT.md` and `ported_from` metadata in the source repository and inside the `.hmod` source package. Original author did not make or endorse this port; issues for this port go to https://github.com/tianyasura8/CraftEngine-Horizon/issues . Icon `icons/craftengine.png` is the upstream CraftEngine project icon (GPL-3.0-only, 320x320 RGBA square PNG, 3,844 B, under the 256 KiB limit), not a Mojang texture.
 

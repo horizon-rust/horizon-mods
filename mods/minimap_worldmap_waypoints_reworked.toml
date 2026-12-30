@@ -56,6 +56,22 @@ tags = ["minimap", "map", "world-map", "waypoints", "navigation", "hud", "portal
 
 
 [[versions]]
+version = "0.9.2"
+published = "2026-12-30"
+game = "26.4.1"
+file = "minimap_worldmap_waypoints_reworked-0.9.2.hmod"
+sha256 = "3532bc541b2ada153c4cf9120f89055ac3235d9d83ef44bbe475e58184ac3139"
+changelog = "Adds an optional real 3D aerial isometric game camera when zoomed in close on the World Map (M), controlled by a new Isometric view setting (localized in 5 languages). Hides the first-person hand/held item (render_hand) and vanilla HUD layers including crosshair, hotbar, chat, and toasts (render_gui_pre) while keeping World Map overlays intact (player arrow, mob radar diamonds, waypoints, top tabs, rotated compass letters, and ISO footer badge). Also stabilizes the RAM-only overview eviction regression test under parallel execution."
+
+[[versions]]
+version = "0.9.1"
+published = "2026-12-30"
+game = "26.4.1"
+file = "minimap_worldmap_waypoints_reworked-0.9.1.hmod"
+sha256 = "4247c737ecc660d3737834feff8a576a2576505cae852d66c1ac5dcfb16b793a"
+changelog = "Adds a rebindable Enlarge minimap hotkey (default Z, localized in 5 languages): holding smoothly expands the minimap up to 2x side (4x area) with refresh-rate-independent animation in both square and round modes, keeping constant world scale, pinned anchor corner, crisp icons and cardinal letters, and zero texture-resize churn. Updates the mod icon to a new in-game 392x392 round minimap capture at a Desert / Eroded Badlands / Savanna village / river crossroads."
+
+[[versions]]
 version = "0.9.0"
 published = "2026-12-29"
 game = "26.4.1"

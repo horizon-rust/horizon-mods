@@ -3,6 +3,8 @@ kind = "mod"
 name = "Skyblock Island Generator"
 summary = "Server-side Skyblock starter islands with /island create, home, reset, info, spiral grid spacing, and stocked starter chests."
 description = """
+> **Early Release / Experimental:** This mod is newly built and actively evolving. Found a bug or have balance/feature ideas? Please [open an issue on GitHub](https://github.com/Simopich/horizon-skyblock-islands/issues) — feedback is very welcome!
+
 A lightweight server-side sandboxed **WebAssembly (`mod.wasm`)** Rust mod for Horizon (Minecraft `26.4.1`) that manages per-player Skyblock islands.
 
 ### Features
@@ -18,6 +20,14 @@ source = "https://github.com/Simopich/horizon-skyblock-islands"
 icon = "icons/skyblock_islands.png"
 categories = ["worldgen", "utility"]
 tags = ["skyblock", "islands", "multiplayer"]
+
+[[versions]]
+version = "0.2.0"
+published = "2026-12-30"
+game = "26.4.1"
+file = "skyblock_islands-0.2.0.hmod"
+sha256 = "3dd14cff32adaf45eb642f9339d4a8909816b987f3fd086dfa2b5cef4673bf77"
+changelog = "Adds the selectable Skyblock (Void) world preset (skyblock_islands:skyblock) so new singleplayer and dedicated server worlds generate a true void instead of vanilla Superflat. Switched mod side to both so clients display the world preset."
 
 [[versions]]
 version = "0.1.0"

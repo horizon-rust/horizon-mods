@@ -3,12 +3,16 @@ kind = "mod"
 name = "Fast Leaf Decay (WASM)"
 summary = "Accelerates natural leaf decay after logs are broken while preserving player-placed leaves and vanilla drops."
 description = """
+> **Early Release / Experimental:** This mod is newly built and actively evolving. Found a bug or have balance/feature ideas? Please [open an issue on GitHub](https://github.com/Simopich/horizon-fast-leaf-decay/issues) — feedback is very welcome!
+
 A lightweight server-side sandboxed **WebAssembly (`mod.wasm`)** Rust mod for Horizon (Minecraft `26.4.1`) that speeds up natural leaf decay once supporting logs are removed.
 
 ### Features
 - **Fast Decay**: schedules game leaf ticks rapidly on unsupported natural leaves.
 - **Safe**: preserves player-placed (`persistent=true`) leaves and still-supported foliage.
 - **Vanilla Drops**: uses the game's own leaf decay and loot rules.
+
+**Multiplayer:** it only works where the host has installed it. Some servers may disallow mods like this, or their anticheat may react to them, so check the server's rules first.
 """
 authors = ["Simopich"]
 owners = ["Simopich"]

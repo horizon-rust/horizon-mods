@@ -1,0 +1,38 @@
+id = "oxidized_pressure_plates"
+kind = "native-mod"
+name = "Oxidized Pressure Plates"
+summary = "Pressure plates that only players or only mobs can press, with silent and shrouded variants."
+description = """
+# Oxidized Pressure Plates
+
+Rust port of **Oxidized Pressure Plates** for the Horizon engine.
+"""
+authors = ["Taylor Gratzer (@Nickardson)", "Jonathan Stoff (@JonathanLStoff)", "Rekkit Contributors"]
+owners = ["JonathanLStoff"]
+owner_ids = [94483749]
+license = "MIT"
+source = "https://github.com/JonathanLStoff/oxidized_pressure_plates"
+icon = "icons/oxidized_pressure_plates.png"
+screenshots = ["screenshots/oxidized_pressure_plates/01_pressure_plates_showcase.png"]
+key = "RWSnKDTLhdxmTapChKxH2f9JUbqpW+gJfH+QqrVcnVYq822xUpJB3G9Z"
+categories = ["technology"]
+tags = ["port", "horizon", "rekkit"]
+
+[[versions]]
+version = "0.1.9"
+published = "2026-12-30"
+game = "26.4.1"
+file = "oxidized_pressure_plates-0.1.9.hmod"
+sha256 = "780ad9d8e03aee1f407fe406c1583fbabd91f47694ae0e7b52ed94213b0f3668"
+changelog = """
+- chore(submodules): sync oxidized_pressure_plates to bd06d020af76 with contributor credits
+- chore(submodules): bump oxidized_pressure_plates with showcase screenshot
+
+Pinned to Horizon `fbf1ec3bd1fa` / mixins `4b21053b` for Minecraft 26.4.1 (sha256 `780ad9d8e03aee1f407fe406c1583fbabd91f47694ae0e7b52ed94213b0f3668`).
+"""
+signature = """
+untrusted comment: signature from minisign secret key
+RUSnKDTLhdxmTSzctBTe52utHXe+g46Fd/gzoDZOpLWpQkJ/WNzyq8jNTh+YaGnZd6Rn23m4xujpMOsFlfSCHCI27HwCNtEtBw0=
+trusted comment: oxidized_pressure_plates 0.1.9 oxidized_pressure_plates-0.1.9.hmod
+kz5lSz3RQ2mQQpVfbPA3/0Mj+TdFoswz3yeyotq2D1U7ipn0/CUSYQQV22jAVmdfHo7mKWrc4GMCMs/j9vkqBg==
+"""

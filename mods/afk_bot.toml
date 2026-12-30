@@ -5,7 +5,7 @@ summary = "Leave a fake player at a farm to keep it active while you play elsewh
 description = """
 Place an AFK bot at your farm's usual AFK spot. The bot keeps nearby chunks ticking, participates in natural mob spawning, helps prevent nearby mobs from despawning, and activates nearby spawners. Normal spawn rules and mob caps still apply.
 
-Use `/bot quickadd` (default J) to place a bot, `/bot quickremove` (default K) to remove the nearest eligible bot, or `/bot list` (default U) to see your bots. The world must stay running.
+Use `/bot quickadd` (default J) to place a bot, `/bot quickremove` (default K) to remove the nearest eligible bot, or `/bot list` (default U) to see your bots. The world must stay running. Keyboard shortcuts are active only for the host of an integrated world. Guests can use chat commands when the host has installed the mod and permits them.
 
 Multiplayer: the Horizon world host must install and enable the mod. Some servers disallow AFK bots or may flag their use. Check the server rules and get the host's permission before using one.
 
@@ -15,15 +15,15 @@ authors = ["issa12sharabash-rgb"]
 owners = ["issa12sharabash-rgb"]
 owner_ids = [368700625]
 license = "MIT"
-source = "https://github.com/issa12sharabash-rgb/afk-bot-horizon/tree/v1.7.0"
+source = "https://github.com/issa12sharabash-rgb/afk-bot-horizon/tree/v1.7.1"
 homepage = "https://github.com/issa12sharabash-rgb/afk-bot-horizon"
 categories = ["utility", "game-mechanics"]
 tags = ["afk", "bots", "farms", "port"]
 
 [[versions]]
-version = "1.7.0"
+version = "1.7.1"
 published = "2026-12-30"
 game = "26.4.1"
-file = "afk_bot-1.7.0.hmod"
-sha256 = "30393f40f57a09749cd4048da2edb82637c0c14b8b2b4a27a5d85dd05c3488e4"
-changelog = "Uses Horizon's official fake-player farm simulation API on Nightly 2026-12-30 (66610a2)."
+file = "afk_bot-1.7.1.hmod"
+sha256 = "6017d7b7cca4aafb1f5d961b471668dda0468ca8d68661c7f9c2508324d2265c"
+changelog = "Limits keyboard shortcuts to the integrated world host. Built for Nightly 2026-12-30 (66610a2)."

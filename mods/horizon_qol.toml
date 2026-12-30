@@ -24,6 +24,7 @@ A native Rust Quality-of-Life mod for Horizon built purely on `horizon-mod-api` 
 ## Compatibility & Multiplayer
 
 - **Side:** server-side only (`side = "server"`). Mechanics only run in worlds or servers where the host installs the mod (singleplayer, LAN host, or dedicated server).
+- **Multiplayer warning:** some gameplay-changing utility features may be disallowed by servers or trigger anticheat systems; check the server's rules before using this mod in multiplayer.
 - **Target:** Minecraft `26.4.1`, Horizon Nightly `2026-12-29` (`fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6`), Mod API `0.2` (marked **portable** across Nightlies while its 215 used API items remain unchanged).
 - **Safety:** Pure `horizon-mod-api`; zero `unsafe` code, no filesystem, network, process, or environment access, and no Minecraft/Mojang code or assets. Because this is a native Rust mod, Horizon compiles it locally with your account permissions—review the source and install only from authors you trust.
 

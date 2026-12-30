@@ -1,231 +1,148 @@
-# Horizon mods
+# Horizon Mods
 
-The registry of what is made for [Horizon](https://github.com/horizon-rust/horizon): mods (`.hmod`), modpacks (`.hpack`)
-and resource, data and shader packs. Reviewers check new projects and versions, with the owner-update exceptions below.
-Browse them at [playhorizon.dev/mods](https://playhorizon.dev/mods) or in the Mods tab of a Horizon instance.
+The reviewed registry of community and official content for [Horizon](https://github.com/horizon-rust/horizon): mods (`.hmod`), modpacks (`.hpack`), and resource, data, and shader packs.
 
-Players install through the launcher, which verifies each reviewed package's SHA-256 and, when the project has a
-minisign key, its signature. `kind = "mod"` includes content and sandboxed wasm `.hmod` packages. Wasm is not a
-separate catalogue kind.
+[Website](https://playhorizon.dev) · [Browse Mods](https://playhorizon.dev/mods) · [Docs](https://playhorizon.dev/docs/) · [Modding Roadmap](https://playhorizon.dev/docs/modding-roadmap) · [Mod Policy](MOD-POLICY.md) · [Contributing](CONTRIBUTING.md) · [Reviewing](REVIEWING.md)
 
-Native source packages are also `.hmod`, with `kind = "native-mod"`. They contain `horizon-mod.toml`, the root Cargo
-project and sources, and any resources. The launcher builds against the **signed SDK for the exact pinned game
-build**, host target, side and Rust toolchain; it does not rebuild a game per mod or choose a nearby build. Native
-code runs with the player's permissions. Registry checks inspect packages without compiling or executing submitted
-Rust, build scripts, proc macros or wasm. Reviewers must examine sources and the author's exact-SDK build proof.
-Registry-built native binaries and combined-game sets are not needed by this launcher.
+Browse published projects at [playhorizon.dev/mods](https://playhorizon.dev/mods) or in the **Mods** tab of a Horizon launcher instance. The live index is published at `https://horizon-rust.github.io/horizon-mods/index.json`.
 
-**Who is responsible.** Except the projects marked Official (made by the Horizon project), everything here is made and
-owned by its own authors, not by the Horizon project or its maintainers. A listing is not an endorsement. See the
-[mod policy](MOD-POLICY.md): what authors promise when they submit (ports of other mods included), the licences
-it accepts, and how to have a project taken down.
+## How packages work
+
+Players install through the Horizon launcher, which verifies every reviewed package's SHA-256 and, when the project specifies a minisign key, its signature.
+
+| Kind | Format | Notes |
+| --- | --- | --- |
+| `mod` | `.hmod` | Content mods and sandboxed WebAssembly mods (Wasm is not a separate catalogue kind) |
+| `native-mod` | `.hmod` | Native Rust source packages (`horizon-mod.toml`, root Cargo project, sources, optional resources) built locally by the launcher against the **signed SDK for the exact pinned game build**, host target, side, and Rust toolchain. Native code runs with the player's permissions. |
+| `modpack` | `.hpack` | Modpacks referencing current registry packages |
+| `resourcepack` / `datapack` / `shaderpack` | `.zip` | Resource, data, and zip shader packs |
+| `shader` | `.hshader` | Horizon shader packages |
+
+The launcher does not rebuild a game per mod or choose a nearby build. Registry checks inspect packages without compiling or executing submitted Rust, build scripts, proc macros, or Wasm; reviewers inspect sources and the author's exact-SDK build proof. Registry-built native binaries and combined-game sets are not needed by this launcher.
+
+**Who is responsible.** Except for projects marked **Official** (made by the Horizon project), every project here is made and owned by its own authors, not by the Horizon project or its maintainers. A listing is not an endorsement. See [MOD-POLICY.md](MOD-POLICY.md) for author promises (including ports), accepted licences, cheat rules, and takedowns.
 
 ## Making a mod
 
-Start a new code mod (native or WebAssembly `.hmod`) from the official
-[horizon-mod-template](https://github.com/horizon-rust/horizon-mod-template) (a working Veinminer example on
-`horizon-mod-api` and the exact-build Mod SDK), or scaffold one with `cargo horizon-mod new`. Full guides live in the
-[Horizon modding book](https://github.com/horizon-rust/horizon/tree/main/docs/modding/src).
+Start a new code mod (native or WebAssembly `.hmod`) from the official [horizon-mod-template](https://github.com/horizon-rust/horizon-mod-template) (a working Veinminer example on `horizon-mod-api` and the exact-build Mod SDK), or scaffold one with `cargo horizon-mod new`. Full guides live in the [Horizon Docs](https://playhorizon.dev/docs/) and [Horizon Modding Book](https://github.com/horizon-rust/horizon/tree/main/docs/modding/src).
 
 ## Submit
 
-Submit a new package or version with a pull request:
+Submit a new package or version with a pull request (full contributor checklist in [CONTRIBUTING.md](CONTRIBUTING.md)):
 
-1. Attach the file to a GitHub release of your own repository, under the name the entry gives it.
-2. Open a pull request that adds or updates `mods/<id>.toml` with a new `[[versions]]` record: its `version`, `file`
-   name and the file's `sha256` (`sha256sum <file>`). Link the release's file in the pull request's description:
+1. Attach the file to a GitHub release of your own repository under the filename used in your entry.
+2. Open a pull request adding or updating `mods/<id>.toml` with a new `[[versions]]` record (`version`, `file`, and `sha256` from `sha256sum <file>`), and link the release file URL in the PR description:
    `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>`.
 
-For a page-only correction, open a pull request editing the metadata without adding a version or uploading a file.
-No file needs staging. The registry check still runs and a reviewer reads the change. For an active project with
-an archived ID, even a page edit fails the final owner check if the author is not a recorded owner. A maintainer
-must verify ownership by hand and every other check must pass on that exact commit.
-
-Then, for a new file:
-
-1. The `stage` workflow downloads each linked file, makes sure its name and SHA-256 are a new record's, runs the
-   checker on it and puts it in the `staging` prerelease as `<sha256>.<extension>`. If the check failed because the
-   file was missing, it re-runs the check once. It reads the pull request only as data and runs none of it. At most
-   3 files a run, 64 MiB each.
-2. Checks compare the entry with main, verify package structure, hashes and signatures, and build the candidate
-   index. They never compile or execute submitted code. Their report and candidate index are in the pull request.
-3. A reviewer (see [`.github/CODEOWNERS`](.github/CODEOWNERS)) reads the entry, the source and the report (a native
-   mod's source also gets a security review), and merges it unless one of the blocking reasons in
-   [REVIEWING.md](REVIEWING.md) applies. Bugs get a comment, not a hold, and small problems in the submission are
-   fixed by the reviewer in the pull request. Eligible owner updates can skip this step (see Updates below).
-4. Merging publishes it: the file becomes a release, the project appears on the site and in the launcher within
-   minutes.
-
-The form at [playhorizon.dev/mods/submit](https://playhorizon.dev/mods/submit) is legacy. Use a pull request
-for `.hmod` and `.hshader` files ([#1289](https://github.com/horizon-rust/horizon-mods/issues/1289)). The form
-still accepts `.hpack` modpacks and resource, data or shader packs in `.zip` files.
-
-Accepted kinds include content/wasm mods, native source mods, modpacks of current registry mods, resource/data packs
-and shader packs supported by the checker. Before submitting, use the checker for the reviewed engine revision:
+Check your package locally first with the checker for the reviewed engine revision:
 
 ```sh
 cargo install --locked --git https://github.com/horizon-rust/horizon --rev "$(cat .github/horizon-rev)" cargo-horizon-mod
 cargo horizon-mod check target/horizon-mod/my_mod.hmod
 ```
 
-**Updates** also go through a pull request. Only an entry's `owners` can add versions, with an exception for
-Horizon's former extras (see the archive section below). A person reviews each version unless it qualifies for
-automatic publication as an owner update of a pack or a native mod.
+**Page-only corrections:** open a PR editing metadata without adding a version or uploading a file. No file needs staging; the registry check still runs and a reviewer reads the change. For an active project with an archived ID, even a page edit fails the final owner check if the author is not a recorded owner — a maintainer must verify ownership by hand and every other check must pass on that exact commit.
 
-A native mod runs with the player's account permissions. Its owner update can publish automatically only when
-`NATIVE_AUTO_MERGE` is `on` and the whole new package passes the [stricter inspection](CONTRIBUTING.md).
-In `shadow` mode the workflow reports the result and leaves the decision to a reviewer.
+**What happens on a new-file PR:**
 
-An owner's update of a `kind = "resourcepack"`, `"shader"` (`.hshader`) or `"datapack"` entry publishes without a
-reviewer once its checks pass (`owner-update.yml`); a `"shaderpack"` (a zip) is reviewed. The pull request is opened
-by an account in the entry's `owner_ids` and only adds `[[versions]]` records to that one live entry, every other
-field unchanged, and the project is not taken down. A new record goes above any record with the same `published`
-day: the index keeps a same-day tie in the entry's order, and the launcher takes the first as the newest. New
-projects and page changes always get a human review. To change a published file, publish a new version.
+1. `stage.yml` downloads each linked file (up to 3 files per run, 64 MiB each), verifies its name and SHA-256 match a new record, runs the checker, and uploads it to the `staging` prerelease as `<sha256>.<extension>`. If the check failed only because the file was missing, it re-runs once. It reads the PR strictly as data and executes none of it.
+2. `check.yml` compares the entry with `main`, verifies package structure, hashes, and signatures, and builds the candidate index without compiling or executing submitted code.
+3. A reviewer ([`.github/CODEOWNERS`](.github/CODEOWNERS)) reads the entry, source, and report (native mods also receive a security review) and merges unless a blocking reason in [REVIEWING.md](REVIEWING.md) applies. Bugs receive a comment, not a hold, and reviewers fix small submission issues directly in the PR. Eligible owner updates can skip human review (see [Updates](#updates)).
+4. Merging runs `publish.yml`: the file becomes a release and appears on [playhorizon.dev/mods](https://playhorizon.dev/mods) and in the launcher within minutes.
 
-The checker reads a resource or data pack's `pack.mcmeta` and paths, so other files in it, `.wasm` or Rust sources
-included, are accepted but never loaded (a shader pack holding them is refused). In
-[horizon](https://github.com/horizon-rust/horizon) at `.github/horizon-rev`:
+> **Legacy web form:** [playhorizon.dev/mods/submit](https://playhorizon.dev/mods/submit) is legacy. Use a pull request for `.hmod` and `.hshader` files ([#1289](https://github.com/horizon-rust/horizon-mods/issues/1289)). The form still accepts `.hpack` modpacks and `.zip` resource, data, or shader packs.
 
-- the kind decides where the launcher installs the file: `resourcepacks/`, `shaderpacks/`, or the zip copied into a
-  world's `datapacks/` (`launcher/src/browser/horizon.rs:830-837`, `launcher/src/datapacks.rs:92-106`);
-- the game loads mods, and so code, only from `horizon-mods/` and `horizon-native-mods/`
-  (`crates/horizon-mod-package/src/mod_list.rs:16-19`, `crates/horizon-client/src/game/modding/mods/mod.rs:1557-1558`);
-- the file must have its kind's extension, `.zip` or `.hshader`, or the index build refuses it
-  (`crates/horizon-mod-package/src/index.rs:113-120`, `623-627`);
-- an owner update can't change the kind (`scripts/owner_update.py`).
+## Updates
 
-**Signing** is optional and recommended: put your [minisign](https://jedisct1.github.io/minisign/) public key in your
-entry, and every later version must be signed with it, so nobody else can publish an update in your name.
+Updates also go through pull requests. Only an entry's `owners` may add versions (with an exception for Horizon's former extras — see [Archived catalogues](#archived-catalogues)). Published files never change; publish a new version instead.
+
+- **Pack auto-merge (`owner-update.yml`):** an owner's update to a live `resourcepack`, `shader` (`.hshader`), or `datapack` entry (not `shaderpack` zips) merges automatically once checks pass, provided the PR author's numeric GitHub ID is in `owner_ids`, only `[[versions]]` records are added to that one live entry with all other fields unchanged, and the project is not revoked. Place a new record **above** any existing record with the same `published` day (same-day ties keep entry order and the launcher picks the first as newest). New projects and page edits always get human review.
+- **Native mod auto-merge (`NATIVE_AUTO_MERGE`):** because native mods run with the player's account permissions, an owner's update publishes automatically only when `NATIVE_AUTO_MERGE` is `on` and the whole new package passes the [stricter inspection](CONTRIBUTING.md#updates) (`tools/native-subset`). In `shadow` mode the workflow reports the result and leaves the decision to a reviewer.
+- **Why pack auto-merge is safe** (in [horizon](https://github.com/horizon-rust/horizon) at `.github/horizon-rev`):
+  The checker reads a resource or data pack's `pack.mcmeta` and paths, so other files in it (`.wasm` or Rust sources included) are accepted but never loaded (a shader pack holding them is refused):
+  - kind determines install destination (`resourcepacks/`, `shaderpacks/`, or copied into a world's `datapacks/`: `launcher/src/browser/horizon.rs:830-837`, `launcher/src/datapacks.rs:92-106`);
+  - the game loads mods (and thus code) only from `horizon-mods/` and `horizon-native-mods/` (`crates/horizon-mod-package/src/mod_list.rs:16-19`, `crates/horizon-client/src/game/modding/mods/mod.rs:1557-1558`);
+  - the file must have its kind's extension (`.zip` or `.hshader`) or the index build refuses it (`crates/horizon-mod-package/src/index.rs:113-120`, `623-627`);
+  - an owner update cannot change `kind` (`scripts/owner_update.py`).
+- **Signing (optional, recommended):** add your [minisign](https://jedisct1.github.io/minisign/) public key to your entry; every subsequent version must then be signed with it so nobody else can publish an update in your name.
 
 ## Staging by hand
 
-A file `stage` doesn't take (a GitHub release download linked outside the pull request's description, or more than 3
-files) is staged by a maintainer. If automatic staging would exceed 900 files, a maintainer stages it after
-`cleanup.yml` makes room (a release holds at most 1000 files). From a checkout of main they trust, signed in to `gh` as a maintainer, they run
-`scripts/stage.sh <pull request> <base sha> <head sha> <link>` with the head they reviewed and
-`git merge-base origin/main <head sha>`. To have both commits without checking the pull request out, first run
-`git fetch origin main refs/pull/<pull request>/head`. The script reads the pull request as data and runs none of its
-code; it stages the file once its name and SHA-256 match a version the pull request adds. Then they re-run the
-check, and merge that reviewed head once its required checks pass.
+Files `stage.yml` does not accept automatically (release links outside the PR description, or more than 3 files) are staged by a maintainer. If automatic staging would exceed 900 files, a maintainer stages after `cleanup.yml` makes room (a GitHub release holds at most 1000 files).
 
-## Report
+From a trusted checkout of `main` signed in to `gh` as a maintainer:
 
-Something wrong with a project? [Report it](../../issues/new?template=report.yml). Your work published without your
-permission? [Ask for a takedown](../../issues/new?template=takedown.yml) ([mod policy](MOD-POLICY.md)). A project that does harm is taken
-down in [`revoked.toml`](revoked.toml): the launcher then refuses it and turns installed copies off, telling players
-why.
+```sh
+git fetch origin main refs/pull/<pr>/head
+scripts/stage.sh <pr> "$(git merge-base origin/main <head-sha>)" <head-sha> <link>
+```
+
+`scripts/stage.sh` reads the PR strictly as data, runs none of its code, and stages the file once its name and SHA-256 match a version added by the PR. Re-run checks and merge that reviewed head once required checks pass.
+
+## Report & takedowns
+
+- Something wrong with a project? [Report it](../../issues/new?template=report.yml).
+- Your work published without permission? [Request a takedown](../../issues/new?template=takedown.yml) (see [MOD-POLICY.md](MOD-POLICY.md)).
+
+Harmful or infringing packages are listed in [`revoked.toml`](revoked.toml): the launcher refuses them and disables installed copies with an explanation.
 
 ## Layout
 
-| Path | What |
+| Path | Purpose |
 | --- | --- |
-| `mods/<id>.toml` | One project: its page and its versions, each pinned by SHA-256 |
-| `icons/<id>.png` | Its icon, at most 256 KiB |
-| `revoked.toml` | Files taken down |
-| `.github/workflows/stage.yml` | A pull request's new files, into `staging` |
-| `.github/workflows/check.yml` | A pull request's checks |
-| `.github/workflows/owner-update.yml` | After the check: merges an owner's update of a resource, shader or data pack |
-| `.github/workflows/publish.yml` | On merge: releases, then `index.json` on Pages |
-| `.github/workflows/cleanup.yml` | Daily: staging files nobody needs any more |
-| `.github/workflows/checker.yml` | When the pin changes: builds the checker once, attested, as release `checker@<rev>` |
-| `archive/native-v1/mods/` | Frozen original native-project histories, including earlier `.hmod` releases, and their dependent modpack; never installed or validated as current packages |
-| `archive/api-0.1/mods/` | Frozen shader API 0.1 packs and content mods with pre-SDK manifests, whole projects with no version the current tool reads; same rules as native-v1 |
-| `native/<name>/` | Official mod sources and historical projects. The nightly fit report prepares review artifacts only for Zoom, FPS Counter, Keystrokes and Coordinates HUD. |
-| `scripts/catalogue.py` | Byte-preserving archival review and the explicitly incompatible historical catalogue page |
-| `scripts/` | What the workflows share |
+| `mods/<id>.toml` | Project metadata and SHA-256-pinned `[[versions]]` |
+| `icons/<id>.png` | Project icon (max 256 KiB) |
+| `revoked.toml` | Revoked / taken-down files |
+| `.github/workflows/stage.yml` | Stages new PR files into the `staging` prerelease |
+| `.github/workflows/check.yml` | Pull request validation and candidate index build |
+| `.github/workflows/owner-update.yml` | Auto-merges eligible owner updates after checks pass |
+| `.github/workflows/publish.yml` | On merge: creates releases and publishes `index.json` to Pages |
+| `.github/workflows/cleanup.yml` | Daily cleanup of unneeded staging files |
+| `.github/workflows/checker.yml` | Builds and attests `cargo-horizon-mod` as release `checker@<rev>` when `.github/horizon-rev` changes |
+| `archive/native-v1/mods/` | Frozen pre-SDK native project histories (`.hmod`/`.hnmod`) and dependent modpack; never installed or validated as current packages |
+| `archive/api-0.1/mods/` | Frozen shader API 0.1 packs and pre-SDK content mods with no readable current version; same rules as `native-v1` |
+| `native/<name>/` | Official mod sources and historical projects (nightly fit report prepares review artifacts only for Zoom, FPS Counter, Keystrokes, and Coordinates HUD) |
+| `scripts/catalogue.py` | Byte-preserving archival review and historical catalogue generator |
+| `scripts/` | Shared workflow scripts |
 
-The entry and index format is
-[the registry reference](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/reference/registry-index.md).
-Checks and publishing use `cargo horizon-mod` from **the exact reviewed 40-character engine commit** in
-`.github/horizon-rev`. Each job reads it from its trusted checkout (a pull request's check from main, never from the
-pull request), so fork pull requests get the same tool. Changing the pin is a reviewed commit to main. A live project leaves the index only by a move listed in
-`.github/archive-moves.txt` on main.
-Missing, abbreviated or floating revisions fail closed; there is no `main` fallback.
-Deploy `horizon-mod-registry` from the coordinated engine release: an old deployed service does not understand
-the new package contract. Validation uses the trusted base scripts; never execute a pull request's copy or bypass
-required checks.
+- **Schema:** see the [registry index reference](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/reference/registry-index.md).
+- **Pinned checker:** checks and publishing use `cargo horizon-mod` from **the exact reviewed 40-character engine commit** in `.github/horizon-rev`, always read from the trusted `main` checkout (never from a PR). Changing the pin is a reviewed commit to `main`; missing, abbreviated, or floating revisions fail closed with no `main` fallback.
+- **Archival & deployment:** a live project leaves the index only via a move listed in `.github/archive-moves.txt` on `main`. Deploy `horizon-mod-registry` from the coordinated engine release so it matches the package contract. Validation always uses trusted base scripts — never execute a PR's copy or bypass required checks.
 
-The index: `https://horizon-rust.github.io/horizon-mods/index.json`.
+## Archived catalogues (`native-v1` & `api-0.1`)
 
-## Frozen native-v1 history
+The original migration introduced `scripts/catalogue.py` and its tests on the trusted base before switching the workflows and catalogue; those bootstrap steps do not apply to ordinary submissions.
 
-The original migration introduced `scripts/catalogue.py` and its tests on the trusted base before switching the
-workflows and catalogue. Those bootstrap steps do not apply to ordinary submissions.
+**Service compatibility.** Before changing `.github/horizon-rev`, activating a catalogue migration, or deploying the submission service for public use, verify that the matching signed game, SDK, and launcher are published and that real native and Wasm staging, indexing, and install canaries pass. A published Nightly alone is insufficient.
 
-**Service compatibility.** Before changing `.github/horizon-rev`, activating a catalogue migration or deploying
-the new submission service for public use, verify that the matching signed game, SDK and launcher are published
-and that real native and Wasm staging, indexing and install canaries pass. A published Nightly alone is insufficient.
+The pre-SDK catalogue is preserved byte-for-byte in `archive/native-v1/mods/` (original owners, signing keys, hashes, signatures, source links, and mixed `.hmod`/`.hnmod` histories). All 136 old native projects and the Atomic Industry modpack (both versions depend on old native bundles) are outside the live index. Shader packs needing shader API 0.1 and pre-SDK content mods are frozen the same way in `archive/api-0.1/mods/`. This is an explicit clean-break incompatibility, **not completed ports**: no `.hnmod` validation/runtime path or transparent legacy fallback remains. Published releases and Git history are never deleted or rewritten, and cleanup preserves archived staging copies.
 
-The pre-SDK catalogue is preserved byte-for-byte in `archive/native-v1/mods/`, including original owners, signing
-keys, hashes, signatures, source links and mixed `.hmod`/`.hnmod` version histories. All 136 old native projects and the Atomic Industry modpack (both published modpack
-versions require old native bundles) are outside the live index. Shader packs that need shader API 0.1 and content
-mods whose manifest predates the SDK are frozen the same way in `archive/api-0.1/mods/`, with their own
-[historical catalogue](https://horizon-rust.github.io/horizon-mods/archive/api-0.1/). This is an explicit clean-break incompatibility, **not completed ports**. No `.hnmod`
-validation/runtime path or transparent legacy fallback remains. Published releases and Git history are not deleted
-or rewritten; cleanup also preserves archived staging copies.
+Publishing generates non-installable historical catalogues (their `catalogue.json` is labelled non-installable, not a runtime index):
+- [Historical `native-v1` catalogue](https://horizon-rust.github.io/horizon-mods/archive/native-v1/)
+- [Historical `api-0.1` catalogue](https://horizon-rust.github.io/horizon-mods/archive/api-0.1/)
 
-Publishing generates [the historical catalogue](https://horizon-rust.github.io/horizon-mods/archive/native-v1/),
-with original metadata and direct release links. Its `catalogue.json` is labelled non-installable, not a runtime
-index. Modpack dependencies in the current index must all refer to current packages; a dependent historical pack
-is archived rather than offered with missing dependencies.
+Modpack dependencies in the live index must all refer to live packages; dependent historical packs are archived rather than offered with missing dependencies.
 
-Archived IDs are reserved by the pull request check: a `mods/<id>.toml` for an archived id passes only when the
-pull request was opened by an account whose numeric GitHub id is in the archived entry's `owner_ids` (after a
-reviewed transfer, below, the new account's id instead of the old one's). Anything else
-fails, including an archived entry without `owner_ids` and every pull request the submission form opens (as its bot).
-That failure comes last: every other check still runs, and the final step says "owner not confirmed; every other check
-passed" (or that other checks failed too). A maintainer may then admin-merge a reactivation only after verifying the
-owner by hand, and only when every step except that final owner step is green on the exact head they reviewed.
-The form service itself still checks only live ids. Owners reactivate a project through a manually reviewed `mods/<id>.toml` with a genuinely new `.hmod`
-version, preserving kind, owners, numeric owner IDs and signing key. An archived id moves to another account only
-with evidence that it is the same person (a deleted account, say), or, for Horizon's own former extras, to the
-`horizon-rust` organization: a maintainer adds a line to `.github/owner-transfers.txt` on main, and from then on the
-new account is the owner. Those extras (`authors = ["Horizon"]`: Zoom, FPS Counter, Coordinates HUD, Keystrokes,
-Minimap and Recipes) belong to the organization rather than a person. An organization never opens a pull request, so
-anyone may open one on GitHub with a new version of them, and a maintainer confirms the owner step by hand; the
-submission form refuses them, because it accepts only an owner's own account. The entry may keep the archived
-owners until it is changed, or name the new login and id together. The one kind change allowed is a legacy
-`native-mod` coming back as a `mod` (content or sandboxed wasm), which can do less than native code. The frozen entry stays unchanged. That review checks the port, its source and
-exact-SDK proof, and the normal package/index checks still run. Consumer-mod ports are not part of this cutover.
-
-The active official Wasm catalogue includes Zoom, FPS Counter, Keystrokes and Coordinates HUD. The original
-Minimap and Recipes are legacy projects, not active entries under those IDs; see the
-[port tracker](https://github.com/horizon-rust/horizon-mods/issues/1214).
+**Archived ID reservation & reactivation:**
+- A `mods/<id>.toml` for an archived ID passes the owner check only when opened by an account whose numeric GitHub ID is in the archived entry's `owner_ids` (or the transferred owner ID from `.github/owner-transfers.txt` on `main`). Everything else fails — including archived entries without `owner_ids` and PRs opened by the submission form's bot.
+- That owner failure runs last so every other check still executes. A maintainer may admin-merge a reactivation only after verifying ownership by hand and confirming every check except that final owner step is green on the exact reviewed head. (The form service itself checks only live IDs.)
+- Owners reactivate a project via a manually reviewed `mods/<id>.toml` with a genuinely new `.hmod` version, preserving `kind`, `owners`, `owner_ids`, and signing key. The one allowed kind change is a legacy `native-mod` returning as a `mod` (content or sandboxed Wasm), which has fewer privileges than native code. The frozen archive entry remains unchanged; review checks the port, its source, and exact-SDK proof alongside normal package/index checks. Consumer-mod ports are not part of this cutover.
+- Ownership transfers require evidence that it is the same person (e.g., a deleted account), or — for Horizon's own former extras (`authors = ["Horizon"]`: Zoom, FPS Counter, Coordinates HUD, Keystrokes, Minimap, and Recipes) — transfer to `horizon-rust` via `.github/owner-transfers.txt` on `main`. Because an organization cannot open a PR, anyone may open a PR with a new version of those extras and a maintainer confirms ownership by hand (the submission form refuses them). The entry may keep archived owners until changed, or name the new login and ID together.
+- The active official Wasm catalogue includes **Zoom**, **FPS Counter**, **Keystrokes**, and **Coordinates HUD**. The original Minimap and Recipes remain legacy projects — see the [port tracker](https://github.com/horizon-rust/horizon-mods/issues/1214).
 
 ## Nightly Wasm rebuild candidates
 
-The scheduled fit report saves a `wasm-candidates` artifact for seven days when the checker
-finds an incompatible official Zoom, FPS Counter, Keystrokes or Coordinates HUD package.
-It builds the reviewed sources from this repository in fresh directories. Each candidate
-includes its proposed version, SDK pin, lockfile, manifest, checked package and SHA-256.
-A missing SDK or an unverified result requires manual investigation.
+When the scheduled fit report finds an incompatible official Zoom, FPS Counter, Keystrokes, or Coordinates HUD package, it saves a `wasm-candidates` artifact for 7 days built from reviewed sources in this repository in fresh directories (containing proposed version, SDK pin, lockfile, manifest, checked package, and SHA-256). Missing SDKs or unverified results require manual investigation.
 
-Test the package in the matching game before submitting the usual registry PR. The workflow
-has read-only permissions. It never signs, stages or publishes packages.
+Test candidates in the matching game before submitting a normal registry PR. The workflow has read-only permissions and never signs, stages, or publishes packages.
 
 ## Build and publication trust
 
-The old `native.yml` and `native-compat.yml`, their source-application/check/trace/package tools and mutable
-`native-health` index overlay are retired. There is no scheduled third-party Rust build, shared trusted Actions
-cache, combined-game publisher or signing step in this repository. This replaces the unsafe context in #390;
-the old combined-game proposal #381 is not revived.
-
-Trusted validation and publication jobs restore no Actions cache. They take the pinned checker from release
-`checker@<rev>` only when GitHub's build attestation shows `checker.yml` on main built that file for that exact pin,
-and otherwise build it from source. So that hourly
-runs don't count as players' downloads, each publish uploads the files it verified as a short-lived artifact, and
-the next one, and every pull request's check, takes the matching ones from the last successful publish run this
-repository started itself (a push, the schedule or a dispatch on main, never a pull request's run), outside the
-checkout, and downloads the rest; every byte is rehashed against
-its entry, kept or downloaded, and anything missing or mismatched is downloaded again from the original version
-release or staging. The ordinary index builder then checks package structure, metadata and author
-signatures before anything is published. Existing SDK release signature/provenance authority stays in the engine's
-protected release workflow; registry packages do not acquire invented signing keys.
-
-Any future third-party build must run without write/signing credentials and outside any cache scope trusted
-publishers restore; only bounded, digest-checked data may cross into a separate publisher. It must never execute
-uploaded artifacts or scripts in that publisher. There is no such build job to enable in this cutover.
+- The old `native.yml` and `native-compat.yml`, their source-application/check/trace/package tools, and the mutable `native-health` index overlay are retired. There is no scheduled third-party Rust build, shared trusted Actions cache, combined-game publisher, or signing step in this repository (replacing #390; #381 is not revived).
+- Trusted validation and publication jobs restore no Actions cache. They use the pinned checker from release `checker@<rev>` only when GitHub's build attestation proves `checker.yml` on `main` built that binary for that exact pin, and otherwise build it from source.
+- To avoid inflating player download counts during hourly runs, each publish uploads verified files as a short-lived artifact. Subsequent publish runs and PR checks reuse matching files from the last successful publish run started by this repository itself (push, schedule, or dispatch on `main` — never a PR run), stored outside the checkout, and download the rest. Every byte is rehashed against its entry; anything missing or mismatched is re-downloaded from the original version release or staging. The index builder then verifies package structure, metadata, and author signatures before publishing.
+- Existing SDK release signature/provenance authority stays in the engine's protected release workflow; registry packages do not acquire invented signing keys.
+- Any future third-party build must run without write/signing credentials and outside any cache scope restored by trusted publishers; only bounded, digest-checked data may cross into a separate publisher, which must never execute uploaded artifacts or scripts. No such build job is enabled.
 
 ## Sponsor
 

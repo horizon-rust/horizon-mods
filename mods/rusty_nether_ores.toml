@@ -1,0 +1,37 @@
+id = "rusty_nether_ores"
+kind = "native-mod"
+name = "Rusty Nether Ores"
+summary = "Ores in the Nether that explode when mined and anger nearby pigmen."
+description = """
+# Rusty Nether Ores
+
+Rust port of **Nether Ores** for the Horizon engine.
+"""
+authors = ["Jonathan Stoff (@JonathanLStoff)", "Taylor Gratzer (@Nickardson)", "Rekkit Contributors"]
+owners = ["JonathanLStoff"]
+owner_ids = [94483749]
+license = "MIT"
+source = "https://github.com/JonathanLStoff/rusty_nether_ores"
+icon = "icons/rusty_nether_ores.png"
+screenshots = ["screenshots/rusty_nether_ores/01_nether_ores_showcase.png", "screenshots/rusty_nether_ores/02_creative_inventory.png"]
+key = "RWSnKDTLhdxmTapChKxH2f9JUbqpW+gJfH+QqrVcnVYq822xUpJB3G9Z"
+categories = ["technology"]
+tags = ["port", "horizon", "rekkit"]
+
+[[versions]]
+version = "0.1.1"
+published = "2026-12-30"
+game = "26.4.1"
+file = "rusty_nether_ores-0.1.1.hmod"
+sha256 = "a1c49352d750274c3c851366e11a274b409db1d900367d79cbfb7aa0e65fbea0"
+changelog = """
+Initial Horizon registry release.
+
+Pinned to Horizon `fbf1ec3bd1fa` / mixins `4b21053b` for Minecraft 26.4.1 (sha256 `a1c49352d750274c3c851366e11a274b409db1d900367d79cbfb7aa0e65fbea0`).
+"""
+signature = """
+untrusted comment: signature from minisign secret key
+RUSnKDTLhdxmTbH90yWJfjlWTrvY26Kw9TXIg12/28i0giyuGhl+kU7614l9aNAeMVJLPIFWRECHct9c6f2qL/LxXN2xNCsR8gY=
+trusted comment: rusty_nether_ores 0.1.1 rusty_nether_ores-0.1.1.hmod
+/TkLHFR7vKdx9ufydbHa/TPLHnjoe7gV9jVUaDj6yLnJ4QCVyDpNeLoQgY8b0LP+CGrV0vcFZi4IAGrOI72eCw==
+"""

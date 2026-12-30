@@ -21,7 +21,7 @@ It needs no other mod. It is sandboxed WebAssembly, not native code.
 **Differences from the original**
 
 - Mob heads have the shape of a plain head, item frames turn in eight steps, and commands that write files are missing: Horizon doesn't allow them yet
-- Adjacent tables have no tabs, and arrows don't stick in blocks
+- Arrows don't stick in blocks
 - Where the original's documents and data give no number, such as melting pace or a cannon's strength, this port uses an estimate
 
 The [README](https://github.com/igoriv91/tinkers-horizon#differences-from-the-original) lists every known difference.
@@ -45,9 +45,9 @@ tags = ["tools", "smeltery", "weapons", "armor", "modifiers", "port"]
 screenshots = ["screenshots/tinkers/1.jpg", "screenshots/tinkers/2.jpg", "screenshots/tinkers/3.jpg", "screenshots/tinkers/4.jpg", "screenshots/tinkers/5.jpg"]
 
 [[versions]]
-version = "0.1.0"
+version = "0.1.1"
 published = "2026-12-30"
 game = "26.4.1"
-file = "tinkers-0.1.0.hmod"
-sha256 = "be46596b8e258b086f8670fc0812b437928f038717d3c2388907f81664ea2f2d"
+file = "tinkers-0.1.1.hmod"
+sha256 = "9218290800be0dc962fe8babc7413aba5074c4bfe5307c4ac9120def62129675"
 changelog = "First release, for Minecraft 26.4.1 (Nightly 2026-12-28, a397cae)."

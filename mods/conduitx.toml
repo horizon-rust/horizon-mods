@@ -47,9 +47,9 @@ categories = ["technology", "utility"]
 tags = ["conduitx", "pipes", "conduits", "logistics", "automation", "items", "fluids", "energy"]
 
 [[versions]]
-version = "1.0.0+26.3"
+version = "1.0.0"
 published = "2026-12-30"
 game = "26.3"
 file = "conduitx.hmod"
-sha256 = "83fb3c89badd0aaee485bf0da68fa44f66d6f20f9a081197e7f22fe011f2beff"
+sha256 = "3a15b0d2f3509f45b57f9b260384eff441f61ca41759c729ad3282efe8e39c21"
 changelog = "Initial release: 5 original chamfered 3D conduits (Item, Fluid, Energy, Universal, Gas), 5 upgrade modules, native ITEMS/FLUIDS/ENERGY capability transfers, custom Extract GUI, Configurator wrench, Route Marker, per-world persistence, and en_us/pt_br translations."

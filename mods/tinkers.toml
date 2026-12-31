@@ -45,9 +45,9 @@ tags = ["tools", "smeltery", "weapons", "armor", "modifiers", "port"]
 screenshots = ["screenshots/tinkers/1.jpg", "screenshots/tinkers/2.jpg", "screenshots/tinkers/3.jpg", "screenshots/tinkers/4.jpg", "screenshots/tinkers/5.jpg"]
 
 [[versions]]
-version = "0.1.1"
+version = "0.1.2"
 published = "2026-12-30"
 game = "26.4.1"
-file = "tinkers-0.1.1.hmod"
-sha256 = "9218290800be0dc962fe8babc7413aba5074c4bfe5307c4ac9120def62129675"
+file = "tinkers-0.1.2.hmod"
+sha256 = "9f3c131efbe44ff91bb969f4c8d238dc46a1d2721978391bcc9ce705845a8908"
 changelog = "First release, for Minecraft 26.4.1 (Nightly 2026-12-28, a397cae)."

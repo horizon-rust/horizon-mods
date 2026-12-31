@@ -1,0 +1,44 @@
+id = "apiaryworks"
+kind = "mod"
+name = "ApiaryWorks"
+summary = "Beta: Full beekeeping & honey automation mod for Horizon with 88 blocks, 66 items, 432 configurable bees, genetics, and original Royal Teal & Copper-Amber visuals."
+description = """
+> **Status: Beta** — This release is a **Beta** (`v13.13.0-beta`) for Horizon (`api = "0.2"`, Minecraft 26.3). Core gameplay, machines, genetics, recipes, GUIs, and autonomous bee AI are functional; native-only `register_feature_type` worldgen registration is guarded with a no-op on WASM builds until the Horizon WASM API exposes it (all 27 worldgen nest JSON definitions are already bundled).
+
+**ApiaryWorks** is a Rust/WASM beekeeping and resource-automation mod featuring an original **Royal Teal & Copper-Amber** visual palette and custom badge icon.
+
+### Features
+- **88 blocks**: Advanced hives, expansion boxes, dimensional nests, centrifuge, powered centrifuge, heated centrifuge, bottler, breeding chamber, incubator, 104-slot gene indexer, honey generator, cryo stasis, catcher, feeder, and more.
+- **66 items**: 17 upgrade cards, honeycombs, cages, wax, petrified honey, and the **ApiaryWorks Almanac**.
+- **432 configurable bee species** (59 active by default + 23 fixed bees) with genetics and breeding.
+- **27 worldgen nest definitions** across Overworld, Nether, and End.
+- **Autonomous bee & `bee_bomb` AI** with per-world persistence (`apiaryworks_state.tsv`).
+- **160 recipes & 12 custom menus/GUIs**, dedicated creative tab, and `en_us` / `pt_br` translations.
+- **Original visual identity**: 1,838 restyled PNG textures in Royal Teal & Copper-Amber plus a bespoke `256x256` icon.
+
+### Commands
+- `/aw` — ApiaryWorks primary command suite.
+
+### Beta Notes
+- `v13.13.0-beta` is a pre-release build tested with `cargo test --workspace` (6/6 passed) and `cargo-horizon-mod check --json` (`ok: true`, `wasm: true`, `7,095,785 bytes`).
+- Native `register_feature_type` worldgen hooks are guarded with a no-op under WASM (`api = "0.2"` limitation); 27 `configured_feature` and 25 `placed_feature` JSON definitions are included.
+
+### License
+MIT — original Rust/WASM Horizon implementation and Royal Teal & Copper-Amber restyled visuals by `markinhozz1` (`Copyright (c) 2026 ApiaryWorks`).
+"""
+authors = ["markinhozz1"]
+owners = ["markinhozz1"]
+owner_ids = [38191703]
+license = "MIT"
+source = "https://github.com/markinhozz1/apiaryworks-horizon"
+icon = "icons/apiaryworks.png"
+categories = ["technology", "adventure"]
+tags = ["bees", "apiary", "honey", "automation", "machines", "genetics", "worldgen", "beta"]
+
+[[versions]]
+version = "13.13.0"
+published = "2026-12-30"
+game = "26.3"
+file = "apiaryworks.hmod"
+sha256 = "7c9d3b76ee27a2454aeebaa9b9cfcb726f56229256ba30e93ac57b82de873c72"
+changelog = "Beta pre-release (v13.13.0-beta): 88 blocks, 66 items (17 upgrades), 432 configurable bees (59 active by default + 23 fixed), 104-slot Gene Indexer, ApiaryWorks Almanac, 27 worldgen nest definitions (WASM no-op guard for register_feature_type), autonomous bee & bee_bomb AI, 160 recipes, 12 GUIs, Royal Teal & Copper-Amber restyled textures, and en_us/pt_br translations."

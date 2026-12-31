@@ -42,7 +42,9 @@ def fetch():
             return None
         for g in data["groups"]:
             if (g["level"] not in LEVELS or not strings([g["name"], g["owner"]])
-                    or type(g["design"]) is not int or not strings(g["items"]) or not strings(g["calls"])
+                    or type(g["design"]) is not int or g["design"] <= 0
+                    or not strings(g.get("items", [])) or not strings(g.get("calls", []))
+                    or not (g.get("items") or g.get("calls"))
                     or not strings([g[k] for k in ("guidance", "deprecated_since", "replacement") if k in g])):
                 return None
         return data["groups"]
@@ -104,8 +106,8 @@ def inspect(package, groups):
     calls = set(wasm_calls(ids)) if "wasm" in manifest else set()
     matches = []
     for group in groups:
-        item = next((key for key in group["items"] if key in ids), None)
-        call = next((key for key in group["calls"] if key in calls), None)
+        item = next((key for key in group.get("items", []) if key in ids), None)
+        call = next((key for key in group.get("calls", []) if key in calls), None)
         if item or call:
             match = {k: v for k, v in group.items() if k in
                      ("name", "level", "design", "guidance", "deprecated_since", "replacement")}
@@ -141,10 +143,10 @@ def versions(root):
 
 def submissions(base, head):
     # Same scope as cargo horizon-mod registry check, including owner updates and backfills.
-    old = {v["sha256"] for _, v in versions(base)}
+    old = {(entry["id"], v["sha256"]) for entry, v in versions(base)}
     for entry, version in versions(head):
         sha = version["sha256"]
-        if entry["kind"] in ("native-mod", "mod") and sha not in old:
+        if entry["kind"] in ("native-mod", "mod") and (entry["id"], sha) not in old:
             if not re.fullmatch("[a-f0-9]{64}", sha):
                 raise ValueError("invalid registry sha256")
             yield entry["id"], version["version"], sha

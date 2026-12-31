@@ -97,6 +97,20 @@ class Submissions(unittest.TestCase):
         self.assertIn("legacy 1: Unknown", text)
         self.assertNotIn("content 1", text)
 
+    def test_pure_item_and_call_groups_and_grandfathering_by_project(self):
+        item_only, call_only = KINETIC.copy(), EXPERIMENT.copy()
+        del item_only["calls"], call_only["items"]
+        upload = ("1", package(table("method:Host::experiment"), "wasm"))
+        for root in (self.base, self.head):
+            self.entry(root, "legacy", upload, kind="mod")
+        self.entry(self.head, "another", upload, kind="mod")
+        self.entry(self.head, "motor", ("1", package(table("fn:kinetic_speed_at"))))
+        status, text = self.check(item_only, call_only)
+        self.assertEqual(status, 1)
+        self.assertIn("Error: another 1", text)
+        self.assertIn("Warning: motor 1", text)
+        self.assertNotIn("legacy 1", text)
+
     def test_preview_and_deprecation_are_advisory_and_grouped(self):
         self.entry(self.head, "example", ("1", package(table("fn:next", "type:Old", "type:Other"))))
         status, text = self.check(dict(EXPERIMENT, level="preview", items=["fn:next"]),

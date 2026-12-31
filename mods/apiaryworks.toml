@@ -1,7 +1,7 @@
 id = "apiaryworks"
 kind = "mod"
 name = "ApiaryWorks"
-summary = "Beta: Full beekeeping & honey automation mod for Horizon with 88 blocks, 66 items, 432 configurable bees, genetics, and original Royal Teal & Copper-Amber visuals."
+summary = "Beta: Beekeeping & honey automation mod for Horizon with 88 blocks, 66 items, 432 bees, genetics, and Royal Teal & Copper-Amber visuals."
 description = """
 > **Status: Beta** — This release is a **Beta** (`v13.13.0-beta`) for Horizon (`api = "0.2"`, Minecraft 26.3). Core gameplay, machines, genetics, recipes, GUIs, and autonomous bee AI are functional; native-only `register_feature_type` worldgen registration is guarded with a no-op on WASM builds until the Horizon WASM API exposes it (all 27 worldgen nest JSON definitions are already bundled).
 

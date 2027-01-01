@@ -410,26 +410,15 @@ mod tests {
     // Load the same old team records and config a server would see on upgrade.
     fn load_tags(teams: serde_json::Value, names: &[&str]) -> HashSet<u128> {
         use serde_json::json;
-        use std::fs;
         closed();
-        let dir = std::env::temp_dir().join(format!("smp-tags-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
         let config = json!({"teams": teams, "nicks": {"reserved": [], "blocked_words": ["boom"]}});
-        fs::write(dir.join("config.json"), config.to_string()).unwrap();
         let mut records = json!({});
         for (i, name) in names.iter().enumerate() {
             let id = format!("{i:032x}");
             records[name.to_lowercase()] = json!({"name": name, "owner": id, "members": [id]});
         }
-        fs::write(
-            dir.join("teams.json"),
-            json!({"teams": records}).to_string(),
-        )
-        .unwrap();
-        let mut smp = super::super::open(dir.clone(), &mod_api::testing::FakeHost::new());
-        let changed = renew_tags(&mut smp);
-        fs::remove_dir_all(dir).unwrap();
-        changed
+        let mut smp = super::super::console_tests::open_fixture(config, json!({"teams": records}));
+        renew_tags(&mut smp)
     }
 
     #[test]

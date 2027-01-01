@@ -514,7 +514,13 @@ fn answer_trade_money(
     expired: bool,
 ) -> Vec<Out> {
     if smp.trades.trade_of(who).is_none() {
-        return Vec::new();
+        return if typed.is_empty() {
+            Vec::new()
+        } else {
+            vec![style::warn(
+                "That trade is over. Your reply stayed private.",
+            )]
+        };
     }
     let mut out = Vec::new();
     let mut acts = vec![Act::Show(who)];

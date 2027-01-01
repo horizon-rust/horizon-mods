@@ -1673,6 +1673,9 @@ fn process_region_work(
         let mut ops = Vec::new();
         for uuid in local {
             smp.region.trade_shows.remove(&uuid);
+            if typing_money(smp, uuid) {
+                continue;
+            }
             if let Some(t) = smp.trades.trade_of(uuid) {
                 let me = t.side_of(uuid).expect("found");
                 let existing_window = t.sides[me].window;
@@ -3946,6 +3949,7 @@ fn act(game: &mut Game<'_>, smp: &mut Smp, acts: Vec<Act>) {
                 // A sign still open for the money goes with the trade.
                 if let Some(prompt) = smp.navigation.prompts.get_mut(&uuid)
                     && matches!(prompt.from, trading::Frame::TradeMoney(_))
+                    && prompt.sign.is_some()
                 {
                     prompt.pending.get_or_insert_with(String::new);
                     smp.sync_region_work();
@@ -3986,14 +3990,16 @@ fn trade_title(name: &str, economy: Option<&smp_economy::Economy>, uuid: u128) -
     })
 }
 
-fn show_trade_menu_local(game: &mut Game<'_>, smp: &mut Smp, uuid: u128) {
-    // Opening the menu would replace the sign they are typing their money in.
-    if smp
-        .navigation
+/// Opening the trade menu would replace the sign they type their money in.
+fn typing_money(smp: &Smp, uuid: u128) -> bool {
+    smp.navigation
         .prompts
         .get(&uuid)
         .is_some_and(|p| matches!(p.from, trading::Frame::TradeMoney(_)))
-    {
+}
+
+fn show_trade_menu_local(game: &mut Game<'_>, smp: &mut Smp, uuid: u128) {
+    if typing_money(smp, uuid) {
         return;
     }
     let items = menu_items(game, smp, uuid);
@@ -7294,17 +7300,18 @@ fn clear_trading_sessions(game: &mut Game<'_>, smp: &mut Smp, now: i64) {
         let prompt = smp.navigation.prompts.get_mut(&who).unwrap();
         // A region owns the real block behind the temporary sign. Let that
         // region restore it and reject the expired input when draining replies.
-        // A trade's money sign is answered too: its menu has to come back.
-        if matches!(prompt.from, trading::Frame::TradeMoney(_))
-            || (prompt.sign.is_some() && !game.is_local_in_level(who, None))
-        {
+        if prompt.sign.is_some() && !game.is_local_in_level(who, None) {
             prompt.pending.get_or_insert_with(String::new);
             smp.sync_region_work();
             continue;
         }
         let answered = prompt.pending.is_some();
+        let trade_money = matches!(prompt.from, trading::Frame::TradeMoney(_));
         let sign = trading::restore_sign(game, smp, who);
         smp.navigation.clear(who);
+        if trade_money {
+            act(game, smp, vec![Act::Show(who)]);
+        }
         let message = if sign {
             "Trading input timed out."
         } else if answered {

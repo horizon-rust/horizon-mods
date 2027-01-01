@@ -109,6 +109,7 @@ fn fixture() -> Smp {
         report: None,
         shop: Default::default(),
         guide_menus: Default::default(),
+        trash: Default::default(),
         navigation: Default::default(),
         market_menus: Default::default(),
         rtp_menus: Default::default(),

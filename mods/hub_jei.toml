@@ -36,11 +36,11 @@ categories = ["utility"]
 tags = ["jei", "recipes", "create", "fork", "client", "progress"]
 
 [[versions]]
-version = "0.5.0-hub.5"
-published = "2026-12-30"
+version = "0.5.0-hub.6"
+published = "2027-01-01"
 game = "26.4.1"
-file = "hub_jei-0.5.0-hub.5.hmod"
-sha256 = "644573022f9c3cd017bc22e450d25f00eb94f5daac8d9e7c69fd27c2770a0eae"
+file = "hub_jei-0.5.0-hub.6.hmod"
+sha256 = "2c86071d64374806ac0588f1b1afbd83c9da4fb7af50dc3c6a75abe26bad3a41"
 changelog = """
-First release: Jei 0.5.0 as a client-only mod, with Create machine recipes and a hide/show button. Built for Horizon Nightly 2026-12-24 (ee172b7, Minecraft 26.4.1).
+First release: Jei 0.5.0 as a client-only mod, with Create machine recipes and a hide/show button. The furnace flame and the scrollbar handle are drawn by the mod itself, not copied from the game. Built for Horizon Nightly 2026-12-24 (ee172b7, Minecraft 26.4.1).
 """

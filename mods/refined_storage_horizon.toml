@@ -24,11 +24,11 @@ icon = "icons/refined_storage_horizon.png"
 categories = ["storage", "technology", "utility"]
 
 [[versions]]
-version = "2.6.6"
+version = "2.6.7"
 published = "2026-12-31"
 game = "26.4.1"
-file = "refined_storage_horizon-2.6.6.hmod"
-sha256 = "669f48eacf7474f96b58440e774158a1aabe4bac7d2ded5ec3656b65fa2b1b31"
+file = "refined_storage_horizon-2.6.7.hmod"
+sha256 = "795e67f09d411bc3d2b199123b0cdefb849990be95583e13d8a0f37d95c0e9b1"
 changelog = """
 Built for Horizon Nightly 2026-12-31 (b7fad5b, Minecraft 26.4.1) with the current cargo-horizon-mod, so the .hmod records the API it uses. Previously listed: 2.1.9. Highlights since then (full list in the repo's README):
 
@@ -40,10 +40,10 @@ Pattern Grid stonecutter and smithing modes; redstone mode on the grids; fuzzy /
 
 Autocrafting jobs survive leaving the world; external storage, ports and fluid fixes; JEI Horizon transfer into the Crafting and Pattern Grid.
 
-Fixed: the Network Monitor no longer disconnects you (payload text over 4096 bytes is now split), and every payload ignores oversized or untimely data instead of failing.
+Fixed: the Security Manager screen opens again. The warning, search, set and slot icons copied from Minecraft are gone; those spots now draw the game's own sprites from the player's own copy (for example minecraft:icon/unseen_notification and minecraft:icon/search). The Network Monitor no longer disconnects you (payload text over 4096 bytes is now split), and every payload ignores oversized or untimely data instead of failing.
 
 Which file?
-refined_storage_horizon-2.6.6.hmod → Horizon Nightly 2026-12-31 (b7fad5b). Builds for Nightly 2026-12-29 and 2026-12-27 are on the GitHub release.
+refined_storage_horizon-2.6.7.hmod → Horizon Nightly 2026-12-31 (b7fad5b). Builds for Nightly 2026-12-29 and 2026-12-27 are on the GitHub release.
 
 Found a bug or something that differs from Java Refined Storage? Open an issue."""
 

@@ -1,0 +1,72 @@
+id = "ic2_120"
+kind = "mod"
+name = "IC2 Horizon"
+summary = "Unofficial IndustrialCraft 2 port: EU power, ore processing, nuclear reactors and a full English and Chinese guidebook with interactive 3D scenes."
+description = """
+Burn coal for power, double your ores, and work your way up to a nuclear reactor.
+
+IC2 Horizon is an unofficial port of [IndustrialCraft 2](https://www.industrial-craft.net/) to Horizon. It isn't made or supported by the original IC2 team.
+
+
+Every machine has its own page. The guidebook has 109 pages each in English and Simplified Chinese, with 78 interactive 3D scenes you can rotate, move and zoom. Pages show how to wire a machine, which sides take items, what it needs and what it makes. Recipe cards show the recipes active in your game.
+
+Open it in any of these ways:
+
+- hold **G** while pointing at a machine, or at an IC2 item in your inventory,
+- press the **?** beside a machine's screen,
+- craft the guide from a book and resin, or
+- type `/ic2guide`.
+
+New to IC2? Start with **Getting started**, then read **Power and voltage**.
+
+
+- **Start with rubber.** Tap resin from rubber trees, turn it into rubber and insulate your first copper cables.
+- **Build a power grid.** Make EU from coal, lava, sun, wind, water, steam or uranium. Store it in four tiers of storage blocks and use transformers to change voltage. Too much voltage blows machines up.
+- **Get more from every ore.** A Macerator turns one raw ore into two crushed ores. Wash and centrifuge them for extra by-products, then smelt the dust into ingots.
+- **Automate it.** Upgrades make machines faster, raise their voltage limit, or move items and fluids in and out.
+- **Run a nuclear reactor.** Arrange fuel rods and cooling in a grid of up to 9 by 9 slots. Keep it cool, or it explodes.
+- **Go further.** Mine automatically, breed crops, copy items with UU-matter, and wear electric jetpacks, NanoSuit and QuantumSuit armor.
+
+
+**IC2 Horizon works on its own and doesn't need any other mod.** Separate add-ons for advanced solar panels, advanced weapons and industrial upgrades are available from the source project. They need IC2 Horizon, aren't included in this download, and don't appear in these screenshots. One screenshot shows AE2 Horizon, another separate and optional mod.
+
+
+- Made for Horizon on Minecraft 26.4.1. In multiplayer, the server and every player need the same version.
+- Worlds from the Java versions of IC2 can't be imported.
+- There is no JEI integration. Use the recipe cards in the guide.
+- Some screens, such as those of the boiler, condenser, kinetic generator and reactor, can show zeros while the machine is running. Check the storage block they feed instead.
+- The Chunk Loader can't guarantee that distant chunks stay loaded.
+- Server owners can change machine speeds and other rules in **Options → Mods → IndustrialCraft 2 → Config** or with `/ic2config`.
+- Back up your world before you update.
+
+
+IndustrialCraft 2 was created by Alblaka and the IC² Dev Team. Please report problems with this port here, not to them.
+
+- **Port code:** Apache-2.0, © 2024–2026 IC2-120 Contributors.
+- **Artwork and sound:** Core artwork has been redrawn, including machine and item textures, crops, equipment and interfaces. The release includes detailed 3D meshes for 67 machines from the Fabric 1.21.1 redesign and its Horizon rebuilds, plus 13 newly generated sound effects. See the [source notices](https://github.com/yu1745/ic2-horizon/blob/v0.1.2/NOTICE).
+"""
+authors = ["Alblaka", "IC² Dev Team", "yu1745"]
+owners = ["yu1745"]
+owner_ids = [43715680]
+license = "Apache-2.0"
+source = "https://github.com/yu1745/ic2-horizon"
+icon = "icons/ic2_120.png"
+categories = ["technology", "equipment"]
+tags = ["ic2", "industrialcraft", "eu-power", "machines", "ore-processing", "nuclear-reactor", "automation", "guidebook", "port"]
+screenshots = [
+  "screenshots/ic2_120/01-in-game-guide-fluid-reactor-3d.png",
+  "screenshots/ic2_120/02-two-stage-steam-plant.jpg",
+  "screenshots/ic2_120/03-steam-turbine-stages-and-condenser.jpg",
+  "screenshots/ic2_120/04-nuclear-power-plant.jpg",
+  "screenshots/ic2_120/05-reactor-coolant-loop.jpg",
+  "screenshots/ic2_120/06-ic2-machines-with-ae2-horizon.png",
+  "screenshots/ic2_120/07-ore-washing-plant.png",
+]
+
+[[versions]]
+version = "0.1.2"
+published = "2027-01-01"
+game = "26.4.1"
+file = "ic2_120-0.1.2.hmod"
+sha256 = "55539597103118cf33f8eada613ebb060fd10a8b80740e47526b6c7e816edd96"
+changelog = "First Registry version, with rebuilt 3D machines, redrawn artwork and thirteen new sound effects."

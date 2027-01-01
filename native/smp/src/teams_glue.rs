@@ -521,12 +521,22 @@ mod tests {
     }
 
     #[test]
-    fn staff_names_stay_hidden_even_with_a_custom_reserved_list() {
+    fn staff_titles_are_hidden_but_substrings_are_shown_in_both_modes() {
         let _serial = super::super::STATE_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let names = [
-            "Reds",
+        // The configured reserved list is empty here. Its own substring rules still apply
+        // when configured, as do the server's blocked words (Boom).
+        let visible = [
+            "NoMods",
+            "DevSquad",
+            "Observers",
+            "Modern",
+            "Opal",
+            "Devils",
+            "Stafford",
+        ];
+        let hidden = [
             "Admin",
             "M0d",
             "Mods",
@@ -538,18 +548,53 @@ mod tests {
             "Moderator",
             "Developer",
             "Head_Mod",
+            "The_Staff",
+            "HeadMod",
+            "HeadDev",
+            "SrMod",
+            "Admin1",
+            "LeadHelper",
+            "SeniorMod",
+            "JuniorDev",
+            "JrMod",
+            "ChiefMod",
+            "SuperMod",
+            "CoOwner",
+            "Team_M0d123",
             "Boom",
         ];
-        assert_eq!(
-            load_tags(serde_json::json!({"prefixes": true}), &names),
-            HashSet::from([ALEX])
+        let names = [visible.as_slice(), hidden.as_slice()].concat();
+        let mut mismatches = Vec::new();
+        for hover in [false, true] {
+            load_tags(
+                serde_json::json!({"prefixes": true, "hover_only": hover}),
+                &names,
+            );
+            for (i, &team) in names.iter().enumerate() {
+                let uuid = ALEX + i as u128;
+                joining(uuid, "Alex");
+                let shown = Text::literal("Alex");
+                let chat = tagged_name("Alex", &shown).is_some();
+                let tab = tagged(uuid, &shown).is_some();
+                let show = visible.contains(&team);
+                if (chat, tab) != (show, show && !hover) {
+                    mismatches.push((team, hover, chat, tab));
+                }
+            }
+        }
+        closed();
+        assert!(
+            mismatches.is_empty(),
+            "(team, hover_only, chat, tab): {mismatches:?}"
         );
-        joining(ALEX, "Alex");
+    }
+
+    #[test]
+    fn prefixes_off_disables_both_modes() {
+        let _serial = super::super::STATE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let shown = Text::literal("Alex");
-        assert_eq!(flat(&tagged_name("Alex", &shown).unwrap()), "[Reds] Alex");
-        load_tags(serde_json::json!({"hover_only": true}), &names);
-        joining(ALEX + 1, "AdminTeamMember");
-        assert_eq!(tagged_name("AdminTeamMember", &shown), None);
         for config in [
             serde_json::json!({"prefixes": false}),
             serde_json::json!({"prefixes": false, "hover_only": true}),

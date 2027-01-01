@@ -20,15 +20,15 @@ authors = ["Emmerich Browne", "Claude 5.6"]
 owners = ["emmerichdev"]
 owner_ids = [206269382]
 license = "MIT"
-source = "https://github.com/emmerichdev/horizon-freelook/tree/v0.2.0"
+source = "https://github.com/emmerichdev/horizon-freelook/tree/v0.2.1"
 icon = "icons/freelook_camera.png"
 categories = ["utility"]
 tags = ["freelook", "camera", "perspective", "third-person"]
 
 [[versions]]
-version = "0.2.0"
+version = "0.2.1"
 published = "2027-01-01"
 game = "26.4.1"
 file = "freelook_camera.hmod"
-sha256 = "405997e3001dd663baa515b915d7fd97ba041a90fc8bbd5e83f2c0f5091e9119"
+sha256 = "8106fb850ad29afdb788943f3ccf1d61582800f76f05aa47531deded5a60aa0c"
 changelog = "First listed release."

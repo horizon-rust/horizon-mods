@@ -464,6 +464,8 @@ mod tests {
         out
     }
 
+    const ALEX: u128 = (42 << 64) | 7;
+
     // Load the same old team records and config a server would see on upgrade.
     fn load_tags(teams: serde_json::Value, names: &[&str]) -> HashSet<u128> {
         use serde_json::json;
@@ -471,7 +473,7 @@ mod tests {
         let config = json!({"teams": teams, "nicks": {"reserved": [], "blocked_words": ["boom"]}});
         let mut records = json!({});
         for (i, name) in names.iter().enumerate() {
-            let id = format!("{i:032x}");
+            let id = format!("{:032x}", ALEX + i as u128);
             records[name.to_lowercase()] = json!({"name": name, "owner": id, "members": [id]});
         }
         let mut smp = super::super::console_tests::open_fixture(config, json!({"teams": records}));
@@ -484,14 +486,14 @@ mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let changed = load_tags(serde_json::json!({"hover_only": true}), &["Reds"]);
-        joining(0, "Alex");
+        joining(ALEX, "Alex");
         for label in ["Alex", "~Sunny"] {
             let mut shown = Text::literal(label).with_color(text::GOLD);
             shown.style.click = Some(TextClick::SuggestCommand("/tell Alex ".into()));
             shown.style.insertion = Some("Alex".into());
             shown.style.hover = Some(TextHover::Entity {
                 kind: "minecraft:player".into(),
-                id: [0, 0],
+                id: [42, 7],
                 name: Some(Box::new(Text::literal("Alex"))),
             });
             let mut result = tagged_name("Alex", &shown).unwrap();
@@ -501,7 +503,7 @@ mod tests {
             assert_eq!(flat(&tip), "Alex\nTeam: Reds");
             result.style.hover = shown.style.hover.clone();
             assert_eq!(result, shown);
-            assert_eq!(tagged(0, &shown), None);
+            assert_eq!(tagged(ALEX, &shown), None);
             for custom in [
                 TextHover::Text(Box::new(Text::literal("custom"))),
                 TextHover::Item {
@@ -540,15 +542,23 @@ mod tests {
         ];
         assert_eq!(
             load_tags(serde_json::json!({"prefixes": true}), &names),
-            HashSet::from([0])
+            HashSet::from([ALEX])
         );
-        joining(0, "Alex");
+        joining(ALEX, "Alex");
         let shown = Text::literal("Alex");
         assert_eq!(flat(&tagged_name("Alex", &shown).unwrap()), "[Reds] Alex");
-        load_tags(serde_json::json!({"prefixes": false}), &["Reds"]);
-        joining(0, "Alex");
-        assert_eq!(tagged_name("Alex", &shown), None);
-        assert_eq!(tagged(0, &shown), None);
+        load_tags(serde_json::json!({"hover_only": true}), &names);
+        joining(ALEX + 1, "AdminTeamMember");
+        assert_eq!(tagged_name("AdminTeamMember", &shown), None);
+        for config in [
+            serde_json::json!({"prefixes": false}),
+            serde_json::json!({"prefixes": false, "hover_only": true}),
+        ] {
+            load_tags(config, &["Reds"]);
+            joining(ALEX, "Alex");
+            assert_eq!(tagged_name("Alex", &shown), None);
+            assert_eq!(tagged(ALEX, &shown), None);
+        }
         closed();
     }
 

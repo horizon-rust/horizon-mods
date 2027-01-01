@@ -1,6 +1,6 @@
 //! Teams in the game (rules in smp_teams.rs): the commands, the clickable invitation, a team home's teleport
-//! through the places, the claims' team trust, the friendly-fire check of the attack hook, the team prefix before
-//! members' names in chat and the Tab list, and team chat. A chat
+//! through the places, the claims' team trust, the friendly-fire check of the attack hook, team names in chat
+//! and the Tab list, and team chat. A chat
 //! line is queued by the command or the chat hook and delivered at the end of the tick, where the server's word list
 //! (`[chat_filter]`) is in reach: inside a player's hook it is not.
 
@@ -31,6 +31,7 @@ const MAX: usize = 64;
 struct Tags {
     /// Whether prefixes were on when `teams` was worked out.
     on: bool,
+    hover_only: bool,
     /// The team name each member shows, members who are off included.
     teams: HashMap<u128, String>,
     /// The players on, by name in lowercase: the chat hook is told only a name.
@@ -59,52 +60,108 @@ pub(super) fn closed() {
     *TAGS.write().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// `shown` after the team prefix of the player with this UUID, or None when they show none.
-pub(crate) fn tagged(uuid: u128, shown: &Text) -> Option<Text> {
-    let tags = TAGS.read().unwrap_or_else(|e| e.into_inner());
-    let team = tags.as_ref()?.teams.get(&uuid)?;
+fn prefixed(team: &str, shown: &Text) -> Text {
     // Side by side, so the name keeps its own colour, hover and click.
-    Some(
-        Text::literal("")
-            .append(Text::literal(format!("[{team}] ")).with_color(text::AQUA))
-            .append(shown.clone()),
-    )
+    Text::literal("")
+        .append(Text::literal(format!("[{team}] ")).with_color(text::AQUA))
+        .append(shown.clone())
 }
 
-/// [`tagged`] for the player on with this name.
+/// The Tab list only participates in visible prefixes.
+pub(crate) fn tagged(uuid: u128, shown: &Text) -> Option<Text> {
+    let tags = TAGS.read().unwrap_or_else(|e| e.into_inner());
+    let tags = tags.as_ref()?;
+    if tags.hover_only {
+        return None;
+    }
+    Some(prefixed(tags.teams.get(&uuid)?, shown))
+}
+
+/// Chat, join and leave lines. The hook supplies the real name even when the player uses a nickname.
 pub(crate) fn tagged_name(name: &str, shown: &Text) -> Option<Text> {
-    let uuid = {
-        let tags = TAGS.read().unwrap_or_else(|e| e.into_inner());
-        *tags.as_ref()?.players.get(&name.to_ascii_lowercase())?
-    };
-    tagged(uuid, shown)
+    let tags = TAGS.read().unwrap_or_else(|e| e.into_inner());
+    let tags = tags.as_ref()?;
+    let uuid = *tags.players.get(&name.to_ascii_lowercase())?;
+    let team = tags.teams.get(&uuid)?;
+    if !tags.hover_only {
+        return Some(prefixed(team, shown));
+    }
+    // show_entity needs advanced tooltips. Replace just the vanilla player hover with a
+    // show_text everyone sees. Leave other mods' tooltips alone.
+    match &shown.style.hover {
+        None => {}
+        Some(TextHover::Entity {
+            kind,
+            id,
+            name: Some(real),
+        }) if kind == "minecraft:player"
+            && *id == [(uuid >> 64) as u64, uuid as u64]
+            && **real == Text::literal(name) => {}
+        _ => return None,
+    }
+    let mut result = shown.clone();
+    result.style.hover = Some(TextHover::Text(Box::new(Text::literal(format!(
+        "{name}\nTeam: {team}"
+    )))));
+    Some(result)
 }
 
 /// Works the prefixes out again when the teams or the switches changed; the players whose prefix did.
 fn renew_tags(smp: &mut Smp) -> HashSet<u128> {
     let on = smp.switches.on(Part::Teams);
-    let rules = &smp.name_rules;
     let Ok(teams) = &mut smp.teams else {
         return HashSet::new();
     };
     let on = on && teams.config.enabled && teams.config.prefixes;
-    if !teams.take_tags_changed() && on == with_tags(|t| t.on) {
+    let hover_only = teams.config.hover_only;
+    if !teams.take_tags_changed() && with_tags(|t| (t.on, t.hover_only)) == (on, hover_only) {
         return HashSet::new();
     }
     // A name founded before a word was blocked isn't put before everyone.
     let now = if on {
-        teams.tags(|n| smp_nick::word_refused(rules, "team name", n).is_none())
+        // Display only. Keep the configured nickname and team creation rules intact.
+        let mut rules = smp.name_rules.clone();
+        rules.reserved.extend(
+            [
+                "admin",
+                "mod",
+                "mods",
+                "moderator",
+                "dev",
+                "devs",
+                "developer",
+                "helper",
+                "owner",
+                "staff",
+                "op",
+                "ops",
+                "operator",
+                "server",
+                "console",
+                "system",
+            ]
+            .map(str::to_owned),
+        );
+        teams.tags(|n| smp_nick::word_refused(&rules, "team name", n).is_none())
     } else {
         HashMap::new()
     };
     with_tags(|t| {
         t.on = on;
+        let was_hover = std::mem::replace(&mut t.hover_only, hover_only);
         let old = std::mem::replace(&mut t.teams, now);
-        old.keys()
-            .chain(t.teams.keys())
-            .filter(|&u| old.get(u) != t.teams.get(u))
-            .copied()
-            .collect()
+        // Refreshing a Tab entry clears a custom list name, so compare only visible prefixes.
+        match (was_hover, hover_only) {
+            (true, true) => HashSet::new(),
+            (true, false) => t.teams.keys().copied().collect(),
+            (false, true) => old.into_keys().collect(),
+            (false, false) => old
+                .keys()
+                .chain(t.teams.keys())
+                .filter(|&u| old.get(u) != t.teams.get(u))
+                .copied()
+                .collect(),
+        }
     })
 }
 
@@ -445,8 +502,17 @@ mod tests {
             result.style.hover = shown.style.hover.clone();
             assert_eq!(result, shown);
             assert_eq!(tagged(0, &shown), None);
-            shown.style.hover = Some(TextHover::Text(Box::new(Text::literal("custom"))));
-            assert_eq!(tagged_name("Alex", &shown), None);
+            for custom in [
+                TextHover::Text(Box::new(Text::literal("custom"))),
+                TextHover::Item {
+                    id: "minecraft:stone".into(),
+                    count: 1,
+                    components: None,
+                },
+            ] {
+                shown.style.hover = Some(custom);
+                assert_eq!(tagged_name("Alex", &shown), None);
+            }
         }
         assert!(changed.is_empty());
         closed();

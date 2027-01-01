@@ -30,6 +30,22 @@ icon = "icons/jei_horizon.png"
 categories = ["optimization", "library", "management"]
 
 [[versions]]
+version = "0.5.3"
+published = "2026-12-31"
+game = "26.4.1"
+file = "jei_horizon-0.5.3.hmod"
+sha256 = "6fb7e2ff25e99516663b6bbc0f561d6bf7bd21fae335da822266c30fe374ecf7"
+changelog = """
+Crafting recipes are decoded in slices across ticks (one read, then about 256 recipes or 4 ms per tick) instead of all in a single tick, which froze the game on joining a world with many mods. Thanks to @allenplay7 (PR #2).
+
+The mod name no longer shows twice in JEI tooltips, and it respects the "Mod name in tooltips" option.
+
+Which file?
+jei_horizon-0.5.3.hmod → Horizon Nightly 2026-12-31 (b7fad5b).
+
+Found a bug, something missing, or something that works differently from the original JEI? Open an issue."""
+
+[[versions]]
 version = "0.5.2"
 published = "2026-12-31"
 game = "26.4.1"

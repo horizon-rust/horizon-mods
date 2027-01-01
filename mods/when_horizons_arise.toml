@@ -1,7 +1,7 @@
 id = "when_horizons_arise"
 kind = "mod"
 name = "When Horizons Arise (When Dungeons Arise loader)"
-summary = "Loads the original When Dungeons Arise 2.1.71 jar in Horizon: 40 roguelike structures, loot tables, trial spawners, advancements and 5 enchantments. Contains none of the mod's files."
+summary = "Loads the original When Dungeons Arise 2.1.71 jar in Horizon: 40 structures, loot, trial spawners, advancements and enchantments. No mod files included."
 description = """Adds the 40 structures, dungeons, airships, loot tables, trial spawners, advancements and 5 data-driven enchantments of [When Dungeons Arise](https://www.curseforge.com/minecraft/mc-mods/when-dungeons-arise) to newly generated worlds in [Horizon](https://github.com/horizon-rust/horizon).
 
 This is an unofficial loader, not a modified copy. It contains only a manifest, a licence notice and documentation. On first launch, Horizon asks for confirmation, downloads the original unmodified `DungeonsArise-26.1.2-2.1.71-release.jar` from CurseForge's CDN (`mediafilez.forgecdn.net`), verifies its SHA-512 hash, and mounts its `assets/` and `data/` layers directly.

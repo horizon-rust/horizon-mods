@@ -22,7 +22,8 @@ Multiplayer: it works on the client alone, on any server. There, cheat mode send
 
 The goal is full parity with the original JEI. If you find a bug, something missing, or anything that works differently, please report it in Issues on the repo.
 
-Original JEI by mezz (MIT). Create recipes, the hide button and the drawn furnace flame and scrollbar handle by roman25565 (hub_jei, MIT)."""
+Original JEI by mezz (MIT): https://github.com/mezz/JustEnoughItems
+Create recipes, the hide button and the drawn furnace flame and scrollbar handle by roman25565 (hub_jei, MIT): https://github.com/roman25565/hub-jei-horizon"""
 authors = ["mezz", "Dinorap4009", "Hark", "roman25565"]
 owners = ["redere1234"]
 owner_ids = [50257986]

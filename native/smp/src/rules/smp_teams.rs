@@ -1655,6 +1655,19 @@ mod tests {
     }
 
     #[test]
+    fn hover_only_uses_the_owners_existing_switch() {
+        let mut t = reds();
+        t.config = serde_json::from_str(r#"{"hover_only":true}"#).unwrap();
+        assert!(say(&mut t, STEVE, 2, "team prefix off").contains("Only the team's owner"));
+        assert_eq!(t.tags(|_| true).len(), 2);
+        let (out, _) = run(&mut t, ALEX, 3, "team prefix off");
+        assert!(told(&out, STEVE).contains("team tooltip off"));
+        assert!(t.tags(|_| true).is_empty());
+        assert!(say(&mut t, ALEX, 4, "team prefix on").contains("team tooltip is on"));
+        assert_eq!(t.tags(|_| true).len(), 2);
+    }
+
+    #[test]
     fn prefixes_follow_membership_the_name_and_the_owners_switch() {
         let mut t = reds();
         let red = |t: &Teams| t.tags(|_| true);

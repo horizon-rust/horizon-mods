@@ -407,6 +407,96 @@ mod tests {
         out
     }
 
+    // Load the same old team records and config a server would see on upgrade.
+    fn load_tags(teams: serde_json::Value, names: &[&str]) -> HashSet<u128> {
+        use serde_json::json;
+        use std::fs;
+        closed();
+        let dir = std::env::temp_dir().join(format!("smp-tags-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let config = json!({"teams": teams, "nicks": {"reserved": [], "blocked_words": ["boom"]}});
+        fs::write(dir.join("config.json"), config.to_string()).unwrap();
+        let mut records = json!({});
+        for (i, name) in names.iter().enumerate() {
+            let id = format!("{i:032x}");
+            records[name.to_lowercase()] = json!({"name": name, "owner": id, "members": [id]});
+        }
+        fs::write(
+            dir.join("teams.json"),
+            json!({"teams": records}).to_string(),
+        )
+        .unwrap();
+        let mut smp = super::super::open(dir.clone(), &mod_api::testing::FakeHost::new());
+        let changed = renew_tags(&mut smp);
+        fs::remove_dir_all(dir).unwrap();
+        changed
+    }
+
+    #[test]
+    fn hover_only_keeps_the_name_click_and_insertion_and_never_refreshes_tab() {
+        let _serial = super::super::STATE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let changed = load_tags(serde_json::json!({"hover_only": true}), &["Reds"]);
+        joining(0, "Alex");
+        for label in ["Alex", "~Sunny"] {
+            let mut shown = Text::literal(label).with_color(text::GOLD);
+            shown.style.click = Some(TextClick::SuggestCommand("/tell Alex ".into()));
+            shown.style.insertion = Some("Alex".into());
+            shown.style.hover = Some(TextHover::Entity {
+                kind: "minecraft:player".into(),
+                id: [0, 0],
+                name: Some(Box::new(Text::literal("Alex"))),
+            });
+            let mut result = tagged_name("Alex", &shown).unwrap();
+            let Some(TextHover::Text(tip)) = result.style.hover.take() else {
+                panic!("expected a tooltip visible without advanced tooltips");
+            };
+            assert_eq!(flat(&tip), "Alex\nTeam: Reds");
+            result.style.hover = shown.style.hover.clone();
+            assert_eq!(result, shown);
+            assert_eq!(tagged(0, &shown), None);
+            shown.style.hover = Some(TextHover::Text(Box::new(Text::literal("custom"))));
+            assert_eq!(tagged_name("Alex", &shown), None);
+        }
+        assert!(changed.is_empty());
+        closed();
+    }
+
+    #[test]
+    fn staff_names_stay_hidden_even_with_a_custom_reserved_list() {
+        let _serial = super::super::STATE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let names = [
+            "Reds",
+            "Admin",
+            "M0d",
+            "Mods",
+            "D3v",
+            "Devs",
+            "Helper",
+            "Owner",
+            "Staff",
+            "Moderator",
+            "Developer",
+            "Head_Mod",
+            "Boom",
+        ];
+        assert_eq!(
+            load_tags(serde_json::json!({"prefixes": true}), &names),
+            HashSet::from([0])
+        );
+        joining(0, "Alex");
+        let shown = Text::literal("Alex");
+        assert_eq!(flat(&tagged_name("Alex", &shown).unwrap()), "[Reds] Alex");
+        load_tags(serde_json::json!({"prefixes": false}), &["Reds"]);
+        joining(0, "Alex");
+        assert_eq!(tagged_name("Alex", &shown), None);
+        assert_eq!(tagged(0, &shown), None);
+        closed();
+    }
+
     #[test]
     fn a_prefix_goes_before_the_name_and_leaves_its_style_alone() {
         // The map is the process's, and the tests that close a world clear it.

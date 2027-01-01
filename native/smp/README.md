@@ -416,9 +416,11 @@ Chat and join/leave lines look the same as for a player without a team. Hovering
 The Tab list is left alone. A custom hover from another mod takes precedence.
 
 In either mode, `/team prefix off` hides the team for all its members. Set `"prefixes": false` to hide all teams.
-Names rejected by `nicks.reserved` or `nicks.blocked_words` stay hidden. Staff titles such as Admin, Mod, Dev, Helper,
-Owner and Staff also stay hidden even with custom word lists. This display rule does not rename teams or change who
-can create one. Neither mode changes overhead names or uses scoreboard teams.
+The existing `nicks.reserved` and `nicks.blocked_words` rules still apply, including their substring matches.
+A separate display rule hides staff titles when the whole name or an underscore-separated part reads as a title,
+a rank plus title, or a title plus digits (for example `M0d`, `The_Staff`, `HeadMod` or `Admin1`). This rule allows
+`NoMods` and `DevSquad`. It does not rename teams or affect team creation. Neither mode changes overhead names or
+uses scoreboard teams.
 
 *Claim trust.* `/claim trust-team true` (the claim owner's choice, off by default) makes all of the owner's land open
 to every member of their team, as if they were each `/trust`ed: a second lookup beside `/trust`, rebuilt whenever

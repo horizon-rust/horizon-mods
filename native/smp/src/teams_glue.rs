@@ -106,6 +106,54 @@ pub(crate) fn tagged_name(name: &str, shown: &Text) -> Option<Text> {
     Some(result)
 }
 
+/// Display only. Unlike configured reserved words, a staff title must account for the
+/// whole name or an underscore-delimited part, allowing a rank or a numeric suffix.
+fn staff_title(name: &str) -> bool {
+    use smp_nick::skeleton;
+    use std::sync::LazyLock;
+
+    static TITLES: LazyLock<HashSet<String>> = LazyLock::new(|| {
+        [
+            "admin",
+            "mod",
+            "mods",
+            "moderator",
+            "dev",
+            "devs",
+            "developer",
+            "helper",
+            "owner",
+            "staff",
+            "op",
+            "ops",
+            "operator",
+            "server",
+            "console",
+            "system",
+        ]
+        .into_iter()
+        .map(skeleton)
+        .collect()
+    });
+    let matches = |part: &str| {
+        let folded = skeleton(part);
+        // Strip digits before folding: e.g. the 1 in Admin1 would become an l.
+        let base = part.trim_end_matches(|c: char| c.is_ascii_digit());
+        TITLES.contains(&folded)
+            || (base != part && TITLES.contains(&skeleton(base)))
+            || [
+                "head", "lead", "senior", "sr", "junior", "jr", "chief", "super", "co",
+            ]
+            .iter()
+            .any(|rank| {
+                folded
+                    .strip_prefix(&skeleton(rank))
+                    .is_some_and(|rest| TITLES.contains(rest))
+            })
+    };
+    matches(name) || (name.contains('_') && name.split('_').any(matches))
+}
+
 /// Works the prefixes out again when the teams or the switches changed; the players whose prefix did.
 fn renew_tags(smp: &mut Smp) -> HashSet<u128> {
     let on = smp.switches.on(Part::Teams);
@@ -119,30 +167,9 @@ fn renew_tags(smp: &mut Smp) -> HashSet<u128> {
     }
     // A name founded before a word was blocked isn't put before everyone.
     let now = if on {
-        // Display only. Keep the configured nickname and team creation rules intact.
-        let mut rules = smp.name_rules.clone();
-        rules.reserved.extend(
-            [
-                "admin",
-                "mod",
-                "mods",
-                "moderator",
-                "dev",
-                "devs",
-                "developer",
-                "helper",
-                "owner",
-                "staff",
-                "op",
-                "ops",
-                "operator",
-                "server",
-                "console",
-                "system",
-            ]
-            .map(str::to_owned),
-        );
-        teams.tags(|n| smp_nick::word_refused(&rules, "team name", n).is_none())
+        teams.tags(|n| {
+            smp_nick::word_refused(&smp.name_rules, "team name", n).is_none() && !staff_title(n)
+        })
     } else {
         HashMap::new()
     };

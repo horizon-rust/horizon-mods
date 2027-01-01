@@ -1,0 +1,109 @@
+id = "wayfinder"
+kind = "native-mod"
+name = "Wayfinder"
+summary = "Fast native corner map, entity radar and fullscreen world chart with pins, underground layers and PNG export."
+description = """
+Wayfinder gives you a fast, native corner map and a full-screen world chart that fill themselves in as you explore — with pins, a live entity radar, underground layers and a handful of power-user tools, all in one Rust mod.
+
+## Corner map & radar
+- Compact HUD map with beveled slate-steel or tinted rims, compass letters, coordinates, biome, light level, formatted world clock and look angles.
+- Hold **Z** to enlarge it; zoom, rotate, lock north, adjust opacity and switch between square and circular masks.
+- Live radar for hostile mobs, passive mobs, players, dropped items and other entities, with head icons or supersampled blips, name tags, smoothstep depth dimming and optional 3D previews.
+- Configurable anchor corner, size, offsets, colors, lighting and linear filtering.
+
+## Full-screen world chart
+- Press **M** to open the chart; drag to pan, scroll to zoom, **Ctrl+scroll** for stepped zoom, **Q/E** to rotate, **C** to focus on yourself and **R** to face north.
+- Chunk lines, slime-chunk overlay with seed editor, light highlight, texture-sampled or classic colors, and underground mode with automatic 5×5 roof detection.
+- Separate stored layers for the Overworld, Nether, End and custom dimensions (32-block underground strata), plus distant LOD previews for unexplored areas.
+- Hover any block to see its position and biome; right-click for pin and teleport actions.
+
+## Pins & sharing
+- Create, edit, remove and tint pins with custom labels, glyphs, elevation toggle, heading, scope (Local/World) and mute controls.
+- Pin groups with filtering and sorting, ephemeral quick markers, grave markers (with 5-second grace period, 4-block reach cleanup and expired-grave history), and in-world markers with screen-edge pointers.
+- Share pins in chat using `wayfinder-wp2?` links (with confirmation prompts on receipt), and teleport with custom command templates.
+- Slide-out **WP** and **PL** drawers let you filter and jump straight to pins or nearby players.
+
+## Multiple charts & export
+- Keep multiple chart archives per dimension with **Unified**, **Confirmed** or **Spawn-linked** selection rules.
+- Rename, switch and remove charts, switch dimensions, and adjust the underground ceiling height without leaving the chart screen.
+- Export the explored area to a PNG under `screenshots/`, processed incrementally in the background.
+
+## Controls
+| Input | Action |
+|---|---|
+| **Z** | Enlarge corner map |
+| **M** | Open / close world chart |
+| **U** | Pin manager |
+| **B** | Drop pin at your position |
+| **N** | Quick ephemeral marker |
+| **Y** | Mod preferences |
+| **I / O** | Zoom in / out |
+| **H** | Toggle shortcut card |
+| **C** | Focus chart on player |
+| **R** | Face north |
+| **Q / E** | Rotate view |
+| Right click | Actions menu |
+
+## Compatibility & data
+- Client-side native mod for **Horizon 26.4.1** (API 0.2).
+- English and Polish interface.
+- Terrain regions (`.wfd` v4), pin archives (`pins/` JSON v2) and preferences are stored per world or server, per dimension and per chart under Wayfinder's own data folder.
+- Singleplayer worlds that are deleted and recreated under the same save folder name get a fresh map archive instead of merging with the old world's tiles.
+- Terrain tiles are cached in GPU region textures with LOD levels; region files load progressively and compress with LZ4.
+- **Multiplayer:** some features (such as the entity radar, underground layers and slime-chunk overlay) may be disallowed on certain multiplayer servers — check server rules before enabling or using them online.
+- **Native source mod:** runs with your account permissions and is compiled locally by the launcher against the pinned Horizon SDK. Original Rust code and pixel art; no Minecraft/Mojang code or assets are included.
+"""
+authors = ["K1zzle"]
+owners = ["K1zzle"]
+owner_ids = [90334735]
+license = "MIT"
+source = "https://github.com/K1zzle/wayfinder"
+icon = "icons/wayfinder.png"
+categories = ["utility"]
+tags = ["minimap", "map", "waypoints", "radar", "hud"]
+key = "RWRiVhw7BB5PqOiwRrl491QpBFn+5Df0OMlo/DQwyIBktmiS/q1hcxbb"
+screenshots = [
+  "screenshots/wayfinder/1-minimap.jpg",
+  "screenshots/wayfinder/2-world-map.png",
+  "screenshots/wayfinder/3-map-drawer.png",
+  "screenshots/wayfinder/4-waypoint-editor.png",
+]
+
+[[versions]]
+version = "0.1.2"
+published = "2027-01-01"
+game = "26.4.1"
+file = "wayfinder-0.1.2.hmod"
+sha256 = "248775e9c5831b3d47df2df04f1b27abd9f960c333e076094c9fef3c19ccabde"
+signature = """
+untrusted comment: signature from rsign secret key
+RURiVhw7BB5PqO1TvBdFOuxe/OcUDqvvjlZYHLZbSlpYadS5NP1N4l/7QRYhJ9q1uKnFVC+e5D9MQSW9yb379C/yB3U8mMq+mwQ=
+trusted comment: wayfinder 0.1.2
+lEzYOucIrcmDiwy8khCGWr0V2IUnVSIzEUxjcMovp9M1HN4Q1eQjqc1/RCw6DWvAlt8LXC2wUj801c1QhT3uCQ=="""
+changelog = "World archive rotation for deleted or recreated singleplayer saves, safer storage flush retention, fixed pin-group delete confirmation, no typed character leak when creating a pin with B, modifier-aware keybindings, clickable paired pins, canonical cave scan windows clipped by render depth, state-aware overlay coalescing, bounded and cancellable map export with a dedicated cache, bounded caches and hardened chat links. Pinned to Horizon a397cae (26.4.1) and portable across newer nightlies (verified with fits on 0632bb9)."
+
+[[versions]]
+version = "0.1.1"
+published = "2027-01-01"
+game = "26.4.1"
+file = "wayfinder-0.1.1.hmod"
+sha256 = "c99d278fea03a1c4beea8f6a63eb479dc03ebe97d414e7a055357c0297f63ff2"
+signature = """
+untrusted comment: signature from rsign secret key
+RURiVhw7BB5PqJidz0ILKWDo0JdAs7YPOWvHyd599YPZQerKagNhwNSUkTPetS3JiMx2j6bkaQd9xaJ940ZqMdWQmXGZ0s/ZOQc=
+trusted comment: wayfinder 0.1.1
+k6/Eifnvlr0hJSloQMroyQc3v26fagcnXOU6MXNLX9ZdY6ouWwNWtbybjFTIxRB6nLHE7TYpFEEX8LyT5EdQCg=="""
+changelog = "Updated preferences schema, pin archive format (v2), chat sharing links (wayfinder-wp2?), 32-block underground strata with automatic 5x5 roof detection, smoothstep lighting/relief curves, timed intro transition, refreshed bevel frames, supersampled radar blips, grave crest icon, zone-based map UI layout, rewritten EN/PL localization and docs, and clippy cleanup. Pinned to Horizon a397cae (26.4.1) and portable across newer nightlies (verified with fits on 0632bb9)."
+
+[[versions]]
+version = "0.1.0"
+published = "2026-12-30"
+game = "26.4.1"
+file = "wayfinder-0.1.0.hmod"
+sha256 = "c31deaeeb9cb782c4c05dfd70909f5fb26d67f959c882aa3ff325b74c6677f38"
+signature = """
+untrusted comment: signature from rsign secret key
+RURiVhw7BB5PqCGWgAFxv9zHRdI6jmSp/dOkhNEWAgXAiZ3Eot5toALvZ7lHPzB87U305uskIcFod2XbZuGUVSgj2z/4dQO+fw4=
+trusted comment: wayfinder 0.1.0
+vwJNESgw6G6S20Ed0GixG3yAuG5aOMlgr7vNpzMK5ge5NdoqHu+T+0xmaH8dxPXthu0YNYXHO35lJq6RckfPAw=="""
+changelog = "Initial release: minimap, entity radar, full-screen world map, waypoints, cave layers, PNG export, and EN/PL interface. Pinned to Horizon a397cae (26.4.1) and portable across newer nightlies (verified with fits on 66610a2)."

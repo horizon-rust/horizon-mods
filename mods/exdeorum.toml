@@ -34,6 +34,38 @@ screenshots = [
 ]
 
 [[versions]]
+version = "0.2.6"
+published = "2026-12-31"
+game = "26.4.1"
+file = "exdeorum.hmod"
+sha256 = "5570ec90c258894bb9ad99e678bdf80afddaec877629de901e47178828134afc"
+changelog = "Fixes porcelain bucket world fluid pickup for water, lava, and witch water source blocks via both right_click_item raycast and use_item_on_block, properly handling stack sizes > 1 and flowing fluids."
+
+[[versions]]
+version = "0.2.5"
+published = "2026-12-31"
+game = "26.4.1"
+file = "exdeorum.hmod"
+sha256 = "b43059a519864903f97fcdc6c0f6fa41850b5f3a4db530a999002cda3b3cafc6"
+changelog = "Replaces weak-seed xorshift64 PRNG with full SplitMix64 mixing so small coordinate seeds produce well-distributed drops (silkworms, sieve, hammer). Rebalances infested_leaves string drops to scale with infestation progress (0 below 50%, 80% chance of 1 with crook, +25% bonus with bone crook, 50% without crook)."
+
+[[versions]]
+version = "0.2.4"
+published = "2026-12-31"
+game = "26.4.1"
+file = "exdeorum.hmod"
+sha256 = "145676924857b0d33720dbf1dfb9c746cc845ec3e94f33bda83f621d58d5618a"
+changelog = "Adds explicit open_waila NBT compound support to Barrels, Crucibles, Sieves, Mechanical Hammer, Mechanical Sieve, Infested Leaves, and End Cake."
+
+[[versions]]
+version = "0.2.3"
+published = "2026-12-31"
+game = "26.4.1"
+file = "exdeorum.hmod"
+sha256 = "67982c5e95c55cd74b912d28f6515aaa3c365b7f28f9ece0f225f7795b3c5d58"
+changelog = "Updates 78 block loot tables to the Horizon 26.4.1 format and removes the legacy exdeorum:machine entry from mechanical hammer and mechanical sieve loot tables."
+
+[[versions]]
 version = "0.2.2"
 published = "2026-12-29"
 game = "26.4.1"

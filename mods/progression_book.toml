@@ -26,6 +26,30 @@ tags = ["skyblock", "quests", "teams", "prestige"]
 screenshots = ["screenshots/progression_book/1.png"]
 
 [[versions]]
+version = "0.2.5"
+published = "2026-12-31"
+game = "26.4.1"
+file = "progression_book-0.2.5.hmod"
+sha256 = "d6a024a38eaf52dfd9713d3355a2650921fe5a2ae76ea678ed23032b6850536c"
+changelog = "Major Prestige Shop rebalance: adds Creative Flight (150 PP) endgame toggle, upgrades toggles (Haste II, Swiftness II, Resistance I, Strength II) with much higher PP costs, and reprices resource bundles (Ore Cache with Diamonds 45 PP, Netherite Stash 120 PP)."
+
+[[versions]]
+version = "0.2.4"
+published = "2026-12-31"
+game = "26.4.1"
+file = "progression_book.hmod"
+sha256 = "cd5d1d51d7adcc46b95644ba8d5ac65598a0c23cd31ba33c3a990a50c625cd56"
+changelog = "Wraps long quest titles cleanly across up to 2 lines in the right inspector panel instead of truncating after 15 characters."
+
+[[versions]]
+version = "0.2.3"
+published = "2026-12-31"
+game = "26.4.1"
+file = "progression_book.hmod"
+sha256 = "e035736d7c3e30b27d32c47729c9607b0c95170e90b8de90842dee847717e70d"
+changelog = "Collapsible left chapter sidebar (expands quest canvas from 188px to 270px), removed redundant 'Deps: None' text, global Claim All button across all chapters with aggregated rewards summary modal (pixel-width fit names, icons, counts, PP), mouse drag & wheel panning on the quest canvas, and top-left Quests icon button in the player inventory screen."
+
+[[versions]]
 version = "0.2.2"
 published = "2026-12-30"
 game = "26.4.1"

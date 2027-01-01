@@ -838,6 +838,7 @@ pub fn commands(commands: &mut Vec<Usage>) {
         "trade deny [player:player_name]",
         "trade cancel",
         "trade money <amount:integer>",
+        "trade input <token:word> <reply:text>",
         "coinflip",
         "coinflip help",
         "coinflip <amount:integer> [player:player_name]",
@@ -2552,11 +2553,18 @@ pub(crate) fn perform(
         .collect();
     let mut guard = state(dir.join(smp_store::DIR), &*game.h);
     let smp = guard.as_mut().expect("opened");
-    let menu_input =
-        matches!(word, "market" | "ah") && line.split_whitespace().nth(1) == Some("input");
-    if !menu_input && smp.navigation.prompts.contains_key(&me.uuid) {
+    // `/trade input` alone names a player.
+    let mut words = line.split_whitespace().skip(1);
+    let menu_input = matches!(word, "market" | "ah" | "trade")
+        && words.next() == Some("input")
+        && words.next().is_some();
+    if !menu_input && let Some(prompt) = smp.navigation.prompts.get(&me.uuid) {
+        let trade_money = matches!(prompt.from, trading::Frame::TradeMoney(_));
         trading::restore_sign(game, smp, me.uuid);
         smp.navigation.clear(me.uuid);
+        if trade_money {
+            act(game, smp, vec![Act::Show(me.uuid)]);
+        }
         trading::feedback(
             game,
             me.uuid,
@@ -3889,7 +3897,7 @@ fn menu_items(g: &Game<'_>, smp: &Smp, uuid: u128) -> Vec<Option<ItemStack>> {
             Cell::Divider => Some(g.button(smp_style::icons::FILLER, " ", "gray")),
             Cell::Money(true, n) => Some(g.button(
                 smp_style::icons::MONEY,
-                &format!("Your money: {} (/trade money <amount>)", money(n)),
+                &format!("Your money: {} (click to change)", money(n)),
                 "gold",
             )),
             Cell::Money(false, n) => Some(g.button(
@@ -3935,6 +3943,14 @@ fn act(game: &mut Game<'_>, smp: &mut Smp, acts: Vec<Act>) {
                 show_trade_menu_local(game, smp, uuid);
             }
             Act::Close(uuid) => {
+                // A sign still open for the money goes with the trade.
+                if let Some(prompt) = smp.navigation.prompts.get_mut(&uuid)
+                    && matches!(prompt.from, trading::Frame::TradeMoney(_))
+                {
+                    prompt.pending.get_or_insert_with(String::new);
+                    smp.sync_region_work();
+                    BUSY.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
                 if game.is_local_player(uuid) {
                     game.native_close_menu(uuid);
                 } else {
@@ -3943,6 +3959,21 @@ fn act(game: &mut Game<'_>, smp: &mut Smp, acts: Vec<Act>) {
                 }
             }
             Act::Settle(uuid) => settle(game, smp, uuid),
+            Act::AskMoney(uuid) => {
+                let Some(t) = smp
+                    .trades
+                    .open
+                    .iter_mut()
+                    .find(|t| t.side_of(uuid).is_some())
+                else {
+                    continue;
+                };
+                let me = t.side_of(uuid).expect("found");
+                // Forgotten first: closing the menu must not end the trade.
+                t.sides[me].window = None;
+                let from = trading::Frame::TradeMoney(t.sides[me].money);
+                trading::prompt(game, smp, uuid, from, "Money to offer");
+            }
         }
     }
 }
@@ -3956,6 +3987,15 @@ fn trade_title(name: &str, economy: Option<&smp_economy::Economy>, uuid: u128) -
 }
 
 fn show_trade_menu_local(game: &mut Game<'_>, smp: &mut Smp, uuid: u128) {
+    // Opening the menu would replace the sign they are typing their money in.
+    if smp
+        .navigation
+        .prompts
+        .get(&uuid)
+        .is_some_and(|p| matches!(p.from, trading::Frame::TradeMoney(_)))
+    {
+        return;
+    }
     let items = menu_items(game, smp, uuid);
     let Some(t) = smp
         .trades
@@ -7254,7 +7294,10 @@ fn clear_trading_sessions(game: &mut Game<'_>, smp: &mut Smp, now: i64) {
         let prompt = smp.navigation.prompts.get_mut(&who).unwrap();
         // A region owns the real block behind the temporary sign. Let that
         // region restore it and reject the expired input when draining replies.
-        if prompt.sign.is_some() && !game.is_local_in_level(who, None) {
+        // A trade's money sign is answered too: its menu has to come back.
+        if matches!(prompt.from, trading::Frame::TradeMoney(_))
+            || (prompt.sign.is_some() && !game.is_local_in_level(who, None))
+        {
             prompt.pending.get_or_insert_with(String::new);
             smp.sync_region_work();
             continue;

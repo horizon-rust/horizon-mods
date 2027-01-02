@@ -1,0 +1,26 @@
+id = "101010"
+kind = "shaderpack"
+name = "Star x Trailer in Horizon!!!"
+summary = "1"
+description = """
+Credit
+By:MR_Sangg_VN
+Upload in horizon By:REALONE 023
+"""
+authors = ["By MR_Sangg_VN Real author"]
+owners = ["nabilarifin731-jpg"]
+owner_ids = [360914762]
+license = "IDK :)"
+source = "https://www.curseforge.com/members/mr_sangg_vn/projects?page=1"
+icon = "icons/101010.png"
+categories = ["realistic", "low"]
+
+[[versions]]
+version = "1.0.0"
+published = "2027-01-02"
+game = "26.4"
+file = "101010-1.0.0.zip"
+sha256 = "6bf9ebc0741aa810d4111edd5023776648e22a8ebc0a8b207c6d135beabb99a1"
+changelog = """
+Credit
+Shader by:MR_Sangg_VN"""

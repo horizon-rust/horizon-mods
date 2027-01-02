@@ -1,0 +1,49 @@
+id = "halide"
+kind = "native-mod"
+name = "Halide"
+summary = "A film camera: take real in-game photos, develop and print them, and hang them on the wall."
+description = """
+A camera you carry, load with film and shoot with. Develop the film on a Darkroom Bench, print the shots on paper, and hang them up or keep them in an album.
+
+## Use
+
+1. **Load.** Use the Field Camera with a Mono or Colour Spool in your inventory. A spool has 12 shots.
+2. **Shoot.** Use raises the camera, attack shoots, scroll zooms, use lowers it. **G** sets the self-timer and **V** turns it round for a selfie.
+3. **Unload.** Lower the camera, then sneak and use it.
+4. **Develop and print.** Use the Exposed Spool on a Darkroom Bench: one ink sac develops it, then each sheet of paper prints the next shot.
+5. **Look and hang.** Use a Print to see it full screen and save it as a PNG, or put it in a Print Hanger, Gallery Frame or Grand Frame.
+
+## Extras
+
+- **Lenses:** wide and long.
+- **Filters:** Amber, Slate, Ruby and Haze. On mono film they change how bright each colour comes out.
+- **Flash Unit:** lights what is near for a moment.
+- **Camera Stand:** mount the camera, aim through it, and fire it by hand or with a redstone pulse.
+- **Album:** holds 24 prints.
+
+## Good to know
+
+- Photos are 240 by 160, about 75 KB each, and are kept in the world's `horizon-mod-data/halide/photos/`. Nothing deletes old ones, so server owners should think about who may have film.
+- Players joining a server need the mod too.
+- Tested in single player on Linux only. Not yet tested on a server with several players, or on Windows or macOS.
+- The mod adds blocks and items to your worlds. Back up a world before you add or remove it.
+
+Inspired by [Exposure](https://github.com/mortuusars/Exposure) by mortuusars, a camera mod for Minecraft: Java Edition. Halide is a separate mod, not a port, and not connected with Exposure or its author: its code, art, recipes and text are new.
+"""
+authors = ["foxena"]
+owners = ["foxena"]
+owner_ids = [94677097]
+license = "MIT"
+source = "https://github.com/foxena/halide-horizon"
+icon = "icons/halide.png"
+categories = ["decoration", "equipment"]
+tags = ["camera", "photography", "film", "photos", "frames"]
+screenshots = ["screenshots/halide/viewfinder.jpg", "screenshots/halide/print.jpg", "screenshots/halide/wall.jpg", "screenshots/halide/stand.jpg"]
+
+[[versions]]
+version = "0.2.0"
+published = "2027-01-02"
+game = "26.4.1"
+file = "halide-0.2.0.hmod"
+sha256 = "39c53de5feb5f326be2b2c2c6c2bbbe03882647b4714a5a4e372b1af2c58fb77"
+changelog = "First public release. For Minecraft 26.4.1, pinned to Horizon Nightly 0632bb9 (0632bb989214233e82dcd837950a521c15d97d02). Its 16 unit tests pass, and cargo horizon-mod build and check pass for this file against that exact SDK. The same code was played in single player on Linux: shooting, developing, printing, frames, the album, and the stand by hand, by timer and by redstone."

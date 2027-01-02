@@ -37,6 +37,20 @@ screenshots = ["screenshots/kani_computers/1.png", "screenshots/kani_computers/2
 key = "RWRf4bJOlj7gjqfkviHyTEcUekKGDWTWO/H13A9AbPg2FZw0yeAqt9a3"
 
 [[versions]]
+version = "1.0.1"
+published = "2027-01-02"
+game = "26.4.1"
+file = "kani_computers-1.0.1-horizon_0ee5716f.hmod"
+sha256 = "8d07f762424a5a51b93dc443707f7400340525e93ece21cb11f95dc4e905e04a"
+signature = """
+untrusted comment: signature from minisign secret key
+RURf4bJOlj7gjj39RHVAdONbunQNquWnnm8uQoVVPGTMqBUGNZXwg6IZAtLoFqcugWuDGBXg07H/O+ilaGwsYwqco4U0G/UkjQg=
+trusted comment: timestamp:1798844344	file:kani_computers-1.0.1-horizon_0ee5716f.hmod	hashed
+yRemzXC7oSMhgJEolxOrWxZWrUuHEoEEAls2Lt+nHL5fydAmPI9c72kO5t0auGuwelA5r5ckbGX5niaX7UWcBw==
+"""
+changelog = "Admin machines now get replies to their own network-card messages (a direct reply on the same port within 30 seconds), so an admin-card computer can talk to others on the LAN."
+
+[[versions]]
 version = "1.0.0"
 published = "2026-12-31"
 game = "26.4.1"

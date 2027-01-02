@@ -20,6 +20,14 @@ categories = ["worldgen"]
 tags = ["homestead", "port"]
 
 [[versions]]
+version = "0.4.4"
+published = "2027-01-02"
+game = "26.4.1"
+file = "yungsbridges.hmod"
+sha256 = "a961a1fa74d2ce3d2671ba443e70293bcf5b3e4e96fe8889d7cbb40e9011c7c8"
+changelog = "For Nightly 2027-01-01 (0632bb9), Minecraft 26.4.1. No gameplay changes. 0.4.3 stays the version for Nightly 2026-12-28 (a397cae)."
+
+[[versions]]
 version = "0.4.3"
 published = "2026-12-28"
 game = "26.4.1"

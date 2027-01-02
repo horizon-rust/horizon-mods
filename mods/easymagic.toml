@@ -20,6 +20,14 @@ categories = ["magic"]
 tags = ["homestead", "port"]
 
 [[versions]]
+version = "0.4.5"
+published = "2027-01-02"
+game = "26.4.1"
+file = "easymagic.hmod"
+sha256 = "2d95e84f5c39e90ce089c14068f62bbbddaf130ffac9a6639dbcbd464455910f"
+changelog = "For Nightly 2027-01-01 (0632bb9), Minecraft 26.4.1. No gameplay changes. 0.4.4 stays the version for Nightly 2026-12-28 (a397cae)."
+
+[[versions]]
 version = "0.4.4"
 published = "2026-12-28"
 game = "26.4.1"

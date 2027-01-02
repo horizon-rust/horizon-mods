@@ -38,7 +38,7 @@ Pinned to Horizon f00125f61f794aaa3d4e950d301f353b35b6ee3d and horizon-mixins e5
 
 Licence: CC0-1.0. Source: https://github.com/Sparticle62ops/horizon-twinsession
 """
-authors = ["TheMisterFish", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "CC0-1.0"
@@ -46,6 +46,14 @@ source = "https://github.com/Sparticle62ops/horizon-twinsession"
 icon = "icons/twinsession.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "twinsession.hmod"
+sha256 = "0c89c7eddeaeb515e494241b9bf60043bea68de4e73b88d3d6ac8a90e831ff13"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

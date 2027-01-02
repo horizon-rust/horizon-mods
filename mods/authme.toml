@@ -37,7 +37,7 @@ the pinned SDK.
 
 Licence: MIT. Source: https://github.com/Sparticle62ops/horizon-auth-me
 """
-authors = ["axieum", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "MIT"
@@ -45,6 +45,14 @@ source = "https://github.com/Sparticle62ops/horizon-auth-me"
 icon = "icons/authme.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "authme.hmod"
+sha256 = "7875bd0e352eeab7b30bb10992f7a4da65e7ae1d9e6acce7171e5f39bba0d8f4"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

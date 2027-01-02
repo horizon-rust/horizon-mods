@@ -18,6 +18,14 @@ categories = ["utility"]
 tags = ["homestead", "port"]
 
 [[versions]]
+version = "0.4.3"
+published = "2027-01-02"
+game = "26.4.1"
+file = "craftingpad.hmod"
+sha256 = "dba3e8b64951a458c347c8e1a88ea6a7dc448fe016013a606d9c7f10e41e9c17"
+changelog = "For Nightly 2027-01-01 (0632bb9), Minecraft 26.4.1. No gameplay changes. 0.4.2 stays the version for Nightly 2026-12-28 (a397cae)."
+
+[[versions]]
 version = "0.4.2"
 published = "2026-12-28"
 game = "26.4.1"

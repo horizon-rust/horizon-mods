@@ -31,7 +31,7 @@ horizon-mixins e59da9094f0c2fdda6c627fe9eff22dec6a906f0, mod api 0.2; exact
 Licence: MIT (LICENSE carries the upstream text). Source:
 https://github.com/Sparticle62ops/horizon-enhanced-attack-indicator
 """
-authors = ["Minenash", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "MIT"
@@ -39,6 +39,14 @@ source = "https://github.com/Sparticle62ops/horizon-enhanced-attack-indicator"
 icon = "icons/enhanced_attack_indicator.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.1"
+published = "2026-12-31"
+game = "26.4.1"
+file = "enhanced_attack_indicator.hmod"
+sha256 = "9cbaf79983e6c01e2da3e6209ac1349698cf05ed65c2728807728ce6b43b5766"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.1"

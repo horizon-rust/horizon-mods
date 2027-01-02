@@ -35,7 +35,7 @@ Licence: CC-BY-NC-SA-4.0 (upstream, carried). Upstream:
 https://modrinth.com/mod/herobot (HerobaneNair/HeRoBot).
 Source: https://github.com/Sparticle62ops/horizon-herobot
 """
-authors = ["sparticle", "HerobaneNair"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "CC-BY-NC-SA-4.0"
@@ -43,6 +43,14 @@ source = "https://github.com/Sparticle62ops/horizon-herobot"
 icon = "icons/herobot.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "herobot.hmod"
+sha256 = "16669ee8332e8667ef20d9c988d2c54cae8044d1317388686fefb9756f79004b"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

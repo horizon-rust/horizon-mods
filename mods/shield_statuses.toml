@@ -47,7 +47,7 @@ on the current SDK (Horizon f00125f, mixins e59da909, mod api 0.2).
 
 Licence: MIT. Source: https://github.com/Sparticle62ops/horizon-shield-statuses
 """
-authors = ["Walksy", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "MIT"
@@ -55,6 +55,14 @@ source = "https://github.com/Sparticle62ops/horizon-shield-statuses"
 icon = "icons/shield_statuses.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "shield_statuses.hmod"
+sha256 = "367fc4012691fb00c86cc05c80d9a658b58c05d3edfae5ef6e02101df03e6196"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

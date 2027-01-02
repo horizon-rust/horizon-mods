@@ -20,6 +20,14 @@ categories = ["utility"]
 tags = ["homestead", "port"]
 
 [[versions]]
+version = "0.4.4"
+published = "2027-01-02"
+game = "26.4.1"
+file = "convenientnametags.hmod"
+sha256 = "7adb0d4569b8f51a828cd2f0b359ac1ff6ee622990b3cb3ae977208a0a0b30be"
+changelog = "For Nightly 2027-01-01 (0632bb9), Minecraft 26.4.1. No gameplay changes. 0.4.3 stays the version for Nightly 2026-12-28 (a397cae)."
+
+[[versions]]
 version = "0.4.3"
 published = "2026-12-28"
 game = "26.4.1"

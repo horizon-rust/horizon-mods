@@ -11,6 +11,7 @@ description = '''
 - **A full map.** Rooms, secrets, score and party.
 - **Solvers.** The answer of puzzles, devices and terminals. You make each click yourself.
 - **Floors 6 and 7.** Timers and titles for the fights.
+- **Less clutter.** Options to hide what gets in the way during a run.
 - **Chest profit.** What the chests of a run and those at Croesus are worth.
 - **Your party.** A leap menu, a party HUD, and the class of each player in `/p list` during a run.
 - **Practice.** `/termsim` to train the terminals.
@@ -40,6 +41,14 @@ source = "https://github.com/Kriby45/dungeon-horizon"
 icon = "icons/dungeon.png"
 categories = ["utility"]
 tags = ["skyblock", "hypixel", "dungeons", "map", "catacombs", "secrets", "solver", "terminals"]
+
+[[versions]]
+version = "1.1.0"
+published = "2027-01-02"
+game = "26.4.1"
+file = "dungeon-1.1.0.hmod"
+sha256 = "20c4e4b28014902b1417c11f138e91ecc951a5b1779e66254817c6657c02dc49"
+changelog = "New tabbed menu; non-dungeon features moved to HQL; options to hide clutter; box for starred mobs; Key Picked Up title; Three Weirdos chest and chest profit fixes. Built for Horizon fbf1ec3."
 
 [[versions]]
 version = "1.0.0"

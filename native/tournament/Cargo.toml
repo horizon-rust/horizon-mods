@@ -1,0 +1,20 @@
+[package]
+name = "horizon-tournament"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Single-elimination 1v1 PvP tournaments for dedicated servers, in an arena staff build and with one shared kit."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The pinned SDK, fetched into .horizon/sdk/ by any `cargo horizon-mod` command.
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# Build against an engine with the anti-dupe ledger's mod API: saved inventories keep each stack's identity.
+ledger = []

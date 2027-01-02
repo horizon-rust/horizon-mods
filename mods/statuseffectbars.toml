@@ -24,7 +24,7 @@ Package rebuilt on the current SDK (Horizon f00125f61f794aaa3d4e950d301f353b35b6
 
 Licence: LGPL-3.0-or-later. Source: https://github.com/Sparticle62ops/horizon-status-effect-bars
 """
-authors = ["A5b84", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "LGPL-3.0-or-later"
@@ -32,6 +32,14 @@ source = "https://github.com/Sparticle62ops/horizon-status-effect-bars"
 icon = "icons/statuseffectbars.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "statuseffectbars.hmod"
+sha256 = "658e50d557df7cc315300f31b097aed28ac76a0c0cad48e25520ae899ccc4902"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

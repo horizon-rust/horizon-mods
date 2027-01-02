@@ -48,6 +48,14 @@ categories = ["utility"]
 tags = ["replay", "recording", "camera", "cinematic", "video"]
 
 [[versions]]
+version = "1.0.1"
+published = "2027-01-02"
+game = "26.4.1"
+file = "replay_cinema-1.0.1.hmod"
+sha256 = "5016326b700e3988e21a64d5758702ddf3b1757850c3120b3d19056e554db10d"
+changelog = "Ends a point drag when the points change under it, keeps half turns going one way, and moves to Horizon Nightly 0632bb9 (2027-01-01). Its 38 unit tests pass, cargo horizon-mod check passes on this file, and the launcher native-build compiles both mixin helpers against that build, which then exported a 591-frame 720p60 video in game on Linux."
+
+[[versions]]
 version = "1.0.0"
 published = "2026-12-29"
 game = "26.4.1"

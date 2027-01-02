@@ -24,7 +24,7 @@ Source-only .hmod with the full port source and the texture asset.
 
 Licence: CC-BY-NC-4.0. Source: https://github.com/Sparticle62ops/horizon-inventory-blur
 """
-authors = ["Enchanted-Games", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "CC-BY-NC-4.0"
@@ -32,6 +32,14 @@ source = "https://github.com/Sparticle62ops/horizon-inventory-blur"
 icon = "icons/inventory_blur.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "inventory_blur.hmod"
+sha256 = "e7506a064180bd6e5d2a1d52b0a62f23c1ae5aeaac263dda9a14fc68243893f7"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

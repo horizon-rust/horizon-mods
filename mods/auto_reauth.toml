@@ -39,7 +39,7 @@ Rust 1.99.1; cargo build and cargo test pass on the pinned SDK.
 
 Licence: MIT. Source: https://github.com/Sparticle62ops/horizon-auto-reauth
 """
-authors = ["Connor", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "MIT"
@@ -47,6 +47,14 @@ source = "https://github.com/Sparticle62ops/horizon-auto-reauth"
 icon = "icons/auto_reauth.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "auto_reauth.hmod"
+sha256 = "210977472c099409f3a45cc1baa10d9757974174c11c5569e559197962b1de09"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

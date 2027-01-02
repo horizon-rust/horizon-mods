@@ -20,6 +20,14 @@ categories = ["decoration"]
 tags = ["homestead", "port"]
 
 [[versions]]
+version = "0.4.5"
+published = "2027-01-02"
+game = "26.4.1"
+file = "mcaccel.hmod"
+sha256 = "b9f1340de9bd898888c77b48fd5b7935edf026f5de506425e083bc454edea2b8"
+changelog = "For Nightly 2027-01-01 (0632bb9), Minecraft 26.4.1. No gameplay changes. 0.4.4 stays the version for Nightly 2026-12-28 (a397cae)."
+
+[[versions]]
 version = "0.4.4"
 published = "2026-12-28"
 game = "26.4.1"

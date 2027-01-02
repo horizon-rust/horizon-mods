@@ -20,6 +20,14 @@ categories = ["game-mechanics"]
 tags = ["homestead", "port"]
 
 [[versions]]
+version = "0.4.3"
+published = "2027-01-02"
+game = "26.4.1"
+file = "respectmytrims.hmod"
+sha256 = "28a810b65d81b59dd17c76c7a301c87d288b17477cd91a6f07b9ba6ce7310514"
+changelog = "For Nightly 2027-01-01 (0632bb9), Minecraft 26.4.1. No gameplay changes. 0.4.2 stays the version for Nightly 2026-12-28 (a397cae)."
+
+[[versions]]
 version = "0.4.2"
 published = "2026-12-28"
 game = "26.4.1"

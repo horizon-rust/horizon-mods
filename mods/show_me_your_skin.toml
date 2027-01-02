@@ -25,6 +25,14 @@ tags = ["port", "horizon"]
 
 [[versions]]
 version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "show_me_your_skin.hmod"
+sha256 = "6674146396d0d535333bfafefe3ce046cd82267b6aa2135f3d6fae44f4fbd933"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
+
+[[versions]]
+version = "1.0.0"
 published = "2026-11-19"
 game = "26.3"
 file = "show_me_your_skin-1.0.0.hmod"

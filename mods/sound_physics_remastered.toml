@@ -17,7 +17,7 @@ Package rebuilt on the current SDK (Horizon f00125f61f794aaa3d4e950d301f353b35b6
 
 Licence: GPL-3.0-only, carrying upstream's license and credit. Source: https://github.com/Sparticle62ops/horizon-sound-physics-remastered
 """
-authors = ["henkelmax", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "GPL-3.0-only"
@@ -25,6 +25,14 @@ source = "https://github.com/Sparticle62ops/horizon-sound-physics-remastered"
 icon = "icons/sound_physics_remastered.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "sound_physics_remastered.hmod"
+sha256 = "e180f8c036eb8be04758b1770c2c8577b4fc9fd4d7594f2b044c8b79c497fb00"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

@@ -12,6 +12,7 @@ description = '''
 - **Search faster.** Suggestions with item icons in the bazaar, auction house and museum searches.
 - **Every recipe.** All SkyBlock items beside your inventory: `R` for how to get it, `U` for what it makes.
 - **Your own HUD.** Scoreboard, pet, bars, item log and profit trackers, moved with `/hud`. The mana an ability took shows by the mana bar.
+- **Extras.** `/hql extras`: block overlay, time, dark mode, custom HUD, name tags, item overlays, auto sprint, deployables and more, all off at first.
 - **A calmer screen.** Switches to leave out visual effects and particles, and a chat that stays when you change server.
 - **Help for each skill.** Slayers, mining, farming, foraging, fishing, enchanting, Diana and the Rift.
 
@@ -33,16 +34,24 @@ No account, no telemetry. While you are on SkyBlock:
 
 Features inspired by NotEnoughUpdates, SkyHanni, Skyblocker and SkyblockOverhaul. Developed with Claude: Opus 5.6.
 
-Items and recipes from the NotEnoughUpdates item repository (MIT, Moulberry), figures from the SkyHanni repository (MIT, hannibal2). The recipes of Minecraft itself are left out. NOTICE has the rest. Their authors do not support this mod.
+Items and recipes from the NotEnoughUpdates item repository (MIT, Moulberry), figures from the SkyHanni repository (MIT, hannibal2). The recipes of Minecraft itself are left out. The extras window is after NoammAddons (Noamm, GPL-3.0) and Devonian (DocilElm and Ch1ck3nNeedsRNG, GPL-3.0), written anew in Rust. NOTICE has the rest. Their authors do not support this mod.
 '''
 authors = ["Kriby45"]
 owners = ["Kriby45"]
 owner_ids = [357443224]
-license = "MIT"
+license = "GPL-3.0-or-later"
 source = "https://github.com/Kriby45/hql-horizon"
 icon = "icons/hql.png"
 categories = ["utility"]
 tags = ["skyblock", "hypixel", "hud", "recipes", "bazaar", "auction", "storage", "qol", "mining", "slayer"]
+
+[[versions]]
+version = "1.2.0"
+published = "2027-01-02"
+game = "26.4.1"
+file = "hql-1.2.0.hmod"
+sha256 = "83613f7e03945507d58ad2681d7b83ebf1b8aa5874e8ca26e2c206d6970e3590"
+changelog = "RNG Meter ratios and top 5; /hql extras window with features moved from Dungeon Explorer; movable storage window; shortcut island and class filters; item size and slow swing. Now GPL-3.0-or-later. Built for Horizon fbf1ec3."
 
 [[versions]]
 version = "1.1.0"

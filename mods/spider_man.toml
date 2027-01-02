@@ -6,6 +6,9 @@ description = """
 Swing through a city on webs. Hold **R** and jump: a web catches the nearest anchor ahead and you swing on it, let go
 to fly on, catch the next one.
 
+**Outdated for your game version?** If the launcher says it doesn't fit this game, or an update broke it, please
+[open an issue](https://github.com/wyddy7/minecraft-spider-man-rust/issues/new?template=outdated.yml).
+
 **Controls** (change them in Controls):
 - **R**: hold to swing; on the ground, a parkour run, faster with **W**; on a wall, a wall run
 - **Z**: hold to zip to where you look
@@ -32,8 +35,8 @@ server, and for a guest of a LAN world, the mod sends nothing and changes nothin
   only from you: bag actions that name slots, checked by the server). Their identifiers are advertised during
   connection setup, as every registered channel is; bag contents and actions travel only on the integrated
   connection, checked at every send and receipt, and stop the moment it ends. Nothing leaves the computer.
-- While a web holds, the movement packet to your own world's server says you are on the ground, so no fall builds
-  up.
+- While a web holds, your own world's server is told, in the game and through the mod API, that you are held up, so no
+  fall builds up. No packet is changed.
 - No chat lines or commands sent for you, no sockets, no HTTP, no telemetry.
 - Files: only its settings in `mod-storage/spider-man/`; the bag on your back is kept in your player data, a bag's
   cat and items in the bag item.
@@ -47,6 +50,14 @@ source = "https://github.com/wyddy7/minecraft-spider-man-rust"
 icon = "icons/spider_man.png"
 categories = ["adventure", "transportation"]
 tags = ["spider-man", "web-swinging", "parkour", "wall-running", "movement"]
+
+[[versions]]
+version = "0.4.0"
+published = "2027-01-02"
+game = "26.4.1"
+file = "spider_man-0.4.0.hmod"
+sha256 = "1e1e11e23e73a9bcc654908436cf743b7ad5cb51beab5433708b2eaa3b46e222"
+changelog = "Minecraft 26.4.1. The mod no longer patches the game's own code: it uses only the public mod API, so it carries over to later builds while that API stays the same. Movement, wall camera, poses and the cat backpack play as before. Movement keys follow your Controls. Outdated for your build? Open an issue from the page."
 
 [[versions]]
 version = "0.3.0"

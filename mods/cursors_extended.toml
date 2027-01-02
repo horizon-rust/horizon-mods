@@ -27,6 +27,14 @@ categories = ["utility"]
 tags = ["port", "cursor", "cosmetic", "gui"]
 
 [[versions]]
+version = "1.0.1"
+published = "2027-01-02"
+game = "26.4.1"
+file = "cursors_extended-1.0.1.hmod"
+sha256 = "08050e7fc6e836f417db0f13ddb3997f0516d988c40b7ea4e960bf9043b15782"
+changelog = "Moves to Horizon Nightly 0632bb9 (2027-01-01); nothing else changed. Its 2 unit tests pass, cargo horizon-mod check passes on this file, and the launcher native-build compiles all 3 mixin helpers against that build."
+
+[[versions]]
 version = "1.0.0"
 published = "2026-12-29"
 game = "26.4.1"

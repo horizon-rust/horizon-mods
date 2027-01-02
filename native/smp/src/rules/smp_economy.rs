@@ -200,6 +200,11 @@ impl Economy {
         let path = dir.join("economy.json");
         let accounts: Accounts = read_json(&path)?;
         let orders = super::smp_orderbook::Orders::load(accounts.ext.get("orders"))?;
+        // `AuctionHouse::open` starts empty when it can't read this, and is then saved over it.
+        if let Some(auction) = accounts.ext.get("auction") {
+            super::smp_auction::Data::deserialize(auction)
+                .map_err(|e| format!("Invalid auction house: {e}"))?;
+        }
         let mut economy = Self {
             config,
             accounts,

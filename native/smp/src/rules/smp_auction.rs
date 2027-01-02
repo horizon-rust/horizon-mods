@@ -3091,6 +3091,15 @@ mod tests {
         assert!(s.wholes.is_empty());
     }
 
+    #[test]
+    fn listings_that_cannot_be_read_keep_the_economy_off() {
+        let (mut e, _ah, dir) = setup("unreadable");
+        e.set_ext("auction", serde_json::json!({ "listings": "?" }));
+        e.save().unwrap();
+        let error = Economy::open(&dir, EcoConfig::default()).err().unwrap();
+        assert!(error.starts_with("Invalid auction house: "), "{error}");
+    }
+
     fn audit_lines(dir: &std::path::Path) -> Vec<serde_json::Value> {
         fs::read_to_string(dir.join("audit.log"))
             .unwrap()

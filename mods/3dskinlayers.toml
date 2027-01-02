@@ -25,7 +25,7 @@ Package: 3dskinlayers-1.0.0.hmod, 13,581 B, SHA-256 d2c8566077a50b0708bf7b66f24a
 
 Upstream licence: LicenseRef-tr7zw-Protective-License (Modrinth); port licence as stated in the source repo: CC0-1.0. Source: https://github.com/Sparticle62ops/horizon-3dskinlayers
 """
-authors = ["horizon-rust", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "CC0-1.0"
@@ -33,6 +33,14 @@ source = "https://github.com/Sparticle62ops/horizon-3dskinlayers"
 icon = "icons/3dskinlayers.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "3dskinlayers.hmod"
+sha256 = "6f9f36f9432781c56a541fd0d474d98d333f8833d56c3e92e4bd169161a68589"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

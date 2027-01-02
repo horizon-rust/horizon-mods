@@ -44,6 +44,14 @@ tags = ["port", "horizon"]
 
 [[versions]]
 version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "first_person_model.hmod"
+sha256 = "aa9c38b34ba2bd3a7b29c54b2044ffd63f9fb11f527ac6807c0a6c6dcfb47a30"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
+
+[[versions]]
+version = "1.0.0"
 published = "2026-11-19"
 game = "26.3"
 file = "first_person_model-1.0.0.hmod"

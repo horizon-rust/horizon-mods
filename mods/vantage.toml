@@ -1,0 +1,51 @@
+id = "vantage"
+kind = "native-mod"
+name = "Vantage"
+summary = "A photo mode: real background blur, photos bigger than your window, long exposures, star trails, your own light and film looks."
+description = """
+A photo mode with no items. Press **F6** in a world, fly the camera where you want it, and take the picture. Your own world stops while you work, and nothing is added to it.
+
+## What it does
+
+- **Background blur.** Each photo is made of dozens of pictures taken from points across a lens, so the blur goes round things and through leaves. The live view shows a quick stand-in for it.
+- **Bigger than your window.** Up to four times each way, at most 36 million pixels.
+- **Long exposure.** Runs the world for 1 to 30 seconds, so whatever moves turns to streaks.
+- **Star trails.** Turns the night sky up to nine hours in a few seconds.
+- **Light.** Your own time of day, weather, fog and clouds, in the picture only.
+- **Look.** Eight film looks with sliders, shown live.
+
+## Use
+
+1. **F6** opens it. Fly with **W A S D**, **Space** and **Shift**, look with the mouse, zoom with the scroll wheel, tilt with **Q** and **E**.
+2. Click to focus on what is in the middle. **Tab** opens the settings.
+3. **Enter** takes the photo. It is saved in `screenshots/vantage/`.
+4. **B** leaves the camera there so you can walk into the picture. **Esc** leaves.
+
+## Good to know
+
+- With blur, a large photo can take a while: about 16 seconds at twice the size of a 2560 by 1440 window on a GTX 1080.
+- Long exposures and star trails are always the size of the window.
+- Tested in single player on Linux only. Not yet tested on a server, on Windows or macOS, or with shader packs.
+- The mod makes no network calls and starts no other programs.
+
+## Multiplayer
+
+**Some features may be disallowed by servers or trigger anticheats: check the server's rules first.** The camera leaves your body, and the picture can show another time of day, weather or fog. Vantage does nothing until you open it. On a server the world keeps running. While you fly the camera there, it is kept within 16 blocks of you and can't pass through blocks. A camera left behind with **B**, or a kept spot you go back to, is not limited this way.
+"""
+authors = ["foxena"]
+owners = ["foxena"]
+owner_ids = [94677097]
+license = "MIT"
+source = "https://github.com/foxena/vantage-horizon"
+icon = "icons/vantage.png"
+categories = ["utility"]
+tags = ["photo-mode", "screenshot", "camera", "photography", "depth-of-field"]
+screenshots = ["screenshots/vantage/blur.jpg", "screenshots/vantage/settings.jpg", "screenshots/vantage/films.jpg"]
+
+[[versions]]
+version = "0.1.0"
+published = "2027-01-02"
+game = "26.4.1"
+file = "vantage-0.1.0.hmod"
+sha256 = "9c37c4948e1065b0af19aa83b617cf4bb545a2b9f9dfb0b46dbc619bf4b03233"
+changelog = "First release. For Minecraft 26.4.1, pinned to Horizon Nightly 0632bb9 (0632bb989214233e82dcd837950a521c15d97d02). Its 23 unit tests pass, cargo horizon-mod check passes on this file, and the launcher native-build compiles it against that build (native-0632bb9-fb4cb4c604df), which then took a 2774 by 1560 photo in game on Linux."

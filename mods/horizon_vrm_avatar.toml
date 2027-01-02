@@ -18,9 +18,14 @@ description = """
 - Local asset folders: `%APPDATA%/Horizon/vrm-avatars/` (avatars/packs) and `%APPDATA%/Horizon/vrm-animations/` (global `.vrma` clips).
 
 ## Native Mod & Privacy Notice
-- **Client-side cosmetic only** (local player third-person view); does not alter gameplay mechanics or server state.
+- **Client-side cosmetic only** (local player third-person view); does not alter gameplay mechanics or server state. Defaults to the vanilla player model when 0 user avatars are installed.
 - **Native source mod**: Built locally by Horizon Launcher against the exact pinned Horizon build (`nightly-2026-12-28-a397cae`) with your confirmation. Runs with your account's permissions.
-- **Zero background network access or telemetry**: The mod never phones home. Explicit UI buttons open your local avatar/animation folders or the author's optional support link (`https://ko-fi.com/vtlinneverdiemax`) in your system browser only when clicked.
+- **Zero background network access or telemetry**: The mod never connects automatically or phones home. Network access occurs **only** when the player explicitly clicks the **Download Starter Pack** button in the `Y` Avatar Menu, which downloads a single pinned GitHub Release archive (`horizon-vrm-starter-pack-v0.1.0.zip` from `vtlinneverdie-max/horizon-vrm-packs`) via system `curl` and verifies its exact SHA-256 digest in pure Rust before extracting. Other UI buttons open your local avatar/animation folders or the author's optional support link (`https://ko-fi.com/vtlinneverdiemax`) in your system browser only when clicked.
+- **Third-Party Starter Pack Credits** *(optional download, not bundled in `.hmod`)*:
+  - **Vita** & **HairSample Male** — **pixiv Inc. (VRoid Studio)**, `CC0-1.0`
+  - **Seed-san** — **VirtualCast, Inc.**, `VRM Public License 1.0`
+  - **VRM1 Constraint Twist Sample** — **pixiv Inc.**, `VRM Public License 1.0`
+  - **12 general-purpose `.vrma` animations (`vrm_starter_anims`)** — **TK256** (`https://github.com/tk256ailab/vrm-viewer`, `MIT`) and **ZaberKo** (`https://github.com/ZaberKo/vrm-studio`, `MIT` — `idle.vrma`).
 - No Minecraft or Mojang assets are included. The icon and showcase screenshots feature VRoid Studio's CC0-1.0 sample model **Vita** rendered in-game. Licensed under **All Rights Reserved** (Source-Available: free for personal use and unmodified inclusion in free public modpacks).
 """
 authors = ["yeti"]
@@ -36,6 +41,14 @@ screenshots = [
   "screenshots/horizon_vrm_avatar/showcase-ui.png",
   "screenshots/horizon_vrm_avatar/showcase-gameplay.png",
 ]
+
+[[versions]]
+version = "0.1.2"
+published = "2027-01-02"
+game = "26.4.1"
+file = "horizon_vrm_avatar-0.1.2.hmod"
+sha256 = "d976a6a2ccff449f03fce0b87de833de903b7f4307946ab2cd1ee7293257ecf8"
+changelog = "Includes v0.1.1 + v0.1.2: defaults to vanilla player model when 0 avatars are installed; adds a user-initiated 1-click Starter Pack download button in the Y Avatar Menu (pinned GitHub Release verified with pure-Rust SHA-256, zero background network access); fixes global .vrma animation pack subfolder auto-loading (auto-selects vrm_starter_anims or first available pack on startup, reload, download completion, and drag-and-drop import); adds full Starter Pack attribution (Vita & HairSample Male by pixiv Inc. / VRoid Studio under CC0-1.0, Seed-san by VirtualCast, Inc. under VRM Public License 1.0, VRM1 Constraint Twist Sample by pixiv Inc. under VRM Public License 1.0, and 12 .vrma clips by TK256 & ZaberKo under MIT)."
 
 [[versions]]
 version = "0.1.0"

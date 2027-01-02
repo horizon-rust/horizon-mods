@@ -22,6 +22,14 @@ categories = ["equipment"]
 tags = ["homestead", "port"]
 
 [[versions]]
+version = "0.4.4"
+published = "2027-01-02"
+game = "26.4.1"
+file = "elytraslot.hmod"
+sha256 = "33cc6ab5c8fcd57fa8aee38eaffadd9318f1a20ecd5e50d1de0363ebbd9266e5"
+changelog = "For Nightly 2027-01-01 (0632bb9), Minecraft 26.4.1. No gameplay changes. 0.4.3 stays the version for Nightly 2026-12-28 (a397cae)."
+
+[[versions]]
 version = "0.4.3"
 published = "2026-12-28"
 game = "26.4.1"

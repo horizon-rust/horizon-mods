@@ -1,0 +1,36 @@
+id = "gravrust_gun"
+kind = "native-mod"
+name = "GravRust Gun"
+summary = "Pick up blocks and entities, carry them in front of you and launch them."
+description = """
+# GravRust Gun
+
+Pick up blocks and entities, carry them in front of you and launch them.
+
+## Original mod
+- [Gravity Gun](https://ichun.us/mods/gravity-gun/) by iChun. Gun model by mr_hazard|d95.
+"""
+authors = ["Taylor Gratzer (@Nickardson)", "Jonathan Stoff (@JonathanLStoff)", "Rekkit Contributors"]
+owners = ["JonathanLStoff"]
+owner_ids = [94483749]
+license = "MIT"
+source = "https://github.com/JonathanLStoff/gravrust_gun"
+icon = "icons/gravrust_gun.png"
+screenshots = ["screenshots/gravrust_gun/01_texture_showcase.png"]
+key = "RWSnKDTLhdxmTapChKxH2f9JUbqpW+gJfH+QqrVcnVYq822xUpJB3G9Z"
+categories = ["technology"]
+tags = ["horizon"]
+
+[[versions]]
+version = "0.1.27"
+published = "2027-01-01"
+game = "26.4.1"
+file = "gravrust_gun-0.1.27.hmod"
+sha256 = "b212fba0de12a25c6c7f1d4ff20e2d3ff5f78225f95643ce1783408e144fd79b"
+changelog = "Release 0.1.27 for Minecraft 26.4.1."
+signature = """
+untrusted comment: signature from minisign secret key
+RUSnKDTLhdxmTW/0AN1Pp6ePhbypy3z7S1zQTs9M0eHojJm9sktySqskZfOQO/fMWhNB+5859ldTRnUELjv3Za+CiRS5+eN3PQk=
+trusted comment: gravrust_gun 0.1.27 gravrust_gun-0.1.27.hmod
+eIYJoPJtlblslr4hVwv4PV+9X4i6Ht0ZBWzDc4N/MaDxsQyqitSRTfvG0H3pSUp6v3igy+yF2jE+yOBuTpuuDw==
+"""

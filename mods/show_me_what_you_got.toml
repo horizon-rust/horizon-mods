@@ -17,7 +17,7 @@ on the current SDK (Horizon f00125f)
 
 Licence: MIT. Source: https://github.com/Sparticle62ops/horizon-show-me-what-you-got
 """
-authors = ["apace100", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "MIT"
@@ -25,6 +25,14 @@ source = "https://github.com/Sparticle62ops/horizon-show-me-what-you-got"
 icon = "icons/show_me_what_you_got.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "show_me_what_you_got.hmod"
+sha256 = "af04e411c683981944daa7ca57f13cd30481918237a20b8f26a3f26efc47970c"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

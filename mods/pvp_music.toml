@@ -59,6 +59,14 @@ tags = ["port", "horizon"]
 
 [[versions]]
 version = "1.2.1"
+published = "2026-12-31"
+game = "26.4.1"
+file = "pvp_music.hmod"
+sha256 = "e7cfbe7c466ee9b241c3b4236d93cc848c42d4dcd75fb9f756b0377aecee5c7d"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
+
+[[versions]]
+version = "1.2.1"
 published = "2026-11-19"
 game = "26.3"
 file = "pvp_music-1.2.1.hmod"

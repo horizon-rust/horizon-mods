@@ -1,0 +1,42 @@
+id = "inrustrialcraft_2"
+kind = "native-mod"
+name = "InrustrialCraft 2"
+summary = "EU generators, cables, ore-doubling machines, nuclear reactors, crops, power tools and powered armor."
+description = """
+# InrustrialCraft 2
+
+Based on [IndustrialCraft 2](https://www.industrial-craft.net) by Alblaka, Player, alexthesax, Elementalist, RichardG, Feanturi, tahu44 and Lurch1985. Contributions by many people.
+
+## Features
+- **EU Power Network**: Generators (coal, geothermal, solar, wind, water, nuclear), tiered cables and transformers (LV/MV/HV/EV), BatBox, MFE, and MFSU storage.
+- **Industrial Processing & Farming**: Macerator, Electric Furnace, Extractor, Compressor, Recycler, Mass Fabricator, Terraformer, and IC2-style cross-breeding crops.
+- **Tools & Powered Armor**: Mining Drill, Chainsaw, Mining Laser, NanoSuit, and QuantumSuit.
+
+## Files & Multiplayer
+- Server + client mod (`side = "both"`); all machines, energy networks, and powered gear run where the host installs the mod.
+- No file I/O, no network access, no subprocesses, and no `unsafe` code.
+"""
+authors = ["Jonathan Stoff (@JonathanLStoff)", "Rekkit Contributors"]
+owners = ["JonathanLStoff"]
+owner_ids = [94483749]
+license = "MIT"
+source = "https://github.com/JonathanLStoff/inrustrialcraft_2"
+icon = "icons/inrustrialcraft_2.png"
+screenshots = ["screenshots/inrustrialcraft_2/01_machines_and_power.jpg"]
+key = "RWSnKDTLhdxmTapChKxH2f9JUbqpW+gJfH+QqrVcnVYq822xUpJB3G9Z"
+categories = ["technology", "equipment", "worldgen"]
+tags = ["energy", "eu", "machines", "reactors", "ores", "horizon"]
+
+[[versions]]
+version = "0.1.6"
+published = "2027-01-01"
+game = "26.4.1"
+file = "inrustrialcraft_2-0.1.6.hmod"
+sha256 = "d18c3e05dc0ddf48136b9c42e563328b7381b289a77f30bc0b41b2c2757f33bf"
+changelog = "Release 0.1.6 for Minecraft 26.4.1."
+signature = """
+untrusted comment: signature from minisign secret key
+RUSnKDTLhdxmTeyjQeHBnYYlOhM31yKfbaPFUo7y1v4pkaom4gTL+XYsE8hxtntL2Y9PIrJ9DYu1f7Bito5+LvmW1PGL7cHwuAE=
+trusted comment: inrustrialcraft_2 0.1.6 inrustrialcraft_2-0.1.6.hmod
+deoQBakYXmUwlyNgJzUZhLnp7gEozBhHU4T38z5S5+oUatppEEJkGsgUoxXvXwdzKiQvMz2Iaz0CTCasoItBDA==
+"""

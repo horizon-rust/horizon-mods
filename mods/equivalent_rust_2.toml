@@ -1,0 +1,35 @@
+id = "equivalent_rust_2"
+kind = "native-mod"
+name = "Equivalent Rust 2"
+summary = "EMC transmutation tablets, energy collectors, antimatter relays, condensers, matter tools/armor, and classic rings for Horizon 26.4.1."
+description = """
+# Equivalent Rust 2
+
+EMC transmutation tablets, energy collectors, antimatter relays, condensers, matter tools/armor, and classic rings for Horizon 26.4.1.
+
+Based on [Equivalent Exchange 2](https://www.minecraftforum.net/topic/1106178) by x3n0ph0b3 and Pahimar. Original by x3n0ph0b3, maintained by Pahimar.
+"""
+authors = ["Jonathan Stoff (@JonathanLStoff)", "Rekkit Contributors"]
+owners = ["JonathanLStoff"]
+owner_ids = [94483749]
+license = "MIT"
+source = "https://github.com/JonathanLStoff/equivalent_rust_2"
+icon = "icons/equivalent_rust_2.png"
+screenshots = ["screenshots/equivalent_rust_2/01_overview_front.png", "screenshots/equivalent_rust_2/02_overview_back.jpg", "screenshots/equivalent_rust_2/03_close_up.png"]
+key = "RWSnKDTLhdxmTapChKxH2f9JUbqpW+gJfH+QqrVcnVYq822xUpJB3G9Z"
+categories = ["magic", "technology", "equipment"]
+tags = ["emc", "alchemy", "transmutation", "condenser", "horizon"]
+
+[[versions]]
+version = "0.1.4"
+published = "2027-01-01"
+game = "26.4.1"
+file = "equivalent_rust_2-0.1.4.hmod"
+sha256 = "ab68aa0fa1c894f3ac222ebff4089d2efbfd3dae1a342a0132ef42d5bee906eb"
+changelog = "Release 0.1.4 for Minecraft 26.4.1."
+signature = """
+untrusted comment: signature from minisign secret key
+RUSnKDTLhdxmTSemfrKanXp7l7X8qf7muLkKEFtrn4P81otFgIvszjvyNlEt+dBeI7y4kOiCPHMSI+vocQb33jS2ahYlVZv+BgE=
+trusted comment: equivalent_rust_2 0.1.4 equivalent_rust_2-0.1.4.hmod
+m43hw/Iq/Us/sxHb7/MbuzTB+ZEgHz2RFSdkd/0tWzgBNsk1Nqd9KNGZ9EZ30YXu1diI8zqRWkvabJzS78XBDg==
+"""

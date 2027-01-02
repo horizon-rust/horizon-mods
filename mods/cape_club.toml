@@ -1,0 +1,37 @@
+id = "cape_club"
+kind = "native-mod"
+name = "Cape Club"
+summary = "Any picture, photo or GIF as your cape, and every player with this mod sees it, on every server."
+description = """
+Any picture, photo or GIF as your cape, and every player with this mod sees it, on every server.
+
+- **Pick a picture** from your computer: a finished cape, any photo, or a GIF that keeps moving. Photos are shown finer than a normal cape allows.
+- **Others see it on every server**: the cape is stored invisibly in the unused corners of your Minecraft skin. Everyone with Cape Club or Better Menu reads it from there.
+- **Met**: the capes of everyone with the mod you met, to wear one yourself, rate or hide it. That stays on your computer.
+- **Goes with Flowing Capes**, which lets every cape hang and flutter like cloth.
+- English and German.
+
+## What it can access
+
+- **Mojang:** it reads skins, and uploads yours with the cape in it (`api.minecraftservices.com`) only when you confirm it twice. Your sign-in goes to Mojang alone.
+- **Files:** it reads the picture you pick, and keeps its settings and the capes of players you met.
+- There is no server of the author behind it, and it changes nothing about gameplay.
+
+All code and pictures are new. Written with the help of an AI (Claude).
+"""
+authors = ["GePanda"]
+owners = ["GePandaYT"]
+owner_ids = [205305883]
+license = "MIT"
+source = "https://github.com/GePandaYT/horizon-mods/tree/gepanda-source/cape_club"
+icon = "icons/cape_club.png"
+categories = ["utility"]
+tags = ["capes", "skins", "gif"]
+
+[[versions]]
+version = "1.5.2"
+published = "2026-12-29"
+game = "26.4.1"
+file = "cape_club-1.5.2.hmod"
+sha256 = "b35e54d0e5ba2ebae8b4237e12e04d781b5d7cfdf8daaf7cd6fa5a5bf3237991"
+changelog = "First release."

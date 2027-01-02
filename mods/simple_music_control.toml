@@ -10,7 +10,7 @@ Full-source .hmod built on the current SDK (Horizon f00125f61f, mixins e59da909,
 
 Licence: MIT. Source: https://github.com/Sparticle62ops/horizon-simple-music-control
 """
-authors = ["pajicadvance", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "MIT"
@@ -18,6 +18,14 @@ source = "https://github.com/Sparticle62ops/horizon-simple-music-control"
 icon = "icons/simple_music_control.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "simple_music_control.hmod"
+sha256 = "788abf5e61d6d8e671242226ccc04ff2c7269b7e4ab115863ec8bcd7a9864f1b"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

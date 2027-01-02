@@ -1,0 +1,25 @@
+id = "brb"
+kind = "native-mod"
+name = "brb"
+summary = "A Horizon port of Better Recipe Book."
+description = """Better Recipe Book -> Horizon native mod, 1:1 core on the mod API. Upstream: https://github.com/mrshmllow/BetterRecipeBook (Modrinth slug 'brb'), commit ea7c787 (2024-07-07), MIT (c) 2021 marshamallow. LICENSE carried verbatim in this mod's repo. src/lib.rs wires the original's config fields as settings (Options > Mods page, same defaults) and runs the mod entry 1:1 with BetterRecipeBook.init(): load config/brb.toml (the upstream autoconfig Toml4jConfigSerializer's file, a correction of the earlier slice-1 modeling that read config/brb.json), read brb.pins, initialize the pinned-recipe and instant-craft managers, queuedScroll = 0, isFilteringNone = true, then sync the settings into the live config cells. src/runtime.rs is the 1:1 core: config/{Config,NewRecipes,InstantCraft,AlternativeRecipes,Scrolling}.java, InstantCraftingManager.java (pending-craft bookkeeping, container-id guard, QUICK_MOVE click trigger), PinnedRecipeManager.java (brb.pins JSON array). Remaining: the recipe-book GUI half (generic components and group buttons, brewing-stand and smithing books, toast suppression, scrollable pages, keep-centered) and the pin keybind need screen/menu/keybind surfaces the pinned mod API has not got; the brewing and smithing books also cannot be declared on the vanilla menus while menu book declarations are limited to the registering mod's own menus.
+
+Port by sparticle. Upstream: https://github.com/mrshmllow/BetterRecipeBook (MIT).
+
+Source-only .hmod built by hosted GitHub Actions CI on Horizon 26.4.1 (SDK 66610a21)."""
+authors = ["sparticle"]
+owners = ["Sparticle62ops"]
+owner_ids = [209812745]
+license = "MIT"
+source = "https://github.com/Sparticle62ops/horizon-brb"
+icon = "icons/brb.png"
+categories = ["utility"]
+tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-30"
+game = "26.4.1"
+file = "brb.hmod"
+sha256 = "db147711c5c4e23bddb81cd10f135889041cce4073d5105c52814b68d6a0f2d0"
+changelog = "Rebuilt for Horizon 26.4.1 (SDK 66610a21)."

@@ -47,6 +47,14 @@ categories = ["decoration", "utility", "adventure"]
 tags = ["animations", "third-person", "player", "client-side", "immersion"]
 
 [[versions]]
+version = "0.3.8"
+published = "2027-01-02"
+game = "26.4.1"
+file = "bodymotion.hmod"
+sha256 = "4691a4788a55546990286b01fa0dfaefb8eb3d3e47bc7227b9c3cfc7bdd11711"
+changelog = "Rebuilt for Nightly 2027-01-01 (0632bb9, Minecraft 26.4.1). Compatibility changes so newer matching Nightlies can rebuild automatically: removed accessor bridges and the separate map-warming mixin, and switched hooks to return-value, expression-value and wrapped-operation forms. Animations unchanged."
+
+[[versions]]
 version = "0.3.7"
 published = "2026-12-28"
 game = "26.4.1"

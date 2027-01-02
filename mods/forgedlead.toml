@@ -30,9 +30,9 @@ categories = ["game-mechanics"]
 tags = ["port"]
 
 [[versions]]
-version = "1.0.3+horizon.1"
+version = "1.0.3-horizon.1"
 published = "2027-01-01"
 game = "26.4.1"
 file = "forgedlead.hmod"
-sha256 = "71ae2e3a34a9063601bf7a70d169e850db30352d7e1938aeb9744fb6901d50c9"
+sha256 = "3682f393745bf196b79ee33d84d8016b55e31bfab903637077100b63e873eb6e"
 changelog = "First Horizon release. Distance-based pulling for leashed mobs and boats."

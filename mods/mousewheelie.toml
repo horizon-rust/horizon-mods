@@ -20,6 +20,14 @@ categories = ["utility", "management"]
 tags = ["homestead", "port"]
 
 [[versions]]
+version = "0.5.2"
+published = "2027-01-02"
+game = "26.4.1"
+file = "mousewheelie.hmod"
+sha256 = "a5630cd2a7412cd72cc594d1923b701aa44d412d306d7502db28119740289829"
+changelog = "For Nightly 2027-01-01 (0632bb9), Minecraft 26.4.1. No gameplay changes. 0.5.1 stays the version for Nightly 2026-12-28 (a397cae)."
+
+[[versions]]
 version = "0.5.1"
 published = "2026-12-28"
 game = "26.4.1"

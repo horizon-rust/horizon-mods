@@ -1,0 +1,44 @@
+id = "rustpower_2"
+kind = "native-mod"
+name = "RustPower 2"
+summary = "Modular automation, red alloy & bundled wiring, integrated logic gates, pneumatic tubes, frames, blutricity, microblocks, and 6502 computing."
+description = """
+# RustPower 2
+
+Based on [RedPower 2](http://www.eloraam.com/) by Eloraam.
+
+## Features
+- **Core & Microblocks**: 1/8th fractional slabs, panels, covers, hollow covers, strips, corners, and Alloy Furnace metallurgy.
+- **Logic & Wiring**: Red Alloy Wire (255-step loss-free up to 256 blocks), 16-color Insulated Wire, 16-channel Bundled Cable, and 20 integrated Logic Gates.
+- **Pneumatic Tubes & Machines**: Shortest-path destination routing, Restrictor Tubes, Transposer, Filter, Sorting Machine, Block Breaker, and Deployer.
+- **Frames & Blutricity**: Contiguous rigid Frame Motor translation and 100V DC Blutricity power grid.
+- **Control (6502)**: Emulated 6502 microprocessor with 64 KB RAM, 80x25 Monitor, Disk Drive, and 16-bit Bundled Cable I/O Expander.
+
+## Files & Multiplayer
+- Server + client mod (`side = "both"`); all machines, wiring, and automation run where the host installs the mod.
+- No runtime file I/O (only unit tests touch temp files), no network access, no subprocesses, and no `unsafe` code.
+"""
+authors = ["Jonathan Stoff (@JonathanLStoff)", "Rekkit Contributors"]
+owners = ["JonathanLStoff"]
+owner_ids = [94483749]
+license = "MIT"
+source = "https://github.com/JonathanLStoff/rustpower_2"
+icon = "icons/rustpower_2.png"
+screenshots = ["screenshots/rustpower_2/01_overview.jpg", "screenshots/rustpower_2/02_machines_and_ores.jpg", "screenshots/rustpower_2/03_frames_and_covers.jpg"]
+key = "RWSnKDTLhdxmTapChKxH2f9JUbqpW+gJfH+QqrVcnVYq822xUpJB3G9Z"
+categories = ["technology", "decoration", "utility"]
+tags = ["logic", "tubes", "frames", "microblocks", "6502", "horizon"]
+
+[[versions]]
+version = "0.1.18"
+published = "2027-01-01"
+game = "26.4.1"
+file = "rustpower_2-0.1.18.hmod"
+sha256 = "accaa6c0fb505d0f72a8253b5e9d887d4e4b4e83478f6c57401b41963e8b7380"
+changelog = "Release 0.1.18 for Minecraft 26.4.1."
+signature = """
+untrusted comment: signature from minisign secret key
+RUSnKDTLhdxmTfsqkSkT5+9FsTBR057Q6jsalrwHxPrZZCkxENsN2WMuD2VEYJKarbC2VKDy0a7/w2noigOq2B19uRShewOiwwo=
+trusted comment: rustpower_2 0.1.18 rustpower_2-0.1.18.hmod
+ewAy9JwIluf+OjHRsYFaFh1L1iAe2ROt0wxYrhDZPmKQ+RFM35Q92a7y6zwoBMTeCCVMBgKzcqGFxPRbL69hCA==
+"""

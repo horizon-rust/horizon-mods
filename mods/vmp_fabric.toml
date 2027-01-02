@@ -44,7 +44,7 @@ Pinned to Horizon f00125f61f794aaa3d4e950d301f353b35b6ee3d and horizon-mixins e5
 
 Licence: MIT. Source: https://github.com/Sparticle62ops/horizon-vmp-fabric
 """
-authors = ["ishland", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "MIT"
@@ -52,6 +52,14 @@ source = "https://github.com/Sparticle62ops/horizon-vmp-fabric"
 icon = "icons/vmp_fabric.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "0.1.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "vmpfabric.hmod"
+sha256 = "3e2cef49d80ef4eae01738c51e0fda9fb2925883bff56bf21169efd7e7e15d4b"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

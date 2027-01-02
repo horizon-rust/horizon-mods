@@ -36,7 +36,7 @@ Pinned to Horizon f00125f61f794aaa3d4e950d301f353b35b6ee3d and horizon-mixins e5
 
 Licence: MIT, carrying upstream's notice (BerdinskiyBear 2021 plus uku3lig). Source: https://github.com/Sparticle62ops/horizon-ukus-armor-hud
 """
-authors = ["uku3lig", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "MIT"
@@ -44,6 +44,14 @@ source = "https://github.com/Sparticle62ops/horizon-ukus-armor-hud"
 icon = "icons/ukus_armor_hud.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "ukus_armor_hud.hmod"
+sha256 = "7183b14aadcf3e6c0246cffae32c40ca59ead6ca3bb5fffd9609ba7e11be2ea5"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

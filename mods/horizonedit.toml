@@ -1,0 +1,35 @@
+id = "horizonedit"
+kind = "native-mod"
+name = "HorizonEdit"
+summary = "Minimal WorldEdit-style singleplayer building: blaze-rod selection and //copy, //paste, //set, //replace, //undo and //redo."
+description = """
+HorizonEdit is a minimal, singleplayer-focused WorldEdit-style building mod for Horizon (Minecraft Java Edition 26.3 in Rust).
+
+- **Selection:** hold a blaze rod in your main hand; left-click sets the first corner (`pos1`) and right-click sets the second (`pos2`). Clicking with the rod does not break, place or use blocks, and every other item works normally.
+- **Commands:** `//copy`, `//paste`, `//set <block>`, `//replace <from> <to>`, `//undo` and `//redo`, typed in chat as double-slash commands.
+- **Block arguments:** block names tab-complete as you type, including partial names and block-state properties such as `oak_stairs[facing=east]`. `//set` and `//replace` accept full block states; `//replace` matches every state of a block when no properties are given, or filters on the listed properties when a `[...]` filter is present.
+- **Copy and paste:** `//copy` keeps block states and air; `//paste` places the clipboard's lowest corner at the block you are standing in.
+- **Undo and redo:** up to 20 steps per player; only changed cells are stored; redo is cleared by a new edit.
+
+**Limits:** selection, clipboard and history are per player and in memory, cleared when the game closes. Edits are capped at 1,000,000 blocks.
+
+**Multiplayer.** Designed for singleplayer: the mod is server-side (`side = "server"`), so it runs in the integrated server in singleplayer and on a LAN world you host (affecting every player in that world) and does nothing when joining a remote server. Building utilities may be disallowed on some servers; check server rules before using it on a LAN world.
+
+Requires Horizon Nightly 2026-12-13 (`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`) and Horizon Mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`. Source: https://github.com/Donald269/horizonedit
+"""
+authors = ["Donald269"]
+owners = ["Donald269"]
+owner_ids = [200790860]
+license = "MIT"
+source = "https://github.com/Donald269/horizonedit"
+icon = "icons/horizonedit.png"
+categories = ["game-mechanics", "utility"]
+tags = ["world-edit", "block-selection", "fill", "copy", "paste", "undo"]
+
+[[versions]]
+version = "0.1.0"
+published = "2026-12-21"
+game = "26.3"
+file = "horizonedit-0.1.0.hmod"
+sha256 = "5f46a4c618a3502a68fc601fe91918c716b80708f1cafc18f3581f3f6b5d923e"
+changelog = "First release: blaze-rod selection, //copy, //paste, //set, //replace, //undo and //redo with block-name and block-state tab completion. Pinned to Horizon 7ec3f5b and Horizon Mixins e59da90."

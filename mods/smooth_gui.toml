@@ -12,7 +12,7 @@ Licence: MIT (the logic core carries Ezzenix's MIT). Source: https://github.com/
 
 Built on the current SDK (Horizon f00125f, mixins e59da909, mod API 0.2).
 """
-authors = ["Ezzenix", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "MIT"
@@ -20,6 +20,14 @@ source = "https://github.com/Sparticle62ops/horizon-smooth-gui"
 icon = "icons/smooth_gui.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "smooth_gui.hmod"
+sha256 = "f240763d1047bf32a81ef621f16fd98022866605543caa1927798342d4936504"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

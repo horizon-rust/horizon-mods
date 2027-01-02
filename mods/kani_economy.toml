@@ -33,6 +33,20 @@ screenshots = ["screenshots/kani_economy/1.png"]
 key = "RWRf4bJOlj7gjqfkviHyTEcUekKGDWTWO/H13A9AbPg2FZw0yeAqt9a3"
 
 [[versions]]
+version = "1.0.1"
+published = "2027-01-02"
+game = "26.4.1"
+file = "kani_economy-1.0.1-horizon_0ee5716f.hmod"
+sha256 = "a320b907bbf891cd35070e1610013fc1965a71025a2ebde72065ae2928db9415"
+signature = """
+untrusted comment: signature from minisign secret key
+RURf4bJOlj7gjnjrkuUPvGbVTPZtr/mlgkP4q386rj0KrDytSpKYgkQN6OeA5rpjioVHxTjX2CsPuLrelrFpWRfiNelH/Xn2/QU=
+trusted comment: timestamp:1798844167	file:kani_economy-1.0.1-horizon_0ee5716f.hmod	hashed
+F+ApGqZqG6Blz7SndxJ9FBskmfiOyvxXOBJnD0VN7CD8QMaZQSNSdxWxhDH3ATkrDJlv1Je4/UPAxZepV/zQAA==
+"""
+changelog = "Fixes the vault controller not refilling its slots when gold ingots lay in it; the ATM no longer shows its stock and explains a pipe with two ends; leftover loose gold ingots pay a tenth of the bar price; the shop block is bought, not crafted."
+
+[[versions]]
 version = "1.0.0"
 published = "2026-12-31"
 game = "26.4.1"

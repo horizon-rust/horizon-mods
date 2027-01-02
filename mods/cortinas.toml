@@ -1,21 +1,24 @@
 id = "cortinas"
 kind = "mod"
 name = "Cortinas"
-summary = "Curtains for windows and doors in 16 colors. They take banner designs, sway in the wind, work with redstone, and hide you from monsters when closed."
+summary = "Regular and sheer curtains for windows and doors in 16 colors. They take banner designs, sway in the wind, work with redstone, and can hide you from monsters."
 description = """
-Curtains for windows and doors in all 16 colors, decorated with your own banners.
+Regular and sheer curtains for windows and doors in all 16 colors, decorated with your own banners.
 
 ![A red curtain opens, sunlight fills the room, and the curtain closes again](https://raw.githubusercontent.com/joelr-2002/mc-curtain-mod-rust/main/docs/abrir.gif)
 
 ## Features
 
 - **They open and close.** Right-click any piece and the whole curtain slides open or closed, with sound. It also opens when it gets redstone power and closes when it loses it.
-- **They block the light.** A closed curtain lets no light through, with or without shaders.
-- **They hide you from monsters.** Monsters can't see you through a closed curtain. If someone else is in plain sight, most of them go for that person instead. One that is already chasing you gives up after three seconds, unless it gets through and sees you again. Wardens are blind, so curtains don't fool them.
+- **They block the light.** A closed regular curtain lets no light through, with or without shaders.
+- **Sheer ones let the light in.** Even when one is closed, as much light comes in as without it, and you can see what's on the other side. With shaders, the sun shines through between the threads.
+- **They hide you from monsters.** Monsters can't see you through a closed curtain, unless it's a sheer one. If someone else is in plain sight, most of them go for that person instead. One that is already chasing you gives up after three seconds, unless it gets through and sees you again. Wardens are blind, so curtains don't fool them.
 - **They take your banners' designs.** Right-click a curtain with a banner and the design spreads over the whole curtain, with all its patterns and colors. You keep the banner.
 - **They make way for whatever passes.** Walk through a closed curtain and the cloth parts around you, then falls back into place. It does the same for animals, monsters, and even arrows.
 - **They move with the wind.** Curtains sway outdoors and near openings to the outside. Rain and thunder make them sway harder.
-- **Any size.** Pieces of the same color that touch become a single curtain, up to 512 pieces.
+- **Any size.** Pieces of the same color that touch become a single curtain, up to 512 pieces. Sheer curtains work the same way, but don't join regular ones.
+
+![A room with a closed white sheer curtain across a wide window: the garden shows through it, and filtered sunlight falls on the floor](https://raw.githubusercontent.com/joelr-2002/mc-curtain-mod-rust/main/docs/visillos.jpg)
 
 ![Curtains decorated with banner designs: a creeper, a flower, a globe, a rhombus, and a skull](https://raw.githubusercontent.com/joelr-2002/mc-curtain-mod-rust/main/docs/disenos.jpg)
 
@@ -27,14 +30,17 @@ Curtains for windows and doors in all 16 colors, decorated with your own banners
 - **In the middle of a doorway:** click inside the opening, on a side, the top or the floor.
 - **Longer:** click the front of a curtain with another one of the same color, up to 32 blocks down.
 - **Wider:** place another one of the same color beside it.
+- **A curtain in front of a sheer one:** sneak and right-click the sheer one with the curtain in your hand.
 - **Decorate it:** right-click it with a banner that has a design. A plain banner removes the design.
 - **Take it down:** break the top piece. Everything hanging from it drops, and you get every piece back.
 
 ## Crafting
 
 - 3 sticks in a row, with 3 wool of one color in the row below: 6 curtains of that color.
+- 3 sticks in a row, with 3 string in the row below: 6 white sheer curtains.
 - 8 curtains of any color around 1 dye: 8 curtains of the dye's color.
-- 1 curtain and 1 banner: the curtain with the banner's design. This uses up the banner.
+- 8 sheer curtains of any color around 1 dye: 8 sheer curtains of the dye's color.
+- 1 curtain, regular or sheer, and 1 banner: the curtain with the banner's design. This uses up the banner.
 
 They also have their own tab in the creative inventory. Names and subtitles are in English, Spanish, Portuguese, French, and German.
 
@@ -58,11 +64,25 @@ categories = ["decoration"]
 tags = ["curtains", "furniture", "blocks", "building", "windows", "doors", "redstone", "animation", "wind", "banners"]
 screenshots = [
   "screenshots/cortinas/5.jpg",
+  "screenshots/cortinas/6.jpg",
   "screenshots/cortinas/1.jpg",
   "screenshots/cortinas/2.jpg",
   "screenshots/cortinas/3.jpg",
   "screenshots/cortinas/4.png",
 ]
+
+[[versions]]
+version = "1.1.0"
+published = "2027-01-02"
+game = "26.4.1"
+file = "cortinas-1.1.0.hmod"
+sha256 = "4d64d77202518240a9c049a1a42b425afd6eb5181993f9f2755d8a6acf100d8d"
+changelog = """
+- New: sheer curtains in all 16 colors. Even closed, they let in the light and the view. With shaders, the sun shines through between the threads.
+- They open, take banner designs, and move like regular curtains, but they don't hide you from monsters.
+- Craft them with sticks and string, and dye them any color.
+- To hang a curtain in front of a sheer one, sneak and right-click it with the curtain in your hand.
+"""
 
 [[versions]]
 version = "1.0.1"

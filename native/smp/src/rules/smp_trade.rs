@@ -11,6 +11,9 @@ use super::smp_style;
 
 /// How long a request waits for an answer.
 pub const REQUEST_MS: i64 = 60_000;
+/// How long after one side's offer changed the other's click on confirm does
+/// nothing: it may have been aimed at the offer before it changed.
+pub const SETTLE_MS: i64 = 1_000;
 /// Stacks one side may offer (the menu's 4 by 4 squares).
 pub const OFFER_SLOTS: usize = 16;
 /// The menu's rows: a 6-row chest.
@@ -46,6 +49,8 @@ pub struct Side<S> {
     pub offer: Vec<(usize, S)>,
     pub money: i64,
     pub confirmed: bool,
+    /// When the offer last changed.
+    changed: Option<i64>,
     /// The menu's window, once open.
     pub window: Option<i32>,
 }
@@ -58,6 +63,7 @@ impl<S> Side<S> {
             offer: Vec::new(),
             money: 0,
             confirmed: false,
+            changed: None,
             window: None,
         }
     }
@@ -73,7 +79,9 @@ impl<S> Trade<S> {
     pub fn side_of(&self, uuid: u128) -> Option<usize> {
         self.sides.iter().position(|s| s.uuid == uuid)
     }
-    fn unconfirm(&mut self) {
+    /// `side`'s offer changed: both must confirm again.
+    fn changed(&mut self, side: usize, now: i64) {
+        self.sides[side].changed = Some(now);
         for s in &mut self.sides {
             s.confirmed = false;
         }
@@ -252,7 +260,7 @@ impl<S: Clone + PartialEq> Trades<S> {
                 let t = &mut self.open[i];
                 let side = t.side_of(me.uuid).expect("found");
                 t.sides[side].money = amount;
-                t.unconfirm();
+                t.changed(side, now);
                 let other = t.sides[1 - side].uuid;
                 Some((
                     vec![
@@ -369,6 +377,7 @@ impl<S: Clone + PartialEq> Trades<S> {
         uuid: u128,
         menu: Option<usize>,
         inventory: Option<(usize, S)>,
+        now: i64,
     ) -> (Vec<Out>, Vec<Act>) {
         let Some(i) = self.index_of(uuid) else {
             return (Vec::new(), Vec::new());
@@ -392,13 +401,21 @@ impl<S: Clone + PartialEq> Trades<S> {
                 );
             }
             side.offer.push((slot, stack));
-            t.unconfirm();
+            t.changed(me, now);
             return (Vec::new(), shown);
         }
         match menu {
             Some(CANCEL) => {
                 let why = format!("{} cancelled", t.sides[me].name);
                 self.end(uuid, &why)
+            }
+            Some(CONFIRM)
+                if t.sides[1 - me]
+                    .changed
+                    .is_some_and(|at| (0..SETTLE_MS).contains(&(now - at))) =>
+            {
+                let line = "Their offer just changed. Check it and confirm again.";
+                (vec![Out::Tell(uuid, line.into())], Vec::new())
             }
             Some(CONFIRM) => {
                 t.sides[me].confirmed = !t.sides[me].confirmed;
@@ -411,7 +428,7 @@ impl<S: Clone + PartialEq> Trades<S> {
             Some(slot) => match own_square(slot).filter(|&q| q < t.sides[me].offer.len()) {
                 Some(q) => {
                     t.sides[me].offer.remove(q);
-                    t.unconfirm();
+                    t.changed(me, now);
                     (Vec::new(), shown)
                 }
                 None => (Vec::new(), Vec::new()),
@@ -423,7 +440,7 @@ impl<S: Clone + PartialEq> Trades<S> {
     /// Checks `uuid`'s offer against their inventory now (`stacks`, by
     /// slot): a stack that changed (used, dropped, grown by a pickup) leaves
     /// the offer and both confirmations are cleared. Whether anything left.
-    pub fn refresh(&mut self, uuid: u128, stacks: &[Option<S>]) -> bool {
+    pub fn refresh(&mut self, uuid: u128, stacks: &[Option<S>], now: i64) -> bool {
         let Some(i) = self.index_of(uuid) else {
             return false;
         };
@@ -435,7 +452,7 @@ impl<S: Clone + PartialEq> Trades<S> {
             .retain(|(slot, s)| stacks.get(*slot).and_then(|x| x.as_ref()) == Some(s));
         let changed = t.sides[me].offer.len() < before;
         if changed {
-            t.unconfirm();
+            t.changed(me, now);
         }
         changed
     }
@@ -555,44 +572,59 @@ mod tests {
     #[test]
     fn any_change_clears_both_confirmations() {
         let (e, mut t) = open();
-        t.click(A, None, Some((3, ("minecraft:diamond", 5))));
-        t.click(A, Some(CONFIRM), None);
-        t.click(B, Some(CONFIRM), None);
+        t.click(A, None, Some((3, ("minecraft:diamond", 5))), 0);
+        t.click(A, Some(CONFIRM), None, SETTLE_MS);
+        t.click(B, Some(CONFIRM), None, SETTLE_MS);
         // Both confirmed: settled; a click after the settle's failure, or a
         // change, needs both again.
         assert_eq!(t.open[0].sides.iter().filter(|s| s.confirmed).count(), 2);
-        t.click(B, None, Some((0, ("minecraft:emerald", 1))));
+        t.click(B, None, Some((0, ("minecraft:emerald", 1))), 0);
         assert!(t.open[0].sides.iter().all(|s| !s.confirmed));
-        t.click(A, Some(CONFIRM), None);
+        t.click(A, Some(CONFIRM), None, SETTLE_MS);
         t.command(&e, &player(B), true, &online, 0, "trade money 0")
             .unwrap();
         assert!(t.open[0].sides.iter().all(|s| !s.confirmed));
         // Taking a stack back out of the offer.
-        t.click(A, Some(CONFIRM), None);
-        t.click(A, Some(offer_slot(0, true)), None);
+        t.click(A, Some(CONFIRM), None, SETTLE_MS);
+        t.click(A, Some(offer_slot(0, true)), None, 0);
         assert!(t.open[0].sides[0].offer.is_empty());
         assert!(!t.open[0].sides[0].confirmed);
     }
 
     #[test]
+    fn a_confirm_right_after_the_other_offer_changed_does_not_count() {
+        let (_, mut t) = open();
+        t.click(A, None, Some((3, ("minecraft:diamond", 5))), 0);
+        t.click(A, Some(offer_slot(0, true)), None, 5_000);
+        t.click(A, Some(CONFIRM), None, 5_000);
+        let (out, acts) = t.click(B, Some(CONFIRM), None, 4_999 + SETTLE_MS);
+        assert!(matches!(out[..], [Out::Tell(B, _)]) && acts.is_empty());
+        let (_, acts) = t.click(B, Some(CONFIRM), None, 5_000 + SETTLE_MS);
+        assert_eq!(acts, [Act::Settle(B)]);
+    }
+
+    #[test]
     fn the_second_confirmation_settles() {
         let (_, mut t) = open();
-        t.click(A, None, Some((3, ("minecraft:diamond", 5))));
+        t.click(A, None, Some((3, ("minecraft:diamond", 5))), 0);
         assert_eq!(
-            t.click(A, Some(CONFIRM), None).1,
+            t.click(A, Some(CONFIRM), None, SETTLE_MS).1,
             [Act::Show(A), Act::Show(B)]
         );
-        assert_eq!(t.click(B, Some(CONFIRM), None).1, [Act::Settle(B)]);
+        assert_eq!(
+            t.click(B, Some(CONFIRM), None, SETTLE_MS).1,
+            [Act::Settle(B)]
+        );
     }
 
     #[test]
     fn an_offer_is_one_slot_once_and_sixteen_at_most() {
         let (_, mut t) = open();
-        t.click(A, None, Some((3, ("minecraft:diamond", 5))));
-        t.click(A, None, Some((3, ("minecraft:diamond", 5))));
+        t.click(A, None, Some((3, ("minecraft:diamond", 5))), 0);
+        t.click(A, None, Some((3, ("minecraft:diamond", 5))), 0);
         assert_eq!(t.open[0].sides[0].offer.len(), 1);
         for slot in 10..30 {
-            t.click(A, None, Some((slot, ("minecraft:dirt", 1))));
+            t.click(A, None, Some((slot, ("minecraft:dirt", 1))), 0);
         }
         assert_eq!(t.open[0].sides[0].offer.len(), OFFER_SLOTS);
         assert_eq!(
@@ -604,17 +636,17 @@ mod tests {
     #[test]
     fn a_stack_that_changed_leaves_the_offer() {
         let (_, mut t) = open();
-        t.click(A, None, Some((3, ("minecraft:diamond", 5))));
-        t.click(A, None, Some((4, ("minecraft:dirt", 1))));
-        t.click(A, Some(CONFIRM), None);
+        t.click(A, None, Some((3, ("minecraft:diamond", 5))), 0);
+        t.click(A, None, Some((4, ("minecraft:dirt", 1))), 0);
+        t.click(A, Some(CONFIRM), None, SETTLE_MS);
         let mut inv: Vec<Option<S>> = vec![None; 36];
         inv[3] = Some(("minecraft:diamond", 5));
         inv[4] = Some(("minecraft:dirt", 1));
-        assert!(!t.refresh(A, &inv));
+        assert!(!t.refresh(A, &inv, 0));
         assert!(t.open[0].sides[0].confirmed);
         // A pickup grew the diamonds.
         inv[3] = Some(("minecraft:diamond", 6));
-        assert!(t.refresh(A, &inv));
+        assert!(t.refresh(A, &inv, 0));
         assert_eq!(t.open[0].sides[0].offer, [(4, ("minecraft:dirt", 1))]);
         assert!(!t.open[0].sides[0].confirmed);
     }
@@ -624,11 +656,11 @@ mod tests {
         // Back to Game, /trade cancel; closing and leaving go through
         // `end` from the glue.
         let (e, mut t) = open();
-        t.click(A, None, Some((3, ("minecraft:diamond", 5))));
-        t.click(A, Some(CONFIRM), None);
+        t.click(A, None, Some((3, ("minecraft:diamond", 5))), 0);
+        t.click(A, Some(CONFIRM), None, SETTLE_MS);
         assert_eq!(t.layout(B)[45], Cell::Cancel);
-        assert!(t.click(B, Some(48), None).1.is_empty());
-        let (out, acts) = t.click(B, Some(45), None);
+        assert!(t.click(B, Some(48), None, 0).1.is_empty());
+        let (out, acts) = t.click(B, Some(45), None, 0);
         assert_eq!(acts, [Act::Close(A), Act::Close(B)]);
         assert!(matches!(&out[0], Out::Tell(A, s) if s.contains("Nothing was exchanged")));
         assert!(t.open.is_empty());

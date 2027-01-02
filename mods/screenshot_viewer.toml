@@ -10,7 +10,7 @@ Source-only .hmod built on the current SDK (Horizon f00125f)
 
 Licence: MIT. Source: https://github.com/Sparticle62ops/horizon-screenshot-viewer
 """
-authors = ["LGatodu47", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "MIT"
@@ -18,6 +18,14 @@ source = "https://github.com/Sparticle62ops/horizon-screenshot-viewer"
 icon = "icons/screenshot_viewer.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "screenshot_viewer.hmod"
+sha256 = "1d7534d3f87aa0b15f23449d0033abaf2dff849c05a5d77e74548992b342c48d"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

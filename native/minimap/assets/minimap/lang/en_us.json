@@ -1,0 +1,19 @@
+{
+  "minimap.setting.corner": "Corner",
+  "minimap.setting.corner.top_left": "Top left",
+  "minimap.setting.corner.top_right": "Top right",
+  "minimap.setting.corner.bottom_left": "Bottom left",
+  "minimap.setting.corner.bottom_right": "Bottom right",
+  "minimap.setting.shape": "Shape",
+  "minimap.setting.shape.square": "Square",
+  "minimap.setting.shape.round": "Round",
+  "minimap.setting.outline": "Minimap outline",
+  "minimap.setting.outline.black": "Black",
+  "minimap.setting.outline.stone": "Stone",
+  "minimap.setting.outline.bamboo": "Bamboo",
+  "minimap.setting.size": "Size",
+  "minimap.setting.zoom": "Zoom (blocks per pixel)",
+  "minimap.setting.zoom.tooltip": "How many blocks each pixel of the map covers.",
+  "minimap.setting.rotate": "Turn with the player",
+  "minimap.setting.show_coordinates": "Show coordinates"
+}

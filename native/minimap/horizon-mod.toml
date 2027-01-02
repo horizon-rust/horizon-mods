@@ -1,0 +1,14 @@
+id = "minimap"
+name = "Minimap"
+version = "3.0.0"
+description = "A map of the terrain around you in a corner, in map colours, square or round, north up or turning with you."
+authors = ["Horizon"]
+license = "MIT"
+homepage = "https://github.com/horizon-rust/horizon-mods/tree/main/native/minimap"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[wasm]
+sha512 = "2041a689daa56ce85a247fc7c4957763b9597212f6ab500431f1deb020976b1d6d9ed77d9913bcc1dc24075bc5037e9035881e013cf04086ea864627aed71ce5"
+toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"

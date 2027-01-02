@@ -20,6 +20,14 @@ categories = ["game-mechanics"]
 tags = ["homestead", "port"]
 
 [[versions]]
+version = "0.4.3"
+published = "2027-01-02"
+game = "26.4.1"
+file = "bebpm.hmod"
+sha256 = "dafc76d23dc318b25ef2612b24218ce13bf70a0add2f40e566d4f57c1a9ad021"
+changelog = "For Nightly 2027-01-01 (0632bb9), Minecraft 26.4.1. No gameplay changes. 0.4.2 stays the version for Nightly 2026-12-28 (a397cae)."
+
+[[versions]]
 version = "0.4.2"
 published = "2026-12-28"
 game = "26.4.1"

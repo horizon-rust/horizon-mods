@@ -30,7 +30,7 @@ A photo mode with no items. Press **F6** in a world, fly the camera where you wa
 
 ## Multiplayer
 
-**Some features may be disallowed by servers or trigger anticheats: check the server's rules first.** The camera leaves your body, and the picture can show another time of day, weather or fog. Vantage does nothing until you open it. On a server the camera is kept within 16 blocks of you and can't pass through blocks, and the world keeps running.
+**Some features may be disallowed by servers or trigger anticheats: check the server's rules first.** The camera leaves your body, and the picture can show another time of day, weather or fog. Vantage does nothing until you open it. On a server the world keeps running. While you fly the camera there, it is kept within 16 blocks of you and can't pass through blocks. A camera left behind with **B**, or a kept spot you go back to, is not limited this way.
 """
 authors = ["foxena"]
 owners = ["foxena"]

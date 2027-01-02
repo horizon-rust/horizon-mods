@@ -18,6 +18,14 @@ categories = ["decoration"]
 tags = ["homestead", "port"]
 
 [[versions]]
+version = "0.4.4"
+published = "2027-01-02"
+game = "26.4.1"
+file = "invisibleframes.hmod"
+sha256 = "90c20661f6ad9cc2c949a0af5d7abe8ec99f168a0147819ec9020689338ca669"
+changelog = "For Nightly 2027-01-01 (0632bb9), Minecraft 26.4.1. Toggling a frame now counts as interacting with it for advancements, as in the Java mod. 0.4.3 stays the version for Nightly 2026-12-28 (a397cae)."
+
+[[versions]]
 version = "0.4.3"
 published = "2026-12-28"
 game = "26.4.1"

@@ -12,7 +12,7 @@ Licence: GPL-3.0-only, the upstream license, carried with credit. Source: https:
 
 Built on the current SDK (Horizon f00125f, mixins e59da909, mod API 0.2).
 """
-authors = ["SmajloSlovakian", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "GPL-3.0-only"
@@ -20,6 +20,14 @@ source = "https://github.com/Sparticle62ops/horizon-smooth-scroll"
 icon = "icons/smooth_scroll.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "smooth_scroll.hmod"
+sha256 = "e7a37dc2748e9151bdbe1dd64723ef4d8c2fb1869e7ee8701a2ae8bd9c8c4f5b"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

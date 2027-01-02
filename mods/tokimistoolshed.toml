@@ -20,6 +20,14 @@ categories = ["equipment"]
 tags = ["homestead", "port"]
 
 [[versions]]
+version = "0.5.3"
+published = "2027-01-02"
+game = "26.4.1"
+file = "tokimistoolshed.hmod"
+sha256 = "446149646257c6b6c5ddc8b6410bfbe9dffd39b80bd201bda21ed4276d67fa1d"
+changelog = "For Nightly 2027-01-01 (0632bb9), Minecraft 26.4.1. No gameplay changes. 0.5.2 stays the version for Nightly 2026-12-28 (a397cae)."
+
+[[versions]]
 version = "0.5.2"
 published = "2026-12-28"
 game = "26.4.1"

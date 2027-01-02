@@ -100,6 +100,8 @@ pub enum Act {
     Close(u128),
     /// Both confirmed: swap the trade `uuid` is in.
     Settle(u128),
+    /// Close the menu for a sign to type the money in; the trade stays open.
+    AskMoney(u128),
 }
 
 /// What a menu cell shows; the glue makes the item.
@@ -157,6 +159,43 @@ impl<S: Clone + PartialEq> Trades<S> {
             acts.push(Act::Close(s.uuid));
         }
         (out, acts)
+    }
+
+    /// Sets the money `uuid` offers, from what they typed.
+    pub fn money(
+        &mut self,
+        economy: &Economy,
+        uuid: u128,
+        typed: Option<&str>,
+    ) -> (Vec<Out>, Vec<Act>) {
+        let err = |s: String| (vec![Out::Error(s)], Vec::new());
+        let Some(i) = self.index_of(uuid) else {
+            return err("You are not in a trade.".into());
+        };
+        let Some(amount) = typed
+            .and_then(parse_amount)
+            .or(typed.filter(|r| *r == "0").map(|_| 0))
+        else {
+            return err("Usage: /trade money <amount> (0 to offer none)".into());
+        };
+        if amount > MAX_AMOUNT || amount > economy.balance(uuid) {
+            return err(format!(
+                "You only have {}.",
+                economy.money(economy.balance(uuid))
+            ));
+        }
+        let t = &mut self.open[i];
+        let side = t.side_of(uuid).expect("found");
+        t.sides[side].money = amount;
+        t.unconfirm();
+        let (name, other) = (t.sides[side].name.clone(), t.sides[1 - side].uuid);
+        (
+            vec![
+                smp_style::ok(format!("You offer {}.", economy.money(amount))),
+                Out::Tell(other, format!("{name} offers {}.", economy.money(amount))),
+            ],
+            vec![Act::Show(uuid), Act::Show(other)],
+        )
     }
 
     /// `/trade <player>`, `/trade accept|deny [player]`, `/trade cancel`,
@@ -233,38 +272,7 @@ impl<S: Clone + PartialEq> Trades<S> {
                     err("You have no trade to cancel.")
                 }
             }
-            Some("money") => {
-                let Some(i) = self.index_of(me.uuid) else {
-                    return err("You are not in a trade.");
-                };
-                let Some(amount) = rest
-                    .and_then(parse_amount)
-                    .or(rest.filter(|r| *r == "0").map(|_| 0))
-                else {
-                    return err("Usage: /trade money <amount> (0 to offer none)");
-                };
-                if amount > MAX_AMOUNT || amount > economy.balance(me.uuid) {
-                    return err(&format!(
-                        "You only have {}.",
-                        economy.money(economy.balance(me.uuid))
-                    ));
-                }
-                let t = &mut self.open[i];
-                let side = t.side_of(me.uuid).expect("found");
-                t.sides[side].money = amount;
-                t.unconfirm();
-                let other = t.sides[1 - side].uuid;
-                Some((
-                    vec![
-                        smp_style::ok(format!("You offer {}.", economy.money(amount))),
-                        Out::Tell(
-                            other,
-                            format!("{} offers {}.", me.name, economy.money(amount)),
-                        ),
-                    ],
-                    vec![Act::Show(me.uuid), Act::Show(other)],
-                ))
-            }
+            Some("money") => Some(self.money(economy, me.uuid, rest)),
             Some(verb @ ("accept" | "deny")) => {
                 let pick = |r: &&Request| {
                     r.to == me.uuid && rest.is_none_or(|n| r.from_name.eq_ignore_ascii_case(n))
@@ -396,6 +404,10 @@ impl<S: Clone + PartialEq> Trades<S> {
             return (Vec::new(), shown);
         }
         match menu {
+            Some(MONEY) => {
+                t.unconfirm();
+                (Vec::new(), vec![Act::Show(other), Act::AskMoney(uuid)])
+            }
             Some(CANCEL) => {
                 let why = format!("{} cancelled", t.sides[me].name);
                 self.end(uuid, &why)
@@ -572,6 +584,18 @@ mod tests {
         t.click(A, Some(offer_slot(0, true)), None);
         assert!(t.open[0].sides[0].offer.is_empty());
         assert!(!t.open[0].sides[0].confirmed);
+    }
+
+    #[test]
+    fn a_click_on_the_own_money_asks_for_an_amount() {
+        let (_, mut t) = open();
+        t.click(B, Some(CONFIRM), None);
+        assert_eq!(
+            t.click(A, Some(MONEY), None).1,
+            [Act::Show(B), Act::AskMoney(A)]
+        );
+        assert!(t.open[0].sides.iter().all(|s| !s.confirmed));
+        assert!(t.click(A, Some(OTHER_MONEY), None).1.is_empty());
     }
 
     #[test]

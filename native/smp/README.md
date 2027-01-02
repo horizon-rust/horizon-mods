@@ -217,7 +217,8 @@ inventory before and after, so the money follows what really moved.
 
 **Trades.** Once accepted, both players see a 6-row chest menu: their own offer on the left (16 stacks), the other's
 on the right, each side's money, their confirm and cancel buttons, and whether the other has confirmed. A click on a
-stack in your inventory, below the menu, adds it to your offer; a click on it in your offer takes it back. The menu
+stack in your inventory, below the menu, adds it to your offer; a click on it in your offer takes it back. A click
+on your money opens a sign: type the amount on its first line (0 for none, blank to go back). The menu
 moves nothing: offered stacks stay in their owners' inventories, the menu shows copies, and a stack that changes
 (used, dropped, grown by a pickup) leaves the offer. Any change clears both confirmations. When both have confirmed,
 the server checks that each still holds exactly what they offer, has room for what they get and has the money, logs

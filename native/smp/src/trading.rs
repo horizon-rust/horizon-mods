@@ -1,5 +1,5 @@
 //! Shared navigation, private replies and chrome for the three trading menus.
-use super::{Game, Smp, open_ah, open_market_page, orders, tell};
+use super::{Game, Smp, open_ah, open_market_page, orders, smp_trade::Act, tell};
 use crate::{
     smp_auction,
     smp_economy::{Economy, Out},
@@ -25,6 +25,8 @@ pub(super) enum Frame {
         amount: Option<i64>,
     },
     Listing(super::listing::Form),
+    /// The money offered in an open trade, typed on a sign.
+    TradeMoney(i64),
 }
 
 impl Frame {
@@ -33,6 +35,7 @@ impl Frame {
             Self::Orders(location) => location.input_value(),
             Self::Listing(form) => form.input_value(),
             Self::Bid { amount, .. } => *amount,
+            Self::TradeMoney(amount) => (*amount > 0).then_some(*amount),
             Self::Market(Page::ConfirmInstant(_, _, qty), _) => Some(i64::from(*qty)),
             _ => None,
         }
@@ -79,6 +82,7 @@ impl Frame {
                 page.label()
             }
             Self::Listing(form) => form.label().into(),
+            Self::TradeMoney(_) => "Trade".into(),
         }
     }
 
@@ -167,6 +171,8 @@ impl Frame {
                 location.input(g, raw, &mut smp.navigation, who)
             }
             Frame::Listing(form) => form.input(raw.trim()),
+            // See `answer_trade_money`.
+            Frame::TradeMoney(_) => Ok(()),
             Frame::Bid {
                 minimum, amount, ..
             } => {
@@ -205,6 +211,8 @@ impl Frame {
                 .collect(),
             Self::Auction(page) => open_ah(g, smp, who, page),
             Self::Listing(form) => super::listing::open(g, smp, who, form),
+            // Answered by `answer_trade_money`, never reopened as a page.
+            Self::TradeMoney(_) => Vec::new(),
             Self::Bid {
                 page,
                 minimum,
@@ -370,10 +378,10 @@ pub(super) fn prompt(g: &mut Game<'_>, smp: &mut Smp, who: u128, from: Frame, wh
 }
 
 fn instructions(prompt: &Prompt) -> Out {
-    let root = if prompt.from.is_auction() {
-        "ah"
-    } else {
-        "market"
+    let root = match &prompt.from {
+        Frame::TradeMoney(_) => "trade",
+        from if from.is_auction() => "ah",
+        _ => "market",
     };
     style::rich(vec![
         style::Span::new(
@@ -433,6 +441,9 @@ pub(super) fn drain(g: &mut Game<'_>, smp: &mut Smp, level: Option<mod_api::Leve
 fn answer(g: &mut Game<'_>, smp: &mut Smp, who: u128, raw: &str) -> Vec<Out> {
     let was_sign = restore_sign(g, smp, who);
     let mut prompt = smp.navigation.prompts.remove(&who).unwrap();
+    if matches!(prompt.from, Frame::TradeMoney(_)) {
+        return answer_trade_money(g, smp, who, raw.trim(), crate::now_ms() >= prompt.expires);
+    }
     let enabled = if prompt.from.is_auction() {
         smp.switches.on(super::Part::Auction)
             && smp.auction.as_ref().is_some_and(|a| a.config.enabled)
@@ -491,6 +502,40 @@ fn answer(g: &mut Game<'_>, smp: &mut Smp, who: u128, raw: &str) -> Vec<Out> {
         return out;
     }
     prompt.from.open(g, smp, who)
+}
+
+/// A blank or cancelled sign leaves the money as it was. Either way the trade
+/// menu comes back.
+fn answer_trade_money(
+    g: &mut Game<'_>,
+    smp: &mut Smp,
+    who: u128,
+    typed: &str,
+    expired: bool,
+) -> Vec<Out> {
+    if smp.trades.trade_of(who).is_none() {
+        return if typed.is_empty() {
+            Vec::new()
+        } else {
+            vec![style::warn(
+                "That trade is over. Your reply stayed private.",
+            )]
+        };
+    }
+    let mut out = Vec::new();
+    let mut acts = vec![Act::Show(who)];
+    if expired {
+        out.push(style::warn("Trading input timed out."));
+    } else if !typed.is_empty()
+        && !typed.eq_ignore_ascii_case("cancel")
+        && let Ok(e) = &smp.economy
+    {
+        let (said, shown) = smp.trades.money(e, who, Some(typed));
+        out = said;
+        acts.extend(shown);
+    }
+    super::act(g, smp, acts);
+    out
 }
 
 pub(super) fn feedback(g: &mut Game<'_>, who: u128, message: &str) {

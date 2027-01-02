@@ -47,7 +47,7 @@ build and cargo test pass on the pinned SDK.
 
 Licence: CC-BY-NC-SA-4.0. Source: https://github.com/Sparticle62ops/horizon-auto-lectern
 """
-authors = ["capthehacker99", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "CC-BY-NC-SA-4.0"
@@ -55,6 +55,14 @@ source = "https://github.com/Sparticle62ops/horizon-auto-lectern"
 icon = "icons/auto_lectern.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "auto_lectern.hmod"
+sha256 = "5d1a19eccea9e2900668cd5dacc95d02ad08e7974dc11fb70e7e8787fe77dfa5"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"

@@ -49,7 +49,7 @@ Licence: OSL-3.0 (upstream, carried, with the upstream notice and credit to
 dima_dencep). Upstream: https://github.com/dima-dencep/rrls.
 Source: https://github.com/Sparticle62ops/horizon-rrls
 """
-authors = ["dima_dencep", "sparticle"]
+authors = ["sparticle"]
 owners = ["Sparticle62ops"]
 owner_ids = [209812745]
 license = "OSL-3.0"
@@ -57,6 +57,14 @@ source = "https://github.com/Sparticle62ops/horizon-rrls"
 icon = "icons/rrls.png"
 categories = ["utility"]
 tags = ["port", "horizon"]
+
+[[versions]]
+version = "1.0.0"
+published = "2026-12-31"
+game = "26.4.1"
+file = "rrls.hmod"
+sha256 = "59255017bc1d233878a6afebc389a91d4a698edb1a4efec0ba48049ada360433"
+changelog = "Rebuilt for Horizon 26.4.1 (66610a21)."
 
 [[versions]]
 version = "1.0.0"
